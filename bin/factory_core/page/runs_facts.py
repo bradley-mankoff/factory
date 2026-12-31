@@ -5,16 +5,11 @@ started it. name_of is the one place that names a Run, and a build waiting to st
 import copy
 import threading
 from typing import NamedTuple
-from urllib.parse import parse_qs
 
 from factory_core import epics, record, runs
 from factory_core.page.chains_screen import factory_roles
 from factory_core.page.reading import archon_timeout_seconds, beads_by_id, beads_of_projects, name_order
 from factory_core.projects import is_root_bead
-
-# What a Runs page's address can keep, by project and by Epic id. The information icons on the main
-# page open it with these names.
-FILTERS = ("project", "epic")
 
 
 class Name(NamedTuple):
@@ -174,7 +169,9 @@ def run_lines_by_project(going, beads):
     The step, the `on` words and the step session's `role` stand as separate fields, as a step
     entry and a Manager's facts carry them, so the screen can link the `on` words alone to
     that role on the Chains page and leave the step's name plain text. Whether a paused Run
-    waits for the person is not known here: `group_into_epics` says it from the questions."""
+    waits for the person is not known here: `group_into_epics` says it from the questions. Each line
+    also carries the Run's steps as `_facts` reads them (no login), so the line can fold open to its
+    build on the main page."""
     global _LAST_RUN_LINES
     if going is None:
         with _LAST_RUN_LINES_LOCK:
@@ -183,26 +180,20 @@ def run_lines_by_project(going, beads):
     for run in _facts(going, _by_project_and_id(beads), with_login=False):
         lines.setdefault(run["project"], []).append({
             "id": run["id"], "epic_id": run["epic_id"], "title": run["title"],
-            "paused": run["paused"], "step": run["step"], "on": run["on"], "role": run["role"],
+            "paused": run["paused"], "step": run["step"], "on": run["on"], "role": run["role"], "steps": run["steps"],
         })
     with _LAST_RUN_LINES_LOCK:
         _LAST_RUN_LINES = copy.deepcopy(lines)
     return lines, True
 
 
-def _keeps(kept, project, epic_id):
-    """Whether a page opened with the filter `kept` shows what belongs to this project and Epic."""
-    return all({"project": project, "epic": epic_id}[name] == value for name, value in kept.items())
-
-
-def _starts_waiting(starts, kept, by_project):
+def _starts_waiting(starts, by_project):
     """The builds that wait for their turn, in order, each with its place among all of them."""
     found = []
     for place, start in enumerate(starts, start=1):
         # Until Archon has said what a resumed Run is, or where it cannot, only what the queue calls the start names it.
         name = name_of(start["bead"], start["workflow"], start["asked"] or start["what"], by_project.get(start["project"], {}))
-        if _keeps(kept, start["project"], name.epic_id):
-            found.append({"place": place, "project": start["project"], "epic": name.epic, "title": name.title, "note": name.note})
+        found.append({"place": place, "project": start["project"], "epic": name.epic, "title": name.title, "note": name.note})
     return found
 
 
@@ -224,29 +215,23 @@ def _project_shown(project, going, asked):
     }
 
 
-def runs_page(query, questions):
+def runs_page(questions):
     """The Runs page's facts: each project's Runs, the builds that wait for their turn and why none of them may
-    start now, and the filter the page's address names, in the words a person reads, or None. Where Archon
+    start now. The page shows every project's builds and reads nothing from its address. Where Archon
     cannot say what is going, `projects` is None and `message` says so. `questions` gives the Runs an open
     question on the main page waits for."""
-    named = parse_qs(query or "")
-    kept = {name: named[name][0] for name in FILTERS if named.get(name)}
     going, starts = runs.going(timeout=archon_timeout_seconds()), runs.waiting()
-    projects_named = {run.project for run in going or []} | {start["project"] for start in starts} | {kept.get("project", "")}
+    projects_named = {run.project for run in going or []} | {start["project"] for start in starts}
     by_project = _by_project_and_id(beads_of_projects(projects_named))
-    shown = dict(kept)
-    if "epic" in kept:
-        _id, epic = _epic_named(kept["epic"], by_project.get(kept.get("project"), {}))
-        shown["epic"] = epic or kept["epic"]
     if going is None:
-        return {"projects": None, "message": "Archon could not be read, so which Runs are going is not known right now.", "filter": shown or None}
-    facts = [run for run in _facts(going, by_project) if _keeps(kept, run["project"], run["epic_id"])]
+        return {"projects": None, "message": "Archon could not be read, so which Runs are going is not known right now."}
+    facts = _facts(going, by_project)
     asked = questions() if any(run["paused"] for run in facts) else set()
-    waiting = _starts_waiting(starts, kept, by_project)
+    waiting = _starts_waiting(starts, by_project)
     return {
         "projects": [
             _project_shown(project, [run for run in facts if run["project"] == project], asked)
             for project in sorted({run["project"] for run in facts}, key=name_order)
         ],
-        "starts": waiting, "held_back": runs.held_back() if waiting else "", "message": None, "filter": shown or None,
+        "starts": waiting, "held_back": runs.held_back() if waiting else "", "message": None,
     }

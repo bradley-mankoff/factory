@@ -18,7 +18,8 @@
  * its name, says which it is. The file-end pass removes this process's parent after its folders, so a
  * day of Runs leaves nothing either way. A parent whose pid a later, unrelated process has
  * reused reads as still running and is left for a later sweep, never removed under a live
- * check. A direct factory-* folder carries no pid to judge that way — the folders checks
+ * check. Removal is as scripts/check states at its top (fac-as77.225.3). A direct
+ * factory-* folder carries no pid to judge that way — the folders checks
  * before one-parent-per-check left when they were killed outright — so one untouched for
  * six hours is swept as a leftover, while a fresh one, a test still writing to it, stands.
  * Neither sweep looks inside a live check's parent (fac-as77.139.1): a folder there is
@@ -43,7 +44,7 @@
  * kept reaching the pi sessions some tests start.
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after } from "node:test";
@@ -68,7 +69,7 @@ const staleDirectMs = 6 * 3_600_000;
  * carries (EPERM) is still running, with a parent that is not this check's to take. Node's
  * process.kill failure is an error carrying the reason as its code, and only EPERM counts
  * as still running here; an error with no code is simply not EPERM. */
-const alive = (target: number): boolean => {
+export const alive = (target: number): boolean => {
 	try {
 		process.kill(target, 0);
 
@@ -95,6 +96,41 @@ const recordedGroup = (folder: string): number | undefined => {
 /** Whether the check parent at `folder`, named for `pid`, is still in use. */
 const inUse = (pid: number, folder: string): boolean => alive(pid) || alive(-(recordedGroup(folder) ?? pid));
 
+const giveOwnerAccess = (path: string): void => {
+	let entries: Array<string>;
+
+	try {
+		const info = lstatSync(path);
+
+		if (info.isSymbolicLink() || !info.isDirectory()) {return;}
+
+		chmodSync(path, (info.mode & 0o7777) | 0o700);
+		entries = readdirSync(path);
+	} catch {
+		return;
+	}
+
+	for (const entry of entries) {giveOwnerAccess(join(path, entry));}
+};
+
+const removeTree = (path: string): void => {
+	try {
+		rmSync(path, { recursive: true, force: true });
+
+		return;
+	} catch {
+		// Could not empty it.
+	}
+
+	giveOwnerAccess(path);
+
+	try {
+		rmSync(path, { recursive: true, force: true });
+	} catch {
+		// Left for the next sweep, in silence, as scripts/check leaves it.
+	}
+};
+
 /** Remove the check parents in `folder` that are no longer in use,
  * as a killed check or test file left them, and the direct factory-* folders that have stood
  * untouched for six hours, as a check from before check parents left them. A failed removal
@@ -108,13 +144,9 @@ const sweepCheckParents = (folder: string): void => {
 		return;
 	}
 
-	const remove = (entry: string): void => {
-		try {
-			rmSync(join(folder, entry), { recursive: true, force: true });
-		} catch {
-			// Left for the next sweep: the folder is the next check's problem, not this import's.
-		}
-	};
+	// Left for the next sweep where removal still fails: the folder is the next check's
+	// problem, not this import's.
+	const remove = (entry: string): void => removeTree(join(folder, entry));
 
 	for (const entry of entries) {
 		const owner = checkParent.exec(entry);
@@ -220,11 +252,9 @@ export const cleanStart = (env: NodeJS.ProcessEnv): void => {
 cleanStart(process.env);
 
 const removeMade = (): void => {
-	for (const path of made.splice(0)) {
-		rmSync(path, { recursive: true, force: true });
-	}
+	for (const path of made.splice(0)) {removeTree(path);}
 
-	if (ownParent) {rmSync(ownParent, { recursive: true, force: true });}
+	if (ownParent) {removeTree(ownParent);}
 };
 
 after(removeMade);

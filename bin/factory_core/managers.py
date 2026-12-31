@@ -11,6 +11,9 @@ A Manager restarts itself, from inside pi, when it is idle, its text box is empt
 open and nobody has typed in its pane for a few minutes (project-manager/factory-manager.ts). It does so
 when what it runs on has changed, which it sees from the stamp install writes, and when asked
 to here. So no program types into a Manager's pane, and nothing the person is writing is lost.
+A Manager nobody needs closes itself the same way, when asked to in `close/<pid>` and quiet for
+fifteen minutes instead of five: it quits as when a person quits it, so its record holds its
+goodbye and nothing reports it as died.
 
     factory managers [--json]              who runs, in which state, on which model
     factory restart <label>|--all [<why>]  ask Managers to restart themselves once they are quiet
@@ -19,6 +22,7 @@ import datetime
 import fcntl
 import json
 import os
+import re
 import shlex
 import socket
 import subprocess
@@ -36,6 +40,7 @@ from factory_core.reads import _deadline_seconds_from_env, find_herdr, run_bound
 
 NOTICES = os.path.join(FACTORY_ROOT, "notices")
 RESTART_REQUESTS = os.path.join(FACTORY_ROOT, "restart")
+CLOSE_REQUESTS = os.path.join(FACTORY_ROOT, "close")
 START_LOCKS = os.path.join(FACTORY_ROOT, "start-locks")
 # The launchers, by the paths that last, because a Manager outlives this version. A checkout starts its own.
 START = os.path.join(LASTING_FOLDER, "project-manager", "start")
@@ -215,6 +220,53 @@ def died():
     return list(gone.values())
 
 
+# How long ago a died Manager's pane may have been seen empty for that sighting to count as
+# the first of the two empty looks that may start it again (see `empty_look_counts` below).
+EMPTY_LOOK_COUNTS_FOR = 5 * 60
+
+
+def same_death(dead_before, manager):
+    """Whether an entry kept between looks is for the same process of this Manager that died --
+    the same death, not a new one after the Manager came back and died again."""
+    return dead_before is not None and dead_before.get("pid") == manager.pid and dead_before.get("started_at") == manager.started_at
+
+
+def mac_started_at():
+    """When this Mac last started, as epoch seconds, or None when sysctl does not answer it --
+    an answer that never arrived is missing, never a moment, so no earlier empty look counts
+    on it and this look stands as a first look."""
+    try:
+        done = run_bounded(["sysctl", "-n", "kern.boottime"], default_timeout=5)
+    except OSError:
+        return None
+    if done is None or done.returncode != 0:
+        return None
+    found = re.search(r"sec\s*=\s*(\d+)", done.stdout or "")
+    return int(found.group(1)) if found else None
+
+
+def empty_look_counts(dead_before, same, boot_time, seen_file_at):
+    """Whether the empty pane the last look saw counts as the first of the two looks that may
+    start a Manager again: the same death, its pane seen empty at most five minutes ago and
+    since this same start of the Mac, so one look after a restart or a long gap never starts
+    it alone. How long ago is taken from the earlier of the two moments the last look left
+    behind -- when it saw the pane empty and when it kept that sighting -- so the look
+    cannot count as fresh on one moment while the other says it is old. A look with no Mac
+    start to match counts nowhere. This is the one judgment of an empty pane seen twice:
+    the watchdog's own look asks it before restarting a Manager in its pane, and the tidying
+    asks it before opening a needed Manager that died, whatever the watchdog's setting says."""
+    if not (same and dead_before is not None and dead_before.get("empty")):
+        return False
+    empty_at = dead_before.get("empty_at")
+    boot = dead_before.get("boot")
+    if not isinstance(empty_at, (int, float)) or isinstance(empty_at, bool):
+        return False
+    if boot_time is None or not isinstance(boot, (int, float)) or isinstance(boot, bool) or boot != boot_time:
+        return False
+    moment = empty_at if seen_file_at is None else min(empty_at, seen_file_at)
+    return 0 <= time.time() - moment <= EMPTY_LOOK_COUNTS_FOR
+
+
 # The labels bin/pm-pane has named, by what it was asked: a name follows from the folder, the Epic
 # and the role alone, and a landing asks for one three times.
 _labels = {}
@@ -269,7 +321,9 @@ def folder_for_label(label, folder):
 def owner_of(repo, epic):
     """The Epic Owner of an Epic as it was last known, running or stopped, or None when this
     Mac has no record of one: a rejected gate goes to the Owner also when it is closed and
-    its Epic is open, and only an Epic that never had an Owner goes elsewhere."""
+    its Epic is open, and only an Epic that never had an Owner goes elsewhere. The one rule
+    bin/tell-pm and the watchdog's tidying ask, so an open Epic's line goes to its Owner when
+    it has one and to its Project Manager when it never had one, in both places alike."""
     label = label_for(repo, epic, "eo")
     return last_known(label) if label else None
 
@@ -307,12 +361,16 @@ def at_a_shell_prompt(pane_id):
     foreground_process_group_id), and only when they are the same is nothing else in front: a
     shell script in front of the pane's shell, such as a Manager's launcher while it starts, is
     another group and does not count, though it is a shell all the same. False too when herdr
-    does not say, so nothing is typed into a pane nobody could look into."""
-    answer, error = run_command([find_herdr() or "herdr", "pane", "process-info", "--pane", pane_id], os.getcwd())
-    if error is not None:
+    does not say, so nothing is typed into a pane nobody could look into. The read is cut off
+    at twenty seconds, as every herdr read here is: no answer within it is the same False."""
+    try:
+        done = run_bounded([find_herdr() or "herdr", "pane", "process-info", "--pane", pane_id], default_timeout=20)
+    except OSError:
+        return False
+    if done is None or done.returncode != 0:
         return False
     try:
-        info = json.loads(answer)["result"]["process_info"]
+        info = json.loads(done.stdout)["result"]["process_info"]
         shell = info["shell_pid"]
         group = info["foreground_process_group_id"]
     except (ValueError, KeyError, TypeError):
@@ -409,7 +467,7 @@ def command_to_bring_back(manager, first_message=""):
 
     The conversation is last_known's for the Manager's label -- its newest record with the
     newest conversation file that still exists -- so every way back (the watchdog in the
-    pane it died in, bin/manager-resume, bring_back and the line `factory spaces` prints)
+    pane it died in, bin/manager-resume and bring_back)
     opens the same one, though the pane, folder, Epic and branch stay those of the Manager
     given. A Manager with no record at all keeps the conversation it was given, if its file
     stands. With `first_message`, the command also starts it on that message, after the
@@ -446,13 +504,13 @@ def why_it_waits(manager, never_ran=False, allow_in_run=False, woken=False):
     a Run, where agents open nothing in the person's herdr, unless `allow_in_run` says the
     sender is a fixed program at a Run's end (bin/finish, the demo-waits step), which may open
     one; and a Manager of a project that is paused, retired, or below this Mac's priority
-    floor, judged by below_priority_floor so a project with an open P0 Epic is opened. A
-    Project Manager that never ran is not refused here: `bring_back` opens it like any other,
+    floor. A Project Manager that never ran is not refused here: `bring_back` opens it like any other,
     on a new conversation. `never_ran` says the Manager has no record on this Mac.
 
     `woken` says the caller has already chosen to open this Manager -- bin/tell-pm --woken, from
-    bin/report-pm --woken (factory wake) and from factory answer carrying the person's own words
-    about that very project -- so the GM, a paused or retired project and the priority floor do
+    bin/report-pm --woken (factory wake, and the watchdog's daily tidying naming an unfinished
+    worktree) and from factory answer carrying the person's own words about that very project --
+    so the GM, a paused or retired project and the priority floor do
     not hold it, as a project below the floor moves when the Human names it. What no choosing
     can open still waits: an Epic Manager that never ran, a folder that is gone, and a sender
     inside a Run."""
@@ -652,9 +710,11 @@ def short_name_of(bead):
 
 def _tab_label(manager):
     """What an Epic's tab is named: its short name, else its id. A Project Manager's tab is its
-    project's, which its own start renames to PM once it runs."""
+    project's, which its own start renames to PM once it runs. bd gets twenty seconds to name
+    the Epic; a bd that does not answer within them names the tab by its id, as an unreadable
+    Bead does, rather than holding the opening that asked."""
     if manager.epic:
-        bead = bead_record(main_checkout(manager.folder), manager.epic)
+        bead = bead_record(main_checkout(manager.folder), manager.epic, timeout=20)
         return (short_name_of(bead) if bead else "") or manager.epic
     return manager.project or os.path.basename(manager.folder)
 
@@ -671,6 +731,17 @@ def _run_herdr(*arguments):
     if done.returncode != 0:
         raise ManagerNotStarted((done.stderr or done.stdout).strip() or f"exit status {done.returncode}")
     return done.stdout
+
+
+def close_herdr(kind, target):
+    """Closes one pane, tab or space through herdr, handing back '' when it closed and herdr's
+    words when it did not, so a caller closing several things logs the trouble in its own words
+    beside the thing it tried to close."""
+    try:
+        _run_herdr(kind, "close", target)
+    except ManagerNotStarted as failure:
+        return str(failure)
+    return ""
 
 
 def made_pane(what, *arguments):
@@ -868,20 +939,24 @@ def _locked_start(label):
         yield
 
 
-def restart_in_own_pane(manager):
-    """Types a dead Manager's start into the pane it died in, on its own conversation, and returns.
+def restart_in_own_pane(manager, wait=False, timeout=SESSION_TIMEOUT):
+    """Types a dead Manager's start into the pane it died in, on its own conversation.
 
-    The watchdog's way back (bin/watchdog), whose pane still stands at a shell prompt, so no new
-    pane is made. It takes the same per-Manager lock and leaves the same start note as
-    `bring_back` (`_start_in`, without waiting), so a line left for this Manager at once after
-    finds the start under way instead of opening it again in another pane and taking the
-    person's focus. A Manager already on record running, or whose start is already noted, is
-    left alone. What herdr refuses raises ManagerNotStarted with herdr's reason."""
+    The watchdog's way back (bin/watchdog), and the tidying's for a needed Manager that died
+    whose old pane stands at an empty shell prompt, so no new pane is made. It takes the same
+    per-Manager lock and leaves the same start note as `bring_back` (`_start_in`), so a line
+    left for this Manager at once after finds the start under way instead of opening it again
+    in another pane and taking the person's focus. A Manager already on record running, or
+    whose start is already noted, is left alone: the pane the start was typed into is handed
+    back, or "" when nothing was typed. With `wait` it waits until the Manager is ready within
+    `timeout`, raising ManagerStartedNotReady naming the pane when it is not, for a caller that
+    must know the Manager is up before it goes on; the watchdog's own repair does not wait.
+    What herdr refuses raises ManagerNotStarted with herdr's reason."""
     with _locked_start(manager.label):
         if find(manager.label) or _start_noted(manager.label):
-            return
+            return ""
         command = f"cd {shlex.quote(manager.folder)} && {command_to_bring_back(manager)}"
-        _start_in(manager.pane, manager.label, command, time.time(), SESSION_TIMEOUT, wait=False)
+        return _start_in(manager.pane, manager.label, command, time.time(), timeout, wait)
 
 
 def _bring_back_locked(manager, asked_as, timeout, wait, allow_in_run, first_message=""):
@@ -938,6 +1013,43 @@ def ask_to_restart(manager, why):
     os.makedirs(RESTART_REQUESTS, exist_ok=True)
     with open(os.path.join(RESTART_REQUESTS, str(manager.pid)), "w", encoding="utf8") as handle:
         handle.write(why.strip() + "\n")
+
+
+def ask_to_close(manager):
+    """Leaves a request for this Manager process in `close/<pid>` that it acts on itself once it is quiet
+    for fifteen minutes, and drops when older than two minutes (project-manager/factory-manager.ts),
+    handing back True when a new request stood nothing there before, False when one already stood for
+    this process, so the one caller, the watchdog's tidying, asks and says so once. The file is left
+    standing when the Manager acts on it, so the tidying can tell at a later look that this Manager --
+    the process it named -- closed at its asking and its pane may go after it; `drop_close_request`
+    takes it away."""
+    os.makedirs(CLOSE_REQUESTS, exist_ok=True)
+    path = os.path.join(CLOSE_REQUESTS, str(manager.pid))
+    if os.path.exists(path):
+        # Already asked and not yet acted on: stand the request anew from this look, so the
+        # Manager drops it only once the tidying has stopped asking (it is needed again), not
+        # while it is merely not quiet yet.
+        try:
+            os.utime(path, None)
+        except OSError:
+            pass
+        return False
+    with open(path, "w", encoding="utf8") as handle:
+        handle.write(manager.label.strip() + "\n")
+    return True
+
+
+def close_asked(manager):
+    """Whether a close request stands for this Manager process."""
+    return os.path.exists(os.path.join(CLOSE_REQUESTS, str(manager.pid)))
+
+
+def drop_close_request(manager):
+    """Takes away this Manager process's close request, once its pane has gone or it has opened again."""
+    try:
+        os.unlink(os.path.join(CLOSE_REQUESTS, str(manager.pid)))
+    except OSError:
+        pass
 
 
 def stamp():

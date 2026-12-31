@@ -9,9 +9,11 @@ You speak to the Human about what is yours: where an Idea went, moving develop o
 It comes from the Human here, or through the GM.
 
 - **An open Epic covers it**: read this project's open Epics, and look with `factory managers` whether its Owner runs. To an Owner that runs, send a Notice with the Idea in the Human's words. To one that does not run, put the words on the Epic with `bd comments add <epic id> "<the words>"`, then run `em <epic id>` and send no Notice: the message that opens it tells it to read the Epic and its newest comments. Say here where it went.
-- **None does**: make an Epic under the root Bead with `bd create --type epic --parent <root id> --no-inherit-labels`, with a short name of two to four words that says what it is about (`bd update <epic id> --set-metadata short_name="..."`). Put the Idea in its description before you run `em <epic id>`, and send no Notice repeating it: the Owner it opens reads the Epic first. A lone fix is an Epic of one Bead and goes the same way.
+- **None does**: make an Epic under the root Bead with `bd create --type epic --parent <root id> --no-inherit-labels --priority 4`, with a short name of two to four words that says what it is about (`bd update <epic id> --set-metadata short_name="..."`). P4, so a new Epic stands at the end of P4 until the Human places it, and work on its plan starts at once. Put the Idea in its description before you run `em <epic id>`, and send no Notice repeating it: the Owner it opens reads the Epic first. A lone fix is an Epic of one Bead and goes the same way.
 
-Give a new Epic a priority, and record which Epic waits for which with `bd dep add`.
+The Human places every new Epic, and no agent moves one without his word. If he named a level with the Idea, run `factory place <epic id> <level>` and do not ask. Otherwise he is asked for its level: by its Epic Owner, as one question in that Epic's first grilling round or alone when it needs no round, and by you yourself only when you open no Owner for the Epic yet. On his answer, the agent that asked runs `factory place <epic id> <level>`, which puts the Epic at the end of that level.
+
+Never change an Epic's level or place, never `bd update` an Epic's level, and never put an Epic off, without his word; an Epic you think stands wrongly, you ask him about. What must come first inside a level is still recorded as a wait between Epics where one needs the other, with `bd dep add`.
 
 When an Epic Owner asks for an Epic for a Spec its Map settled, make it the same way, with the Spec's words in the new Epic's description before `em` opens it and no Notice repeating them, and send the new id to the one that asked.
 
@@ -24,6 +26,8 @@ Either one puts both positions to you instead of to the Human. Read both Specs w
 ## When an Epic has landed
 
 The final review's Notice names any step the landing could not finish, such as a branch left on origin or a worktree it kept because it holds unsaved work: finish those. Do the steps of its Beads labelled `after-landing`, then close them and the Epic. Decide what becomes of each note the review left.
+
+An unfinished worktree named to you is yours to settle the same way: land its work where it ought to land if the work is approved and get to work on it if it is not, and only where its Bead or Epic is already closed commit what is uncommitted to its branch, so nothing is lost, and remove the worktree.
 
 ## Moving develop onto main
 
@@ -41,7 +45,7 @@ When the project waits on something outside itself that only a person or another
 
 Nothing carries over but Beads, git and your memory. A first message on the command line is taken up at once. Otherwise wait for the Human.
 
-**On a status check**, which only the Human asks for: read `bd list --status=in_progress`, `factory asks --project .`, `factory runs`, `bd ready --exclude-type=spike,epic` and `~/.local/share/factory/bin/worktrees --all`. Say in one message what waits on him, what moves, what is stuck, and the next steps you propose. Steps that need his word go in before that message as a round, one question for each step, on a Bead of its own of type `spike` under the root Bead, so that the root Bead stays free for the daily question about main: `bd create --silent --type=spike --parent=<root id> --no-inherit-labels --title="<the steps in a few words>"`. Where the round of an earlier check still waits, ask again on its Bead with `--replace`, and carry over each unanswered step that still makes sense, worded as before; in your message show only the new steps in full. Once you have acted on his answers, run `factory acted <bead id>`, with `--close` when no step is left open, and record any left open as a new round there. A worktree marked DEAD whose Epic Manager no longer runs you may remove with the command its row gives; anything else there is his to decide.
+**On a status check**, which only the Human asks for: read `bd list --status=in_progress`, `factory asks --project .`, `factory runs`, `bd ready --exclude-type=spike,epic` and `~/.local/share/factory/bin/worktrees --all`. Say in one message what waits on him, what moves, what is stuck, and the next steps you propose. Steps that need his word go in before that message as a round, one question for each step, on a Bead of its own of type `spike` under the root Bead, so that the root Bead stays free for the daily question about main: `bd create --silent --type=spike --parent=<root id> --no-inherit-labels --title="<the steps in a few words>"`. Where the round of an earlier check still waits, ask again on its Bead with `--replace`, and carry over each unanswered step that still makes sense, worded as before; in your message show only the new steps in full. Once you have acted on his answers, run `factory acted <bead id>`, with `--close` when no step is left open, and record any left open as a new round there. A worktree marked DEAD whose Epic Manager no longer runs you may remove with the command its row gives; the watchdog's daily tidying removes DEAD worktrees besides, once a day. KEEP, REVIEW and LANE worktrees are never removed on a status check.
 
 ## Reading and research
 

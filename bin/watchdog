@@ -56,9 +56,21 @@ failing, or whose Notice came while it was busy needs nothing from here: it sees
 (project-manager/factory-manager.ts, project-manager/notices.ts).
 
 Every repair is one line in ~/Library/Logs/factory/watchdog.log and one in watchdog/faults.jsonl.
+After its own look, the same script tidies (factory_core/tidying.py): a Manager nobody needs is
+asked to close itself and its pane goes after it, a Manager who is needed and not running is
+opened -- whatever the watchdog's setting says, so a needed Manager that died is opened by the
+tidying too, only for a Manager who is needed and only when its pane is gone or has been seen at
+an empty shell prompt at two looks in a row for the same death, in its old pane then as this look
+above starts it, so it is started once and not twice where both turns would start it -- and once
+a day each finished worktree is removed with the command its row gives,
+under the TIDYING setting, read apart from WATCHDOG -- either works whatever the other says,
+and a failure in the tidying is one line here and never stops the look above. A look that is
+off for tidying reads nothing for it.
+
 When a look finds the WATCHDOG setting other than the last one written down, or none written down
 yet, one line with the time and the new value goes to both places, in every mode; a look that is
-off writes that line and looks at no Manager and no Run. So the records can be read as before and
+off writes that line and its own look looks at no Manager and no Run (the tidying above may
+still). So the records can be read as before and
 after the moment it was switched on. A kind of fault that is repaired three times in a day, counting
 only repairs that were really made and not ones only written down on record, is a fault in the
 Factory, so its Project Manager gets one report naming each time, at most once a week for a kind.
@@ -71,17 +83,16 @@ The Profile's WATCHDOG line: `on`, `record` (writes what it would do, and does n
 import datetime
 import json
 import os
-import re
 import signal
 import subprocess
 import sys
 import time
 
-from factory_core import managers, runs, settings
+from factory_core import managers, runs, settings, tidying
 from factory_core.epics import epic_of_bead, is_building
 from factory_core.place import BIN, FACTORY_ROOT
 from factory_core.projects import below_priority_floor, listed_repos, priority_floor, project_name, project_roadmap
-from factory_core.reads import bd_json, run_bounded
+from factory_core.reads import bd_json
 
 FOLDER = os.path.join(FACTORY_ROOT, "watchdog")
 FAULTS = os.path.join(FOLDER, "faults.jsonl")
@@ -90,7 +101,6 @@ LOG = os.path.join(os.path.expanduser("~"), "Library", "Logs", "factory", "watch
 HANGS_AFTER = 35 * 60
 UNSEEN_AFTER = 10 * 60
 NOT_AGAIN_FOR = 10 * 60
-EMPTY_LOOK_COUNTS_FOR = 5 * 60
 UNHEARD_FROM, UNHEARD_UNTIL = 10 * 60, 24 * 60 * 60
 STILL_AFTER = 60 * 60
 CHRONIC_COUNT, CHRONIC_WITHIN, REPORT_AGAIN_AFTER = 3, 24 * 60 * 60, 7 * 24 * 60 * 60
@@ -208,12 +218,6 @@ def same_silence(hung_before, stood):
     )
 
 
-def same_death(dead_before, manager):
-    """Whether an entry in seen.json is for the same process of this Manager that died -- the
-    same death, not a new one after the Manager came back and died again."""
-    return dead_before is not None and dead_before.get("pid") == manager.pid and dead_before.get("started_at") == manager.started_at
-
-
 def seconds_since(moment):
     """How long ago an ISO moment was, or None when it is no moment."""
     try:
@@ -223,40 +227,6 @@ def seconds_since(moment):
     if then.tzinfo is None:
         then = then.replace(tzinfo=datetime.timezone.utc)
     return time.time() - then.timestamp()
-
-
-def mac_started_at():
-    """When this Mac last started, as epoch seconds, or None when sysctl does not answer it --
-    an answer that never arrived is missing, never a moment, so no earlier empty look counts
-    on it and this look stands as a first look."""
-    try:
-        done = run_bounded(["sysctl", "-n", "kern.boottime"], default_timeout=5)
-    except OSError:
-        return None
-    if done is None or done.returncode != 0:
-        return None
-    found = re.search(r"sec\s*=\s*(\d+)", done.stdout or "")
-    return int(found.group(1)) if found else None
-
-
-def empty_look_counts(dead_before, same, boot_time, seen_file_at):
-    """Whether the empty pane the last look saw counts as the first of the two looks that may
-    start a Manager: the same death, its pane seen empty at most five minutes ago and since
-    this same start of the Mac, so one look after a restart or a long gap never starts it alone.
-    How long ago is taken from the earlier of the two moments the last look left behind -- when
-    it saw the pane empty and when it kept that in seen.json -- so the look cannot count as
-    fresh on one moment while the other says it is old. A look with no Mac start to match
-    counts nowhere."""
-    if not (same and dead_before is not None and dead_before.get("empty")):
-        return False
-    empty_at = dead_before.get("empty_at")
-    boot = dead_before.get("boot")
-    if not isinstance(empty_at, (int, float)) or isinstance(empty_at, bool):
-        return False
-    if boot_time is None or not isinstance(boot, (int, float)) or isinstance(boot, bool) or boot != boot_time:
-        return False
-    moment = empty_at if seen_file_at is None else min(empty_at, seen_file_at)
-    return 0 <= time.time() - moment <= EMPTY_LOOK_COUNTS_FOR
 
 
 class Look:
@@ -272,7 +242,7 @@ class Look:
         # is found there however it ended.
         self.faults_at_look_start = len(self.faults)
         self.hung_before, self.dead_before, self.seen_file_at = hung_and_dead_before()
-        self.mac_boot_time = mac_started_at()
+        self.mac_boot_time = managers.mac_started_at()
         self.seen_hung = {}
         self.seen_dead = {}
         self.epic_of = {}
@@ -343,7 +313,9 @@ class Look:
         if manager.epic:
             pieces = bd_json("-C", repo, "list", "--parent", manager.epic, "--status=open,in_progress,blocked", "--json", "--limit", "0")
             epic = bd_json("-C", repo, "show", manager.epic, "--json")
-            still_open = isinstance(epic, list) and epic and epic[0].get("status") not in ("closed", "deferred")
+            # A deferred Epic stands as an open one does: it is put off nowhere, so its Owner is
+            # wanted back for the work it still holds, exactly as for an open Epic's.
+            still_open = isinstance(epic, list) and epic and epic[0].get("status") != "closed"
             waiting_only = isinstance(pieces, list) and pieces and all("after-landing" in (piece.get("labels") or []) for piece in pieces)
             return bool(still_open) and not waiting_only
         return any(bd_json("-C", repo, "list", *which, "--json", "--limit", "1") for which in (("--status=in_progress",), ("--label", "answered")))
@@ -531,7 +503,7 @@ def look_at_managers(look):
         # start that never brought the Manager up is no mark against the death: once the
         # ten-minute gate below is past, the same death at an empty prompt is tried again.
         dead_before = look.dead_before.get(manager.label)
-        same = same_death(dead_before, manager)
+        same = managers.same_death(dead_before, manager)
         dead = {
             "pid": manager.pid,
             "started_at": manager.started_at,
@@ -564,7 +536,7 @@ def look_at_managers(look):
         # The second empty look in a row is the condition for the start, and on record for
         # the line saying it would have been made: at the first look herdr may still bring
         # the Manager back by itself, so a start written down then would never have been made.
-        if not empty_look_counts(dead_before, same, look.mac_boot_time, look.seen_file_at):
+        if not managers.empty_look_counts(dead_before, same, look.mac_boot_time, look.seen_file_at):
             continue
         look.repair("manager-died", manager.label, f"brought {manager.label} back in its pane on its own conversation", lambda one=manager: bring_back(one))
         dead["written"] = True
@@ -617,12 +589,18 @@ def look_at_runs(look):
 def main():
     mode = settings.get_value("WATCHDOG")
     write_setting_down(mode, past_faults())
-    if mode == "off":
+    if mode != "off":
+        look = Look(acting=mode != "record")
+        look_at_managers(look)
+        look.save_seen()
+        look_at_runs(look)
+    tidying_mode = settings.get_value("TIDYING")
+    if tidying_mode == "off":
         return
-    look = Look(acting=mode != "record")
-    look_at_managers(look)
-    look.save_seen()
-    look_at_runs(look)
+    try:
+        tidying.run(acting=tidying_mode == "on", log=log)
+    except Exception as failure:
+        log(f"tidying failed: {failure}")
 
 
 if __name__ == "__main__":

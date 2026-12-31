@@ -13,12 +13,8 @@ Mac's Profile names a priority floor, the text form draws a line above the first
 project below it in each group, and the JSON form says for each project, as
 `at_or_above_floor`, whether it is at or above the floor: a project's priority is its
 root Bead's, P2 when the root Bead names none, and a project with no root Bead counts
-as at or above the floor. A project with an open Epic at P0 counts as P0, so it is never
-below the floor and never causes the line to be drawn. Its row says it has a P0 Epic,
-and adds that the floor does not hold it when it stands under a line another project
-caused, because the order stays the person's own; its JSON entry carries
-`has_open_p0_epic`. With no floor, or the key missing or empty, no line is drawn and no
-entry carries `at_or_above_floor`.
+as at or above the floor. With no floor, or the key missing or empty, no line is drawn and
+no entry carries `at_or_above_floor`.
 
 `factory floor` shows this Mac's priority floor: the lowest project priority the
 Factory wakes, kept as the PRIORITY_FLOOR line of the Profile (fac-as77.22.1). With
@@ -32,8 +28,21 @@ existed. A value that is not a priority or none is refused and changes nothing,
 as a change to a Profile holding anything besides blank lines, comments and
 plain assignments is refused the same way `factory settings` refuses it, below.
 Missing or empty means no floor, so every project is woken, as on a new install.
+
+`factory place <epic id> <P0-P4> [--first | --after <epic id>]` puts an Epic in its place in a
+level, on the Human's word only: at the end of the level, at its start with `--first`, or
+directly after another Epic with `--after`. An Epic's level is its priority in Beads, and its
+place among the Epics at that level is its place in the one order on its project's root Bead,
+the metadata key `epic_order`, Epic ids separated by commas, first to last over all levels.
+`ordered_epics` below reads that order from Beads already read; `place_epic` changes it, writes
+the list first and the Epic's priority second, and drops closed Epics from the list. A refusal
+changes nothing: a closed Epic, the root Bead, a project with no root Bead, and a named
+neighbour that is closed or no longer in the level named. The command prints the old and new
+place. Instructions name this command, never `bd update`, for an Epic's level.
 """
+from contextlib import contextmanager
 from datetime import datetime, timezone
+import fcntl
 import json
 import os
 import re
@@ -42,8 +51,8 @@ import sys
 import threading
 import time
 
-from factory_core.build_order import project_level
-from factory_core.reads import bd_json, has_branch, run_bounded
+from factory_core.build_order import place_name, priority_level
+from factory_core.reads import bd_json, has_branch, run_bd, run_bounded
 from factory_core import settings
 from factory_core.place import BIN, FACTORY_ROOT, file_value, verb_usage
 
@@ -390,33 +399,244 @@ def roots_among(beads):
     return sorted((bead for bead in beads if is_root_bead(bead)), key=lambda root: str(root.get("created_at", "")))
 
 
-def has_open_p0_epic(beads):
-    """Whether Beads already read hold an open Epic at P0 beside the root Bead.
+def state_among(beads):
+    """A project's state from Beads already read, as `project_roadmap` names it.
 
-    Open means neither closed nor deferred. The root Bead itself never counts: it is the
-    project, not an Epic within it, and a P0 root already makes the project P0 by its own
-    priority. A piece at P0 is no Epic either, so it never counts here.
+    Retired when the earliest root Bead is closed, paused when it is deferred, and active
+    otherwise; None when no root Bead stands among them.
     """
-    for bead in beads:
-        if not isinstance(bead, dict) or bead.get("issue_type") != "epic":
-            continue
-        if is_root_bead(bead):
-            continue
-        priority = bead.get("priority")
-        if isinstance(priority, bool) or priority != 0:
-            continue
-        if bead.get("status") in ("closed", "deferred"):
-            continue
-        return True
-    return False
+    roots = roots_among(beads)
+    if not roots:
+        return None
+    status = roots[0].get("status")
+    if status == "closed":
+        return "retired"
+    if status == "deferred":
+        return "paused"
+    return "active"
+
+
+# The metadata key on a project's root Bead holding the order of its Epics: Epic ids separated
+# by commas, first to last, over all levels. Nothing else holds an order.
+EPIC_ORDER_KEY = "epic_order"
+
+
+# How long one bd call of `factory place` may run, read or write, while the order's lock is
+# held: a bd that hangs there holds the lock with it, so no call waits without an end.
+PLACE_BD_SECONDS = 20.0
+
+
+class PlaceRefused(Exception):
+    """An Epic was not placed: the message says why, and whether anything changed.
+
+    It names no Bead by its id, because the Epics page shows it to the person as it stands.
+    """
+
+
+def _is_epic_bead(bead):
+    return isinstance(bead, dict) and bead.get("issue_type") in (None, "epic")
+
+
+def _order_on(root):
+    """The Epic ids a root Bead's `epic_order` names, in the order it names them."""
+    metadata = root.get("metadata") if isinstance(root, dict) else None
+    written = metadata.get(EPIC_ORDER_KEY) if isinstance(metadata, dict) else None
+    if not isinstance(written, str):
+        return []
+    return [each.strip() for each in written.split(",") if each.strip()]
+
+
+def ordered_epics(beads):
+    """A project's Epics, given Beads already read, in the order they are built.
+
+    The Epics that are not closed, without the root Bead, by level, then by place in the
+    `epic_order` on the root Bead, and those not in that list after the placed ones by when
+    they were made. A status of deferred makes no difference: a deferred Epic stands as an
+    open one does. The Epics page, the main page's Epic sections, the Run queue and
+    `factory place` take the order from here, so they cannot drift apart.
+    """
+    rows = [bead for bead in beads if isinstance(bead, dict) and isinstance(bead.get("id"), str) and bead["id"]]
+    roots = roots_among(rows)
+    placed = {epic_id: place for place, epic_id in enumerate(_order_on(roots[0]))} if roots else {}
+    epics = [bead for bead in rows if _is_epic_bead(bead) and not is_root_bead(bead) and bead.get("status") != "closed"]
+
+    def key(bead):
+        level = priority_level(bead.get("priority"))
+        if bead["id"] in placed:
+            return (level, 0, placed[bead["id"]], "")
+        return (level, 1, 0, str(bead.get("created_at") or ""))
+
+    return sorted(epics, key=key)
+
+
+def epic_places(beads):
+    """Each ordered Epic's place in its level: its id to (its level, how many of its level stand before it)."""
+    places, seen = {}, {}
+    for bead in ordered_epics(beads):
+        level = priority_level(bead.get("priority"))
+        places[bead["id"]] = (level, seen.get(level, 0))
+        seen[level] = seen.get(level, 0) + 1
+    return places
+
+
+def _describe_place(level, place):
+    return f"P{level}, {place_name(place)} in its level"
+
+
+@contextmanager
+def _order_lock(repo):
+    """The lock over one project's Epic order, held while it is read and rewritten.
+
+    As `factory_core/start_requests.py` holds its lock: an exclusive flock on a lock file in
+    the project's .beads folder, so two moves of an order made at the same moment cannot each
+    read the order the other has not yet written.
+    """
+    folder = os.path.join(main_checkout(repo), ".beads")
+    with open(os.path.join(folder, "epic-order.lock"), "a+", encoding="utf8") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
+def place_epic(repo, epic_id, level, after=None, first=False):
+    """Moves one Epic to a level: to its start with `first`, directly after `after`, or to its end.
+
+    Reads Beads afresh under the order's lock, writes the list on the root Bead first and the
+    Epic's priority second (only where it differs), and drops closed Epics from the list. The
+    list written is the order as `ordered_epics` reads it after the move, so Epics that were
+    never placed take the places that reading already gave them and every other Epic keeps
+    the place it stood at. Answers (old place, new place) as the words `factory place` prints.
+
+    Raises PlaceRefused, changing nothing, for an Epic that is closed, the root Bead, a
+    project without a root Bead, a Bead that is no Epic, and a named neighbour that is
+    closed, no Epic, or no longer in the level named.
+    """
+    if not isinstance(level, int) or isinstance(level, bool) or not 0 <= level <= 4:
+        raise PlaceRefused(f"P{level} is not a level (P0 to P4), so nothing changed")
+    if not has_beads_project(repo):
+        raise PlaceRefused("this project has no root Bead, so nothing changed")
+    with _order_lock(repo):
+        listed = bd_json("-C", repo, "list", "--all", "--json", "--limit", "0", hard_deadline=time.monotonic() + PLACE_BD_SECONDS)
+        if not isinstance(listed, list):
+            raise PlaceRefused("this project's Beads could not be read, so nothing changed")
+        roots = roots_among(listed)
+        if not roots:
+            raise PlaceRefused("this project has no root Bead, so nothing changed")
+        root = roots[0]
+        by_id = {bead["id"]: bead for bead in listed if isinstance(bead, dict) and isinstance(bead.get("id"), str)}
+
+        def refuse(why):
+            raise PlaceRefused(f"{why}, so nothing changed")
+
+        target = by_id.get(epic_id)
+        if target is None:
+            refuse("this project has no such Epic")
+        if is_root_bead(target):
+            refuse("it is its project's root Bead")
+        if not _is_epic_bead(target):
+            refuse("it is not an Epic")
+        if target.get("status") == "closed":
+            refuse("the Epic is closed")
+        neighbour = None
+        if after is not None:
+            if after == epic_id:
+                refuse("an Epic cannot be placed after itself")
+            neighbour = by_id.get(after)
+            if neighbour is None:
+                refuse("the Epic to place it after is not in this project")
+            if is_root_bead(neighbour):
+                refuse("the Epic to place it after is its project's root Bead")
+            if not _is_epic_bead(neighbour):
+                refuse("what it was to be placed after is not an Epic")
+            if neighbour.get("status") == "closed":
+                refuse("the Epic to place it after is closed")
+            if priority_level(neighbour.get("priority")) != level:
+                refuse(f"the Epic to place it after stands at P{priority_level(neighbour.get('priority'))}, not P{level}")
+
+        places = epic_places(listed)
+        old_level, old_place = places[epic_id]
+        others = [bead for bead in ordered_epics(listed) if bead["id"] != epic_id]
+
+        def boundary(predicate):
+            return next((index for index, bead in enumerate(others) if predicate(priority_level(bead.get("priority")))), len(others))
+
+        # `others` stands by level then place, so the first of a level is the first at or above
+        # it and the end of a level is just before the first above it, level by level alike.
+        if after is not None:
+            at = next(index for index, bead in enumerate(others) if bead["id"] == after) + 1
+        elif first:
+            at = boundary(lambda here: here >= level)
+        else:
+            at = boundary(lambda here: here > level)
+        new_place = sum(1 for bead in others[:at] if priority_level(bead.get("priority")) == level)
+        new_order = [bead["id"] for bead in others]
+        new_order.insert(at, epic_id)
+
+        def write_failed(done, what):
+            # A call cut off at its limit answers with nothing on stderr (reads.run_bd), so an
+            # empty stderr is bd not answering, and whether the write happened is not known:
+            # the words say so rather than ending in the bare colon a refusal would leave.
+            said = done.stderr.strip()
+            if said:
+                return f"{what}: {said}"
+            return f"{what}: bd did not answer within {int(PLACE_BD_SECONDS)} seconds, so whether it happened is not known"
+
+        written = run_bd("-C", repo, "update", root["id"], "--set-metadata", f"{EPIC_ORDER_KEY}={','.join(new_order)}", track=False, timeout=PLACE_BD_SECONDS)
+        if written.returncode != 0:
+            raise PlaceRefused(write_failed(written, "the order could not be written"))
+        if old_level != level:
+            written = run_bd("-C", repo, "update", epic_id, "--priority", str(level), track=False, timeout=PLACE_BD_SECONDS)
+            if written.returncode != 0:
+                raise PlaceRefused(write_failed(written, f"its level could not be set to P{level} after the order was written"))
+        return _describe_place(old_level, old_place), _describe_place(level, new_place)
+
+
+def place(argv):
+    """`factory place <epic id> <P0-P4> [--first | --after <epic id>]`: see `place_epic`.
+
+    Puts the Epic at the end of the level named, at its start with `--first`, or directly
+    after the Epic named with `--after`, and prints the old and new place. A level that is
+    not P0 to P4, and every refusal of `place_epic`, changes nothing.
+    """
+    epic_id, level_text, after, first = None, None, None, False
+    words = iter(argv)
+    for word in words:
+        if (word == "--first" and after is not None) or (word == "--after" and first) or (word.startswith("--after=") and first):
+            sys.exit(f"factory: place takes --first or --after, not both\n{verb_usage('place')}")
+        elif word == "--first" and after is None:
+            first = True
+        elif word == "--after" and not first and after is None:
+            after = next(words, None)
+            if after is None:
+                sys.exit(verb_usage('place'))
+        elif word.startswith("--after=") and not first and after is None:
+            after = word.split("=", 1)[1] or None
+            if after is None:
+                sys.exit(verb_usage('place'))
+        elif word.startswith("-"):
+            sys.exit(f"factory: place does not take '{word}'\n{verb_usage('place')}")
+        elif epic_id is None:
+            epic_id = word
+        elif level_text is None:
+            level_text = word
+        else:
+            sys.exit(verb_usage('place'))
+    if epic_id is None or level_text is None:
+        sys.exit(verb_usage('place'))
+    level = priority_number(level_text)
+    if level is None:
+        sys.exit(f"factory: '{level_text}' is not a level (P0 to P4), so {epic_id} was not placed")
+    try:
+        old, new = place_epic(os.getcwd(), epic_id, level, after=after, first=first)
+    except PlaceRefused as refusal:
+        sys.exit(f"factory: {epic_id}: {refusal}")
+    print(f"factory: placed {epic_id} from {old} to {new}")
 
 
 def project_roadmap(repo, limits=None):
     """One project's roadmap entry, read from its root Bead, or the reason it has none.
 
-    One read of the project's Beads (`bd list --all`) finds both the root Bead and any
-    open Epic at P0, so a project never costs two reads of seconds each. The root Bead
-    is the Epic labelled as the project's root that has no parent (a child
+    One read of the project's Beads (`bd list --all`) finds the root Bead, the Epic
+    labelled as the project's root that has no parent (a child
     that inherited the label is never taken for it, fac-mre8.31); the earliest one wins
     when a project holds more than one, the way the first one kept is the one setup made.
     Its priority orders the project, its due date breaks
@@ -450,13 +670,7 @@ def project_roadmap(repo, limits=None):
     tags = sorted(
         label for label in (bead.get("labels") or []) if isinstance(label, str) and label != ROOT_LABEL
     )
-    status = bead.get("status")
-    if status == "closed":
-        state = "retired"
-    elif status == "deferred":
-        state = "paused"
-    else:
-        state = "active"
+    state = state_among(listed)
     moment = due_moment(due)
     overdue = state != "retired" and moment is not None and moment < datetime.now(timezone.utc)
     entry = {
@@ -468,38 +682,21 @@ def project_roadmap(repo, limits=None):
         "tags": tags,
         "overdue": overdue,
     }
-    # Left out when there is none, so no other project's JSON entry gains a key.
-    if has_open_p0_epic(listed):
-        entry["has_open_p0_epic"] = True
     return entry
 
 
-def roadmap_row(entry, below_floor_line=False):
-    """One roadmap entry as a text row: the project, its priority, due date and marks.
-
-    `below_floor_line` says whether the floor line stands above this row in its group,
-    where a project with a P0 Epic would read as waiting unless its row said otherwise.
-    """
+def roadmap_row(entry):
+    """One roadmap entry as a text row: the project, its priority, due date and marks."""
     parts = [entry["project"], f"P{entry['priority']}"]
     if entry.get("due"):
         parts.append(f"due {entry['due'][:10]}")
     if entry.get("overdue"):
         parts.append("OVERDUE")
-    if entry.get("has_open_p0_epic"):
-        parts.append("has a P0 Epic, so the floor does not hold it" if below_floor_line else "has a P0 Epic")
     if entry["state"] in ("paused", "retired"):
         parts.append(entry["state"])
     if entry.get("tags"):
         parts.append("tags: " + ", ".join(entry["tags"]))
     return "  ".join(parts)
-
-
-def effective_project_level(entry):
-    """A roadmap entry's project level, from the module that holds the build order.
-
-    The root Bead's priority, counted as P0 while the project has an open Epic at P0.
-    """
-    return project_level(entry.get("priority"), bool(entry.get("has_open_p0_epic")))
 
 
 def below_priority_floor(entry, floor_value):
@@ -509,15 +706,14 @@ def below_priority_floor(entry, floor_value):
     and the line `factory roadmap` draws all ask here, so a project one of them treats as
     above the floor is above it for the next. No floor means nothing stands below it. An
     entry naming no priority — no root Bead, or Beads bd could not read — counts as at or
-    above the floor, so the floor never hides a project nobody could place. While the
-    project has an open Epic at P0 its level is P0, so it never stands below any floor.
+    above the floor, so the floor never hides a project nobody could place.
     """
     if floor_value is None or not isinstance(entry, dict):
         return False
     priority = entry.get("priority")
     if isinstance(priority, bool) or not isinstance(priority, int):
         return False
-    return effective_project_level(entry) > floor_value
+    return priority_level(priority) > floor_value
 
 
 def priority_floor():
@@ -574,7 +770,7 @@ def floor(argv):
         if old is None:
             print("factory: no priority floor (every project is woken)")
         else:
-            print(f"factory: priority floor is P{old} (only projects at or above P{old}, or one with an open P0 Epic, are woken)")
+            print(f"factory: priority floor is P{old} (only projects at or above P{old} are woken)")
         return
     number = priority_number(argv[0])
     if argv[0].lower() == "none":
@@ -610,9 +806,8 @@ def roadmap(argv):
     entries as data, in the same order, for the GM to read. When the Profile names a
     priority floor, the text form draws a line above the first project below it in
     each group (or above the whole group when none sits above it) and the JSON form
-    carries `at_or_above_floor` for each project; what an open P0 Epic changes in both
-    is said at the top of this module. It only reads Beads and the projects file, never
-    writes, and never reaches the network: the GM's first look across projects stays
+    carries `at_or_above_floor` for each project. It only reads Beads and the projects file,
+    never writes, and never reaches the network: the GM's first look across projects stays
     cheap and the same every time.
     """
     as_json = False
@@ -674,7 +869,7 @@ def roadmap(argv):
             if not floor_drawn and below_priority_floor(entry, floor_value):
                 print(f"--- priority floor P{floor_value}: projects below this line wait ---")
                 floor_drawn = True
-            print(roadmap_row(entry, floor_drawn))
+            print(roadmap_row(entry))
     if problems:
         if sections:
             print()

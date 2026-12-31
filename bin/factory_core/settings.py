@@ -272,7 +272,7 @@ SETTINGS = [
     ),
     _entry(
         "MAX_PROJECTS", "Projects going at once",
-        "How many projects the Factory keeps going at the same time through its own waking. Projects are set going in roadmap order as places come free, counting one with an open Epic at P0 as P0. Lowering it stops nothing that is going, and a project the person names is set going whatever it says. 0 sets no project going by itself while those already going carry on, and one the person names still starts. An empty line means no limit, and a missing one the default.",
+        "How many projects the Factory keeps going at the same time through its own waking. Projects are set going in roadmap order as places come free. Lowering it stops nothing that is going, and a project the person names is set going whatever it says. 0 sets no project going by itself while those already going carry on, and one the person names still starts. An empty line means no limit, and a missing one the default.",
         "whole number", "4", "Runs and checks", "at once",
         minimum=0,
         allows_none=True,
@@ -280,7 +280,7 @@ SETTINGS = [
     ),
     _entry(
         "PRIORITY_FLOOR", "Priority floor",
-        "The lowest project priority this Mac wakes and sets to work: only projects at or above the floor are woken, and `factory roadmap` draws a line at the floor. A project with an open Epic at P0 counts as P0, however low its own priority stands. Changed with `factory floor` or through this list.",
+        "The lowest project priority this Mac wakes and sets to work: only projects at or above the floor are woken, and `factory roadmap` draws a line at the floor. Changed with `factory floor` or through this list.",
         "priority", "", "Runs and checks", "at once",
         allows_none=True,
         none_means="every project is woken, at any priority",
@@ -288,6 +288,12 @@ SETTINGS = [
     _entry(
         "WATCHDOG", "Whether the watchdog acts",
         "Whether the watchdog sets right a Manager or a Run that stopped with work left. on repairs, record writes what it would have done to its log and does nothing, and off looks at nothing.",
+        "choice", "on", "Runs and checks", "at once",
+        choices=["on", "record", "off"],
+    ),
+    _entry(
+        "TIDYING", "Whether the watchdog tidies idle Managers",
+        "Whether the watchdog asks Managers nobody needs to close themselves and closes their panes after them, opens Managers who are needed and not running, and once a day removes finished worktrees. on acts, record writes what it would have done to its log and does nothing, and off looks at nothing. It is read apart from WATCHDOG: either works whatever the other says.",
         "choice", "on", "Runs and checks", "at once",
         choices=["on", "record", "off"],
     ),
@@ -2257,7 +2263,7 @@ def replace_old_keys(profile, old_keys, key, value_from):
 _SET_IN_A_NEW_PROFILE = {
     "PM_MODEL", "EM_MODEL", "EO_MODEL", "GM_MODEL", "BOARD_PORT", "CHAINS", "CLAUDE", "PROJECTS_DIR", "PARTS",
     "ADDONS", "PHONE", "LANDING", "FULL_CHECKS", "MAX_RUNS", "MAX_PROJECTS", "PRIORITY_FLOOR",
-    "WATCHDOG", "GM_PEER", "SPEC_REVIEW", "PROTECTED_TARGETS", "ARCHON_HOME", "LIBRARY",
+    "WATCHDOG", "TIDYING", "GM_PEER", "SPEC_REVIEW", "PROTECTED_TARGETS", "ARCHON_HOME", "LIBRARY",
 }
 
 

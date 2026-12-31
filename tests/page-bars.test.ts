@@ -154,7 +154,7 @@ void test("while an app's snapshot program runs slowly for its own page, the mai
 void test("a Mac without the app has no such page to open, and one whose app fails says so in a line", async () => {
 	const mac = macWithPages();
 	const page = await servePage(mac);
-	assert.deepEqual((await page.data()).pages?.map((each) => [each.title, each.href, each.current]), [["Main", "./", true], ["Runs", "runs/", false], ["Settings", "settings/", false]]);
+	assert.deepEqual((await page.data()).pages?.map((each) => [each.title, each.href, each.current]), [["Main", "./", true], ["Epics", "epics/", false], ["Runs", "runs/", false], ["Settings", "settings/", false]]);
 
 	for (const [what, make] of Object.entries({
 		"nothing": () => { program(mac, "memory-bar-snapshot", "true"); }, "a failure": () => { program(mac, "memory-bar-snapshot", "exit 3"); },
@@ -165,7 +165,7 @@ void test("a Mac without the app has no such page to open, and one whose app fai
 		assert.deepEqual([answer.snapshot, answer.message], [null, "Memory is not available right now."], what);
 	}
 
-	assert.deepEqual((await barData(page, "/memory/")).pages.map((each) => [each.title, each.href, each.current]), [["Main", "../", false], ["Memory", "../memory/", true], ["Runs", "../runs/", false], ["Settings", "../settings/", false]]);
+	assert.deepEqual((await barData(page, "/memory/")).pages.map((each) => [each.title, each.href, each.current]), [["Main", "../", false], ["Epics", "../epics/", false], ["Memory", "../memory/", true], ["Runs", "../runs/", false], ["Settings", "../settings/", false]]);
 	const down = await openScreen("bar", { "data.json": () => Promise.reject(new Error("down")) }, "http://mac.test/usage/");
 	assert.ok(seen(down.body).includes("Usage is not available right now."));
 });
@@ -253,9 +253,11 @@ void test("the Runs page puts every Run under its Epic and project, whichever pa
 		{ name: "review", on: "codex-a/claude-opus-5-6/high", role: "work", state: "now", since: "2026-12-25T10:00:00Z" }, { name: "land", on: "", role: null, state: "next" },
 	]);
 
+	// The address no longer narrows the page to one project or Epic: the facts a filtered
+	// address once named are every project's Runs, with no filter answered.
 	const one = await runsData(page, "?project=alpha&epic=alpha-1");
-	assert.deepEqual([one.filter, runNames(one)], [{ project: "alpha", epic: "runs page" }, [["alpha", [["runs page", ["Every Run is named", "Epic review", "The page folds"]]]]]]);
-	assert.deepEqual((await runsData(page, "?project=nothing")).projects, []);
+	assert.deepEqual(["filter" in one, runNames(one)], [false, [["alpha", ["Which feed?", "A Bead of its own", "Compare one · two", ["runs page", ["Every Run is named", "Epic review", "The page folds"]]]]]]);
+	assert.deepEqual(runNames(await runsData(page, "?project=nothing")), runNames(every), "an address naming no project shows the same Runs");
 });
 
 /** A Mac with one build Run on a step inside its loop, and `session` to record what one of its AI steps runs on. */
@@ -443,7 +445,7 @@ void test("the Runs page names the builds that wait for their turn as it names R
 	mac.run("factory", ["pause", "the Mac is needed"]);
 
 	for (const query of ["?project=alpha", "?project=alpha&epic=alpha-1"]) {
-		assert.deepEqual(await waits(query), ["the Factory is paused: the Mac is needed", [first, last]]);
+		assert.deepEqual(await waits(query), ["the Factory is paused: the Mac is needed", [first, [2, "Beta's own", "beta", "", "beta-1 · factory-build"], [3, "Which feed?", "beta", "", "factory-research"], [4, "resume of Run 1234", "beta", "", ""], last]], "the address no longer narrows the waiting builds either");
 	}
 
 	assert.match(mac.run("factory", ["runs"]).stdout, /waiting 4 {2}resume of Run 1234: .*\nwaiting 5 {2}factory-build Run for Bead alpha-1\.1: .*\nnothing that waits may start now: the Factory is paused: the Mac is needed/);

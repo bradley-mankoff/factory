@@ -17,7 +17,7 @@ const facts = (projects: Array<Project>, more: Partial<PageData> = {}): PageData
 
 /** A time of today, as the server writes one. */
 const today = (hour: number, minute: number): string => new Date(new Date().setHours(hour, minute, 0, 0)).toISOString();
-const run = (title: string, step: string, on: string, more: Partial<Run> = {}): Run => ({ waiting: false, title, step, on, role: null, ...more });
+const run = (title: string, step: string, on: string, more: Partial<Run> = {}): Run => ({ id: title, waiting: false, title, step, on, role: null, steps: [], ...more });
 
 /** One project with an Epic section, holding these questions, and those at the project's own level. */
 const withAsks = (asks: Array<Ask>, below: Array<Ask> = []): PageData => facts([project("alpha", { asks, epics: [epic("alpha-1", "The page", { asks: below })] })]);
@@ -54,6 +54,15 @@ const insideSummary = (element: PageElement): boolean => {
 	return false;
 };
 
+/** Whether an element stands inside a button, where a tap on it would work that button. */
+const insideButton = (element: PageElement): boolean => {
+	for (let parent = element.parentNode; parent; parent = parent.parentNode) {
+		if (parent.tagName === "BUTTON") {return true;}
+	}
+
+	return false;
+};
+
 /** A picture file a person could pick or paste: its bytes are the least of its kind, as a real photo's would be read. */
 const pictureFile = (name: string, type: string, bytes: string): PictureFile => ({ name, type, bytes });
 const bigPicture = (name: string, size: number): PictureFile => ({ name, type: "image/jpeg", bytes: Buffer.alloc(size) });
@@ -72,6 +81,13 @@ const choose = async (input: PageElement, files: Array<PictureFile>): Promise<vo
 const pasteInto = async (target: PageElement, files: Array<PictureFile>): Promise<void> => {
 	assert.ok(target.onpaste, "the box takes a paste");
 	await target.onpaste({ clipboardData: { files }, preventDefault: () => {} });
+};
+
+/** Types words into a box, through the input event a browser fires as he types. */
+const typeInto = (target: PageElement, words: string): void => {
+	target.value = words;
+	assert.ok(target.oninput, "the box answers typing");
+	target.oninput();
 };
 
 /** Two questions that can stand on the page together. */
@@ -139,21 +155,55 @@ void test("the page counts what is going and gives each project and Epic a headi
 	assert.equal(screen.document.getElementById("counts")?.textContent, "1 project · 1 Epic · 1 Run in motion", "and the words go once a newer one comes");
 });
 
-void test("each Run is a line under its Epic, one that waits marked, and the lines follow the facts", async () => {
-	const carrying = { ...run("Every Run is named", "ask", "gpt high", { waiting: true }), epic: "mobile page", note: "alpha-1.1 · factory-build" };
+void test("each Run is one folded line under its Epic, a tap opens its steps there and a second tap folds it, and an opened line stays open through a refresh", async () => {
+	const steps: Run["steps"] = [
+		{ name: "bead", on: "", role: null, state: "done" },
+		{ name: "work", on: "gpt-6.1-lumen/high", role: "work", state: "now", since: new Date(Date.now() - 330_000).toISOString() },
+		{ name: "checks", on: "gpt low", role: "review", state: "next" },
+	];
+
+	const carrying = run("Every Run is named", "work", "gpt-6.1-lumen/high", { waiting: true, id: "run-1", role: "work", steps });
 	const screen = await open(withRuns([carrying, run("Which feed?", "", "")]));
-	const lines = () => withClass(section(screen.body, "The page"), "run-line").map((line) => line.kids.map((part) => part.textContent));
-	assert.deepEqual(lines(), [["Every Run is named", "ask · gpt high"], ["Which feed?"]], "a line shows its name, its step and what that runs on, and no Bead's id or Workflow beside them");
-	assert.equal(withClass(screen.body, "run-line-waiting").length, 1);
+	const lineOf = (title: string): PageElement => the(screen.body, `the line ${title}`, (each) => each.className.split(" ").includes("run-line") && each.textContent.startsWith(title));
+	const headOf = (title: string): PageElement => the(lineOf(title), `the fold ${title}`, (each) => each.tagName === "BUTTON");
+
+	assert.deepEqual(seen(lineOf("Every Run is named")), ["Every Run is named", "work \u00b7", "gpt-6.1-lumen/high"], "folded, a line shows its name, its step and what that runs on — no Bead's id, Workflow or login beside them — and none of its steps");
+	assert.deepEqual([headOf("Every Run is named").attributes.get("aria-expanded"), withClass(lineOf("Every Run is named"), "run-line-steps")[0].hidden], ["false", true], "the line starts folded");
+	assert.equal(withClass(screen.body, "run-line-waiting").length, 1, "one that waits for him is marked");
+	await tap(headOf("Every Run is named"));
+	assert.deepEqual(seen(lineOf("Every Run is named")), ["Every Run is named", "work \u00b7", "gpt-6.1-lumen/high", "bead", "work", "5m", "checks", "gpt low"], "opened, the line shows each step with what it runs on and the time the going step has taken, as on the Runs page, and that step's model is not shown twice: it already stands on the folded line");
+	assert.deepEqual([headOf("Every Run is named").attributes.get("aria-expanded"), withClass(lineOf("Every Run is named"), "run-line-steps")[0].hidden, withClass(lineOf("Every Run is named"), "step-now").map((each) => seen(each)[0])], ["true", false, ["work"]], "and the step going now is marked as it is on the Runs page");
+	// A refresh with new facts redraws the line; what he opened stays open.
+	await screen.show(withRuns([{ ...carrying, on: "gpt-6.1-lumen/medium" }, run("Which feed?", "", "")]));
+	assert.deepEqual([headOf("Every Run is named").attributes.get("aria-expanded"), seen(lineOf("Every Run is named"))[2]], ["true", "gpt-6.1-lumen/medium"], "a line he opened stays open through a refresh, showing the new facts");
+	const stepLink = withClass(lineOf("Every Run is named"), "on-link").find((each) => each.href.endsWith("chains/#review"));
+	assert.ok(stepLink, "a step's model in the opened line links to its role on the Chains page");
+	assert.equal(insideButton(stepLink), false, "the model link stands outside the line's fold button, where a tap on it cannot fold the line");
+	await tap(stepLink);
+	assert.equal(headOf("Every Run is named").attributes.get("aria-expanded"), "true", "a tap on the model in the opened line neither folds nor unfolds it");
+	await tap(headOf("Every Run is named"));
+	assert.deepEqual([headOf("Every Run is named").attributes.get("aria-expanded"), withClass(lineOf("Every Run is named"), "run-line-steps")[0].hidden], ["false", true], "a second tap folds it again");
+	const detail = withClass(lineOf("Every Run is named"), "run-line-detail")[0];
+	assert.equal(detail.onclick, null, "the row under the head, where its step and model stand, carries no tap of its own: only the head button looks tappable, and it is the fold, so a near miss on the model beside it folds nothing");
+	assert.equal(headOf("Every Run is named").attributes.get("aria-expanded"), "false");
+	headOf("Every Run is named").focus();
+	await screen.show(withRuns([{ ...carrying, on: "gpt-6.1-lumen/low" }, run("Which feed?", "", "")]));
+	assert.equal(screen.document.activeElement, headOf("Every Run is named"), "a redraw gives the keyboard back to the line's fold button where it stood");
+	await tap(headOf("Every Run is named"));
+	headOf("Every Run is named").focus();
+	await screen.show(facts([project("alpha", { runs: [carrying], epics: [epic("alpha-1", "The page")] })]));
+	assert.equal(headOf("Every Run is named").attributes.get("aria-expanded"), "true", "the opening stands when the Run moves from its Epic to the project's own level");
+	assert.equal(screen.document.activeElement, headOf("Every Run is named"), "and the keyboard is given back to its fold button in the block it moved to");
+	await screen.show(withRuns([carrying]));
+	assert.equal(headOf("Every Run is named").attributes.get("aria-expanded"), "true", "and when it moves back under its Epic");
 	await screen.show(withRuns([run("Login used up", "work", "gpt high", { paused: true }), run("Asks", "ask", "gpt high", { paused: true, waiting: true })]));
-	assert.deepEqual([lines().map((parts) => parts[1]), withClass(screen.body, "run-line-waiting").length], [["paused at work · gpt high", "ask · gpt high"], 1], "one paused with nothing to answer says so and is not marked");
-	section(screen.body, "The page").open = true;
-	await screen.show(withRuns([run("Which feed?", "work", "gpt-6.1-lumen/high")]));
-	assert.deepEqual([lines(), section(screen.body, "The page").open], [[["Which feed?", "work · gpt-6.1-lumen/high"]], true], "a build's line shows its step and its model and thinking level, with no login before them");
+	assert.deepEqual([withClass(section(screen.body, "The page"), "run-line").map((each) => seen(each)[1]), withClass(screen.body, "run-line-waiting").length], [["paused at work \u00b7", "ask \u00b7"], 1], "one paused with nothing to answer says so and is not marked");
 	await screen.show(withRuns([]));
 	assert.equal(withClass(screen.body, "run-lines").length, 0);
+	await screen.show(withRuns([carrying]));
+	assert.equal(headOf("Every Run is named").attributes.get("aria-expanded"), "false", "a Run that ended and came back is folded again, not held open from before");
 	await screen.show(facts([project("alpha", { runs: [run("Epic review", "work", "gpt high")] })]));
-	assert.deepEqual(withClass(screen.body, "run-line").map((line) => seen(line)), [["Epic review", "work ·", "gpt high"]], "one at the project's own level shows the same, and nothing else");
+	assert.deepEqual(withClass(screen.body, "run-line").map((line) => seen(line)), [["Epic review", "work \u00b7", "gpt high"]], "one at the project's own level is one folded line the same way, under its project");
 });
 
 void test("a Manager's line says only its model and thinking level: no login, no time of its last answer and no usage bar, and no line where the facts hold none", async () => {
@@ -211,7 +261,7 @@ void test("a Manager's model and a build's model link to their role on the Chain
 		["A", "gpt-6.1-lumen/high", "http://mac.test/hub/chains/#work"],
 	], "the GM's, the Project Manager's, the Epic Owner's and the build's models link to the Chains page at their own roles, showing only what they run on");
 	const plain = withClass(section(screen.body, "The page"), "run-line")[1];
-	assert.deepEqual([all(plain).some((each) => each.tagName === "A"), seen(plain)], [false, ["Checks the page", "checks ·", "gpt-6.1-lumen/low"]], "a build whose facts name no role shows its model as plain text, with no link");
+	assert.deepEqual([all(plain).some((each) => each.tagName === "A"), seen(plain)], [false, ["Checks the page", "checks \u00b7", "gpt-6.1-lumen/low"]], "a build whose facts name no role shows its model as plain text, with no link");
 	assert.deepEqual(links().map(insideSummary), [false, false, false, false], "no link stands in a section heading, where a tap would fold the section");
 	const opens = (): Array<boolean> => [section(screen.body, "alpha ·").open, section(screen.body, "The page").open];
 	assert.deepEqual(opens(), [false, false], "both sections start folded");
@@ -736,6 +786,81 @@ void test("yes to all carries the pictures chosen on its cards at their numbers,
 	assert.deepEqual(screen.sent.map((each) => each.body), [{ project: "alpha", bead: "alpha-1", run: null, ask: "q-1", answers: [{ number: 1, yes: true, pictures: [asSent(png)] }, { number: 2, yes: true }, { number: 3, yes: true, pictures: [asSent(gif)] }] }]);
 });
 
+void test("typing words in one question of a round switches Yes to all off at once, emptying the box or leaving only blanks switches it back on, and Submit answers can be tapped throughout", async () => {
+	const { screen, block, cards } = await grilling();
+	const yesToAll = () => button(block, "Yes to all");
+	const submit = () => button(block, "Submit answers");
+	assert.deepEqual([yesToAll().disabled, submit().disabled], [false, false], "with nothing typed, both can be tapped");
+	typeInto(box(cards[1]), "use the live name");
+	assert.deepEqual([yesToAll().disabled, submit().disabled], [true, false], "words in one box switch Yes to all off, and Submit answers stays on");
+	await tap(yesToAll());
+	assert.deepEqual(screen.sent, [], "a tap on the greyed-out Yes to all sends nothing");
+	typeInto(box(cards[1]), "");
+	assert.equal(yesToAll().disabled, false, "emptying the box switches it back on");
+	typeInto(box(cards[1]), "   ");
+	assert.deepEqual([yesToAll().disabled, submit().disabled], [false, false], "blanks alone are not words");
+	typeInto(box(cards[1]), "use the live name");
+	assert.equal(yesToAll().disabled, true);
+	await tap(submit());
+	assert.deepEqual([screen.sent.length, screen.sent[0]?.body], [1, { project: "alpha", bead: "alpha-1", run: null, ask: "q-1", answers: [{ number: 2, words: "use the live name" }] }], "Submit answers sends the typed words throughout");
+});
+
+void test("Yes to all is off when a question holds both a chosen Yes and typed words, and on when questions hold only a chosen Yes or a chosen picture", async () => {
+	const { block, cards } = await grilling();
+	const yesToAll = () => button(block, "Yes to all");
+	await tap(button(cards[0], "Yes"));
+	await choose(pictureInput(cards[2]), [pictureFile("card.gif", "image/gif", "gif-bytes")]);
+	assert.equal(yesToAll().disabled, false, "a chosen Yes, and a chosen picture on another question, switch nothing off");
+	await tap(button(cards[1], "Yes"));
+	typeInto(box(cards[1]), "use the live name");
+	assert.equal(yesToAll().disabled, true, "words count even where Yes is also chosen on that question");
+	typeInto(box(cards[1]), "");
+	assert.equal(yesToAll().disabled, false, "and with the words gone, the chosen Yes and picture alone leave it on");
+});
+
+void test("Yes to all is off as soon as the round is drawn again with words kept in a box, both when the round's wording changes and when another round takes its place", async () => {
+	const { screen, block, cards } = await grilling();
+	typeInto(box(cards[1]), "half");
+	assert.equal(button(block, "Yes to all").disabled, true);
+	await screen.show(facts([project("alpha", { asks: [ask({ kind: "grilling", question: roundText.replace("Round 2", "Round 2, again"), round: roundParts })] })]));
+	const reworded = withClass(block, "grilling-question");
+	assert.deepEqual([box(reworded[1]).value, button(block, "Yes to all").disabled], ["half", true], "the redrawn round holds the kept words, and Yes to all is off with no typing since the redraw");
+	const next = { heading: "Round 3", questions: roundParts.questions.map((each) => ({ ...each, title: `${each.title} Really?` })) };
+	await screen.show(facts([project("alpha", { asks: [ask({ id: "q-2", kind: "grilling", question: "Round 3", round: next })] })]));
+	const replaced = withClass(block, "grilling-question");
+	assert.deepEqual([box(replaced[1]).value, button(block, "Yes to all").disabled], ["half", true], "and when another round takes its place, the words it kept switch Yes to all off from the moment it is drawn");
+});
+
+void test("after Submit answers is refused, or its reply is lost, every button of the round is back on except Yes to all and the words are still in their box", async () => {
+	const round = ask({ kind: "grilling", question: roundText, round: roundParts });
+	const screen = await openHeld(withAsks([round]));
+	const block = withClass(screen.body, "ask")[0];
+	const cards = withClass(block, "grilling-question");
+	const backOnExceptYesToAll = (): boolean => all(block).filter((each) => each.tagName === "BUTTON" && each.textContent !== "Yes to all").every((each) => !each.disabled) && button(block, "Yes to all").disabled;
+	typeInto(box(cards[1]), "use the live name");
+	assert.equal(button(block, "Yes to all").disabled, true);
+	void tap(button(block, "Submit answers"));
+	await screen.reply("not now", 409);
+	assert.deepEqual([seen(block).includes("not now"), backOnExceptYesToAll(), box(cards[1]).value], [true, true, "use the live name"], "refused: the end of the send does not switch Yes to all back on over typed words, and every other button is on");
+	void tap(button(block, "Submit answers"));
+	await screen.lose();
+	assert.deepEqual([/could not be sent/.test(words(block)), backOnExceptYesToAll(), box(cards[1]).value], [true, true, "use the live name"], "and lost on the way: the same, with the words still in their box");
+});
+
+void test("words typed while Yes to all waits for a chosen picture to be read stop it, send nothing, stay in their box, and are said why in one sentence by the question", async () => {
+	const { screen, block, cards } = await grilling();
+	const slow: PictureFile = { name: "slow.jpg", type: "image/jpeg", bytes: "slow-bytes", delayMs: 500 };
+	const choosing = choose(pictureInput(cards[0]), [slow]);
+	const answering = tap(button(block, "Yes to all"));
+	typeInto(box(cards[1]), "use the live name");
+	await answering;
+	await choosing;
+	assert.deepEqual(screen.sent, [], "nothing was sent");
+	assert.match(words(block), /Yes to all was not sent because words were typed while a picture was being read\./, "one plain sentence by the question says why");
+	assert.doesNotMatch(words(block), /Sending/);
+	assert.deepEqual([box(cards[1]).value, previews(cards[0]).length, button(block, "Yes to all").disabled, button(block, "Submit answers").disabled], ["use the live name", 1, true, false], "the words stay, the read picture stands, Yes to all is off over the words and Submit answers is on");
+});
+
 void test("a paste that also carries words is left to the browser, so its words are not lost for its picture", async () => {
 	const screen = await open(facts([project("alpha", { asks: [ask()] })]));
 	const block = askOn(screen, "Which one?");
@@ -869,8 +994,11 @@ void test("from the tap until the reply every button of that question is off, it
 		const screen = await openHeld(withAsks([asked, second]));
 		const block = withClass(screen.body, "ask")[0];
 		const off = () => all(block).filter((each) => each.tagName === "BUTTON").map((each) => each.disabled);
-		const [allOff, allOn] = [Array<boolean>(count).fill(true), Array<boolean>(count).fill(false)];
-		box(block).value = "My words";
+		const allOff = Array<boolean>(count).fill(true);
+		// Yes to all cannot be tapped while a box holds words, so its case types none; the round's answers keep their words, and Yes to all stays off over them when that send ends.
+		const typed = name === "Yes to all" ? "" : "My words";
+		const backOn = (): Array<boolean> => all(block).filter((each) => each.tagName === "BUTTON").map((each) => each.textContent === "Yes to all" && typed !== "");
+		box(block).value = typed;
 		void tap(button(block, name));
 		assert.deepEqual([off(), seen(block).includes("Sending…")], [allOff, true], what);
 		assert.equal(button(askOn(screen, "The other?"), "Yes").disabled, false, "another question can be answered meanwhile");
@@ -879,12 +1007,12 @@ void test("from the tap until the reply every button of that question is off, it
 		await tap(button(block, name));
 		assert.equal(screen.sent.length, 1, what);
 		await screen.reply("not now", 409);
-		assert.deepEqual([off(), seen(block).includes("Sending…"), seen(block).includes("not now"), box(block).value], [allOn, false, true, "My words"], `${what}, refused`);
+		assert.deepEqual([off(), seen(block).includes("Sending…"), seen(block).includes("not now"), box(block).value], [backOn(), false, true, typed], `${what}, refused`);
 		void tap(button(block, name));
 		assert.equal(screen.sent.length, 2, `${what}, tapped again`);
 		assert.doesNotMatch(words(block), /not now/);
 		await screen.lose();
-		assert.deepEqual([off(), /could not be sent/.test(words(block)), box(block).value], [allOn, true, "My words"], `${what}, never sent`);
+		assert.deepEqual([off(), /could not be sent/.test(words(block)), box(block).value], [backOn(), true, typed], `${what}, never sent`);
 		assert.equal(answerLine(screen), "", "it stands with its question");
 	}
 });
@@ -1288,15 +1416,18 @@ void test("Sending… is marked as help while an answer waits, a refusal as a re
 	assert.deepEqual([message().textContent, kinds()], ["recorded", [false, false, true]], "and a recorded answer is marked as saved");
 });
 
-void test("each heading opens its own Runs, where this Mac has the Runs page", async () => {
-	const pages = [{ title: "Main", href: "./", current: true }, { title: "Runs", href: "runs/", current: false }];
+void test("a project's information icon opens its Epics on the Epics page, and no icon stands beside an Epic, where this Mac has the Epics page", async () => {
+	const pages = [{ title: "Main", href: "./", current: true }, { title: "Epics", href: "epics/", current: false }, { title: "Runs", href: "runs/", current: false }];
 	const screen = await open({ ...withAsks([]), pages }, undefined, "http://mac.test/hub/");
-	const goRow = the(screen.document.getElementById("global") ?? screen.body, "the floor's row", (each) => each.tagName === "DIV" && each.kids.some((kid) => kid.tagName === "BUTTON"));
-	assert.equal(withClass(goRow, "runs-info-icon").length, 1, "the icon for every Run stands beside the go");
-	assert.deepEqual(withClass(screen.body, "runs-info-icon").map((each) => each.href.replace("http://mac.test/hub/", "")), ["runs/", "runs/?project=alpha", "runs/?project=alpha&epic=alpha-1"]);
+	const icons = () => withClass(screen.body, "epics-info-icon");
+	assert.equal(icons().length, 1, "one icon stands on the page: beside the project, none beside its Epic and none at the top beside the go");
+	assert.deepEqual([icons()[0].href, icons()[0].attributes.get("aria-label"), insideSummary(icons()[0])], ["http://mac.test/hub/epics/#alpha", "Epics for alpha", true], "the project's icon opens the Epics page on that project, from inside its heading");
+	assert.equal(withClass(screen.body, "runs-info-icon").length, 0, "no icon opens the Runs page any more: it stands in the menu");
+	await tap(icons()[0]);
+	assert.equal(section(screen.body, "alpha ·").open, false, "a tap on the icon opens the Epics page rather than folding the section it sits in");
 	const sidebar = screen.document.getElementById("sidebar");
 	assert.ok(sidebar);
-	assert.deepEqual(sidebar.kids.map((each) => [each.textContent, each.href, each.attributes.get("aria-current")]), [["Main", "http://mac.test/hub/", "page"], ["Runs", "http://mac.test/hub/runs/", undefined]]);
+	assert.deepEqual(sidebar.kids.map((each) => [each.textContent, each.href, each.attributes.get("aria-current")]), [["Main", "http://mac.test/hub/", "page"], ["Epics", "http://mac.test/hub/epics/", undefined], ["Runs", "http://mac.test/hub/runs/", undefined]], "the Epics page stands in the menu directly after Main, and the Runs page stays");
 	assert.deepEqual([...new Set(screen.asked)], ["/hub/data.json"], "every address stays under the one the page was opened at");
 	const menu = the(screen.body, "the menu button", (each) => each.attributes.get("id") === "menu-button");
 	await tap(menu);
@@ -1304,7 +1435,7 @@ void test("each heading opens its own Runs, where this Mac has the Runs page", a
 	await tap(menu);
 	assert.equal(sidebar.className, "");
 	await screen.show(withAsks([]));
-	assert.equal(withClass(screen.body, "runs-info-icon").length, 0);
+	assert.equal(icons().length, 0, "where the facts name no Epics page, no icon stands");
 });
 
 void test("the page opened at a gate's own address goes to that question once it is there, and never again", async () => {

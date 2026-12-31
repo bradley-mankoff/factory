@@ -96,10 +96,11 @@ def sidebar_pages(prefix, current):
     page's path segment), and a bar page that is switched off, or has neither
     file nor program on this Mac, is left out. The Runs and the Settings are
     the Factory's own, so every Mac has their pages and nothing switches
-    them off. The Chains page stands last, on a Mac that has the pi-chains
+    them off. The Epics page stands directly after Main, as the Factory's
+    own. The Chains page stands last, on a Mac that has the pi-chains
     settings program to serve it (chains_screen.py).
     """
-    pages = [{"title": "Main", "href": prefix or "./", "current": current == "main"}]
+    pages = [{"title": "Main", "href": prefix or "./", "current": current == "main"}, {"title": "Epics", "href": f"{prefix}epics/", "current": current == "epics"}]
     for page in [*filter(bar_page_available, pages_on()), {"path": "runs", "title": "Runs"}, {"path": "settings", "title": "Settings"}]:
         pages.append({"title": page["title"], "href": f"{prefix}{page['path']}/", "current": current == page["path"]})
     if chains_program() is not None:

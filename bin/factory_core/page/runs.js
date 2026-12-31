@@ -25,17 +25,6 @@ let facts = null;
 let ticking = [];
 let reachable = new Map();
 
-function timeSpan(since) {
-  const span = makeElement('span', 'run-time');
-  ticking.push([span, Date.parse(since)]);
-
-  return span;
-}
-
-function showTimes() {
-  for (const [span, at] of ticking) {span.textContent = Number.isNaN(at) ? '' : tickingText((Date.now() - at) / 1000, false);}
-}
-
 // A heading that folds what stands under it: the button, which carries `parts`
 // after its words, and the box it opens and closes.
 function foldable(key, startsOpen, words, parts) {
@@ -114,25 +103,9 @@ function nowLine(run) {
   return line;
 }
 
-function stepLine(runId, step) {
-  const line = makeElement('div', 'step step-' + step.state);
-  line.append(makeElement('span', 'step-name', step.name));
-
-  // What the step going now runs on already stands above, under the Run's name.
-  if (step.on && step.state !== 'now') {
-    const on = makeElement('span', 'run-on');
-    const link = onElement(step.on, step.role, '../chains/#');
-    on.append(link);
-
-    if (step.role) {reachable.set('model:' + runId + ':' + step.name, link);}
-
-    line.append(on);
-  }
-
-  if (step.since) {line.append(timeSpan(step.since));}
-
-  return line;
-}
+// The steps drawn once in shared.js (runStepLines), given this page's ticking times and the
+// names its model links are kept reachable by.
+const stepLines = (run) => runStepLines(run, '../chains/#', (since) => tickingSpan(since, ticking), (link, step) => reachable.set('model:' + run.id + ':' + step.name, link));
 
 function card(key, state, title, atTheEnd, line, opened) {
   const element = makeElement('article', 'run run-' + state);
@@ -143,7 +116,7 @@ function card(key, state, title, atTheEnd, line, opened) {
   return element;
 }
 
-const runCard = (run) => card('run:' + run.id, run.state, run.title, timeSpan(run.since), nowLine(run), [...run.steps.map((step) => stepLine(run.id, step)), makeElement('div', 'run-note', run.note)]);
+const runCard = (run) => card('run:' + run.id, run.state, run.title, tickingSpan(run.since, ticking), nowLine(run), [...stepLines(run), makeElement('div', 'run-note', run.note)]);
 
 // The ones that wait for him first, and the rest in the order they came.
 const cards = (runs) => [...runs].sort((one, other) => Number(other.state === 'asks') - Number(one.state === 'asks')).map(runCard);
@@ -195,29 +168,12 @@ function counted(projects, starts) {
   return parts.flatMap(([count, words]) => (count ? [words] : [])).join(' · ') || 'Nothing is building and nothing waits.';
 }
 
-// The filter this page's address named (fac-as77.24.2), with a tap that takes it
-// away. It names this page itself (../runs/), so it stays inside whatever mount
-// the page was reached through.
-function showFilter(filter) {
-  const container = document.getElementById('runs-filter');
-  const named = [filter?.project, filter?.epic].filter(Boolean).join(' · ');
-  container.textContent = '';
-  container.className = named ? 'runs-filter' : '';
-
-  if (!named) {return;}
-
-  const clear = makeElement('a', 'runs-filter-clear', 'Show all Runs');
-  clear.href = '../runs/';
-  container.append(makeElement('span', 'runs-filter-label', 'Showing only ' + named + ' Runs'), clear);
-}
-
 function draw() {
   const [held] = [...reachable].find(([, element]) => element === document.activeElement) ?? [];
   const container = document.getElementById('runs');
   ticking = [];
   reachable = new Map();
   container.textContent = '';
-  showFilter(facts.filter);
   document.getElementById('counts').textContent = facts.projects ? counted(facts.projects, facts.starts) : facts.message;
 
   if (!facts.projects) {return;}
@@ -226,14 +182,13 @@ function draw() {
 
   if (facts.starts.length) {container.append(startsSection(facts.starts, facts.held_back));}
 
-  showTimes();
+  showTicking(ticking);
   reachable.get(held)?.focus({preventScroll: true});
 }
 
-// What was kept for a Run that has ended goes, or it would gather for ever. A page
-// that shows only some of the Runs cannot tell which ended.
+// What was kept for a Run that has ended goes, or it would gather for ever.
 function dropEnded() {
-  if (!facts.projects || facts.filter) {return;}
+  if (!facts.projects) {return;}
 
   const ended = Object.keys(folds).filter((key) => /^(run|start):/.test(key) && !reachable.has(key));
 
@@ -246,15 +201,14 @@ function dropEnded() {
 
 async function loadRuns() {
   try {
-    // The page's own query rides along, so a filtered page gets filtered facts.
-    const answer = await fetch(pagePrefix() + 'data.json' + (location.search || ''));
+    const answer = await fetch(pagePrefix() + 'data.json');
     const data = await answer.json();
     const text = JSON.stringify(data);
 
     // The same facts leave the page alone, so a refresh never takes away what
     // he is about to tap.
     if (text === drawn) {
-      showTimes();
+      showTicking(ticking);
 
       return;
     }

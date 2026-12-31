@@ -52,8 +52,9 @@ is told in one sentence that nobody could be opened and why.
 queued Run has started). --allow-in-run is for the two fixed programs at a Run's end, bin/finish and
 the step that says a demo waits: they are programs and not agents, so they may open a Manager from
 inside a Run, where an agent may open nothing in the person's herdr. --woken, from bin/report-pm
---woken (factory wake) and from factory answer carrying the person's own words, says the caller
-has already chosen to open this Manager.
+--woken (factory wake, and the watchdog's daily tidying naming an unfinished worktree) and from
+factory answer carrying the person's own words, says the caller has already chosen to open this
+Manager.
 """
 import datetime
 import os
@@ -199,7 +200,7 @@ def main(argv):
             else:
                 # Whether an Owner stands is known only from its record, so nothing is
                 # written before that read: the file is the Owner's or the Project Manager's.
-                target = managers.last_known(owner)
+                target = managers.owner_of(repo, epic_id)
                 if target is not None:
                     label = owner
                     write_line(label, line, now)

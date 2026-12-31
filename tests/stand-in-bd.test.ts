@@ -37,6 +37,10 @@ const makeSide = (prepare: (bin: string) => void): Side => {
 	mkdirSync(join(dir, "home"));
 	prepare(bin);
 	const env = { ...process.env, HOME: join(dir, "home"), PATH: `${bin}:${process.env.PATH ?? ""}` };
+
+	// The metrics calls below compare each side's saved setting, which a DO_NOT_TRACK this
+	// shell exports would override on the real bd alone.
+	delete env.DO_NOT_TRACK;
 	const git: Side["git"] = (folder, ...args) => execFileSync("git", ["-C", folder, ...args], { env, encoding: "utf8" }).trim();
 	git(dir, "init", "-q", project);
 
@@ -245,6 +249,8 @@ void test("the stand-in bd answers every read and write as bd does", () => {
 	same("update", "$loose", "--parent", "");
 	same("update", "$heir", "--parent", "$needy", "--add-label", "one", "--add-label=two", "--remove-label", "big", "-p=3");
 	same("update", "$plain", "--status", "deferred", "--priority", "4");
+	same("update", "$heir", "--set-metadata", "epic_order=one,two");
+	same("show", "$heir", "--json");
 	sameHeading("needy");
 	sameHeading("plain");
 	sameReads();
@@ -313,6 +319,14 @@ void test("the stand-in bd reads a project from elsewhere as bd does", () => {
 	});
 
 	assert.deepEqual(standInAnswers, realAnswers, "from another repo, with -C");
+});
+
+void test("the stand-in bd switches its usage metrics as bd does", () => {
+	same("metrics");
+	same("metrics", "off");
+	same("metrics");
+	same("metrics", "on");
+	same("metrics");
 });
 
 void test("a child under an Epic deferred to a date is not ready on either bd, and is ready again once the date passes", () => {

@@ -13,7 +13,10 @@ fails a call whose arguments hold the text of $STAND_INS/archon-broken-args, and
 begun to hang (below), a call whose arguments hold the text of $STAND_INS/archon-broken-after-start.
 It hangs a call whose arguments hold the text of $STAND_INS/archon-hang-args, writing its process number
 to $STAND_INS/archon-hang.pid first, as a hanging start does.
-$STAND_INS/archon-slow holds the seconds a start takes, or an answer about a queue takes to arrive once it is read.
+`complete --force <branch>` removes the worktree of a Run it holds in this repo, as Archon's
+does; for a branch it holds no environment for it prints `Not found: <branch> (no active
+isolation environment)` and `Complete: 0 completed, 0 failed, 1 not found`, and exits 0,
+as Archon's does. $STAND_INS/archon-slow holds the seconds a start takes, or an answer about a queue takes to arrive once it is read.
 $STAND_INS/archon-runs-slow holds the seconds the first `workflow runs` answer takes, which spends it.
 While $STAND_INS/starts-after-a-question stands, the first answer about Runs is followed by the start of
 every pending one. While $STAND_INS/resumes-after-a-question stands, the answer about paused Runs
@@ -30,7 +33,6 @@ standing on that branch and leaves the Run listed, as the real command does.
 import fcntl
 import json
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -186,20 +188,27 @@ elif args[:2] in (["workflow", "run"], ["workflow", "resume"]):
         json.dump({"env": dict(os.environ), "folder": os.getcwd()}, handle)
     if hanging:
         hang()
-elif args[:1] == ["complete"]:
-    # `archon complete [--force] <branch>`: removes the worktree standing on that branch, as the
-    # real command does, leaving the Run in the list and the branch standing.
-    branch = args[-1]
-    for run in runs:
-        folder = run.get("working_path") or ""
-        if not folder or not os.path.isdir(folder):
-            continue
-        shown_branch = subprocess.run(["git", "-C", folder, "branch", "--show-current"], capture_output=True, text=True)
-        if shown_branch.stdout.strip() == branch:
-            common = subprocess.run(["git", "-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True).stdout.strip()
-            shutil.rmtree(folder, ignore_errors=True)
-            if common:
-                subprocess.run(["git", "--git-dir", common, "worktree", "prune"], capture_output=True)
-            break
+elif args[0] == "complete":
+    # As Archon's does: a branch a Run of this stand-in holds in this repo has its worktree
+    # removed; a branch it holds no environment for is Not found, exits 0 and removes
+    # nothing -- the worktree git still lists on that branch stays.
+    branch = next((word for word in args[1:] if not word.startswith("-")), "")
+    listed = subprocess.run(["git", "worktree", "list", "--porcelain"], capture_output=True, text=True)
+    held = None
+    for block in listed.stdout.split("\n\n"):
+        lines = block.splitlines()
+        if f"branch refs/heads/{branch}" in lines:
+            held = next((line[len("worktree "):] for line in lines if line.startswith("worktree ")), None)
+    held_by_run = bool(held) and any(
+        isinstance(run, dict) and os.path.realpath(run.get("working_path") or "") == os.path.realpath(held) for run in runs
+    )
+    if not held_by_run:
+        print(f"Not found: {branch} (no active isolation environment)")
+        print("Complete: 0 completed, 0 failed, 1 not found")
+    else:
+        removed = subprocess.run(["git", "worktree", "remove", "--force", held], capture_output=True, text=True)
+        if removed.returncode != 0:
+            sys.exit((removed.stderr or "could not remove the worktree").strip())
+        print("Complete: 1 completed, 0 failed, 0 not found")
 else:
     sys.exit(f"stand-in archon: no answer for {' '.join(args)}")

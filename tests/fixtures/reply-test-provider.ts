@@ -244,6 +244,14 @@ const streamSimple = (requested: Model<Api>, context: TranscriptContext, options
 };
 
 export default function replyTestProvider(pi: ExtensionAPI): void {
+	// `/reply-test-prompt` opens a real extension prompt, so a test can hold a Manager at work
+	// on a prompt nobody has answered. Nothing else invokes it.
+	pi.registerCommand("reply-test-prompt", {
+		description: "Open an input prompt for a test",
+		handler: async (_args, ctx) => {
+			await ctx.ui.input("Reply test prompt", "");
+		},
+	});
 	pi.registerProvider("reply-test", {
 		name: "Reply test provider",
 		api,

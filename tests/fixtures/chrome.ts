@@ -103,7 +103,7 @@ export type Page = {
 	locator: (selector: string) => Locator;
 	keyboard: { press: (key: string) => Promise<void> };
 	touchscreen: { tap: (x: number, y: number) => Promise<void> };
-	mouse: { click: (x: number, y: number) => Promise<void> };
+	mouse: { click: (x: number, y: number) => Promise<void>; move: (x: number, y: number, options?: { steps?: number }) => Promise<void>; down: () => Promise<void>; up: () => Promise<void> };
 	on: (event: string, handler: (request: { url: () => string }) => void) => void;
 };
 

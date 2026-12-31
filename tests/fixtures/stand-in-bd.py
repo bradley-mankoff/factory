@@ -22,10 +22,13 @@ the Beads as a list under "beads", with two hooks a test names in the same objec
 (Bead ids whose `show` fails, as a broken Beads read does) and "waitingExtras" (raw entries a
 `list --label waiting-on-human` answers beside the Beads, malformed ones included). The
 contributor routing above does not apply then: the file is the store, wherever the caller stands.
-Four environment hooks stand in for a bd that refuses one write: BD_FAIL_LABEL (the label whose
+Six environment hooks stand in for a bd that refuses one write: BD_FAIL_LABEL (the label whose
 add or removal fails), BD_FAIL_LABEL_PREFIX (every label starting so fails to add or remove),
-BD_FAIL_CLOSE (the Bead whose close fails) and BD_FAIL_COMMENTS (the Bead whose comment add fails).
-BD_FAIL_CLAIM (the Bead whose claim fails, as bd refuses a live claim held by another actor) joins them.
+BD_FAIL_CLOSE (the Bead whose close fails), BD_FAIL_COMMENTS (the Bead whose comment add fails),
+BD_FAIL_CLAIM (the Bead whose claim fails, as bd refuses a live claim held by another actor) and
+BD_FAIL_METRICS_OFF (`metrics off` fails). `metrics`, `metrics on` and `metrics off`
+keep their saved setting in the bd config file under the config home, as bd does, with no Beads
+database asked for; `metrics example` is a call nothing here makes, so it is refused.
 """
 import fcntl
 import json
@@ -48,8 +51,9 @@ OPTIONS = {
     "label list": ("", "--json"),
     "label add": ("", ""),
     "label remove": ("", ""),
-    "update": ("--status -s --priority -p --parent --add-label --remove-label", "--claim"),
+    "update": ("--status -s --priority -p --parent --add-label --remove-label --set-metadata --unset-metadata", "--claim"),
     "close": ("--reason", ""),
+    "metrics": ("", ""),
 }
 # What `init` commits, beside the .gitignore that keeps the store itself out of git.
 INIT_FILES = """.agents/skills/beads/SKILL.md .agents/skills/beads/agents/openai.yaml .beads/README.md .beads/config.yaml
@@ -125,6 +129,75 @@ if verb == "init":
     for command in (["config", "beads.role", "maintainer"], ["add", "--", *committed],
                     ["commit", "-q", "-m", "bd init: initialize beads issue tracking", "--", *committed]):
         subprocess.run(["git", "-C", repo, *command], check=True)
+    sys.exit()
+
+
+def metrics_config_path():
+    """The bd config file carrying the saved metrics setting, as bd resolves it."""
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.environ["HOME"], ".config")
+    return os.path.join(base, "bd", "config.yaml")
+
+
+def metrics_saved_off():
+    """Whether the saved metrics setting is off; no setting counts as on, as in bd."""
+    path = metrics_config_path()
+    if not os.path.exists(path):
+        return False
+    in_metrics = False
+    with open(path, encoding="utf8") as handle:
+        for line in handle:
+            if not line.startswith((" ", "\t")):
+                in_metrics = line.strip() == "metrics:"
+            elif in_metrics and line.strip().startswith("disabled:"):
+                return line.split(":", 1)[1].strip() == "true"
+    return False
+
+
+def save_metrics_saved(off):
+    """Writes the saved metrics setting, leaving every other line of the config standing."""
+    path = metrics_config_path()
+    lines = open(path, encoding="utf8").read().splitlines() if os.path.exists(path) else []
+    kept, skipping = [], False
+    for line in lines:
+        if not line.startswith((" ", "\t")):
+            skipping = line.strip() == "metrics:"
+        if not skipping:
+            kept.append(line)
+    kept += ["metrics:", f"    disabled: {'true' if off else 'false'}",
+             '    endpoint: "https://gastownhall-eventsapi.com/mp/collect"']
+    replace(path, "\n".join(kept) + "\n")
+
+
+if verb == "metrics":
+    if words == []:
+        # As in bd, a DO_NOT_TRACK the shell sets overrides a saved on for that answer alone;
+        # bd's one-time note about the override is not reproduced, as nothing here reads it.
+        override = os.environ.get("DO_NOT_TRACK", "").lower() not in ("", "0", "false")
+        off = metrics_saved_off() or override
+        shown = "OFF" if off else "ON"
+        hint = "  Turn on:            bd metrics on" if off else "  Turn off:           bd metrics off"
+        print(f"Anonymous usage metrics: {shown}\n\n"
+              "What we collect: the name of each bd command you run, plus the bd version\n"
+              "and OS platform, keyed by a machine-derived, HMAC-protected ID. We never\n"
+              "collect your issues, paths, remotes, identity, or any text you type. Seeing\n"
+              "real usage patterns is how we decide what to improve next — thank you for\n"
+              "helping make bd better.\n\n"
+              "Where it goes: https://gastownhall-eventsapi.com/mp/collect\n\n"
+              "  See real examples:  bd metrics example\n"
+              f"{hint}")
+    elif words == ["off"]:
+        if os.environ.get("BD_FAIL_METRICS_OFF"):
+            sys.stderr.write("bd: could not switch metrics off\n")
+            sys.exit(1)
+        save_metrics_saved(True)
+        print("Anonymous usage metrics are now OFF. No usage data will be collected or sent.\n"
+              "Turn them back on anytime with `bd metrics on`. Thanks for giving them a try!")
+    elif words == ["on"]:
+        save_metrics_saved(False)
+        print("✓ Anonymous usage metrics are now ON. Thank you — this genuinely helps us make bd better!\n"
+              "   See what's sent with `bd metrics example`, or turn it off again with `bd metrics off`.")
+    else:
+        sys.exit(f"stand-in bd: no answer for {' '.join(args)}")
     sys.exit()
 
 asked = repo
@@ -456,6 +529,12 @@ elif verb == "update":
         bead["lease_expires_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 300))
     if option("--priority", "-p"):
         bead["priority"] = int(option("--priority", "-p"))
+    for written in given.get("--set-metadata", []):
+        key, _equals, value = written.partition("=")
+        bead.setdefault("metadata", {})[key] = value
+    for key in given.get("--unset-metadata", []):
+        if isinstance(bead.get("metadata"), dict):
+            bead["metadata"].pop(key, None)
     bead["updated_at"] = now()
     save()
     print(f"✓ Updated issue: {bead['id']} — {bead.get('title', '')}")
