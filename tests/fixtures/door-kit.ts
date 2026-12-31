@@ -4,37 +4,34 @@
  * The kept packages stand in `~/.cache/factory/door-kit/<key>`, where the key is a hash of the
  * script header of `bin/assistant-door`, which holds the pins, so a changed pin finds nothing kept
  * and downloads afresh. A test never runs a door on the kept folder itself: this helper takes a
- * copy-on-write copy (`cp -cR`) of it into a scratch folder, proves that copy by running the door
- * to its usage line offline, and hands back the uv environment that names the copy with
- * `UV_OFFLINE=1`. A copy that fails its proof is made once more, because another check may just
- * have been replacing the kept folder; a copy that fails again, and nothing kept at all, leads to
- * a download. The download fills a temporary folder beside the kept one, proves a copy of it
- * offline and publishes it by rename, with the environments uv made while filling left out of
- * what is kept, each copy making its own. Two checks that find nothing kept may both
- * download: the first to publish wins, and the other goes on with the copy it proved from its own
- * download. A caller replaces the kept folder only where it is the one that caller found stale or
- * unusable; a folder another check has since published is never replaced under it. A download is
- * tried again when it stalls or fails, bounded by a time limit each try, and when every try fails
- * the error says the door's packages could not be downloaded. Kept
- * packages older than a day are fetched afresh before they are used, with one try of at most 60
- * seconds; when that try fails, the kept ones are used as they are and nothing fails. A download
- * also removes kept folders of other pins that are older than thirty days, and fill folders a
- * killed check left behind once they are a day old.
+ * copy-on-write copy (`cp -cR`) of it into a scratch folder, proves that copy offline with
+ * `uv sync --script <the door's program>` (its exit code alone decides), and hands back the uv
+ * environment that names the copy with `UV_OFFLINE=1`. It never starts the door, so a broken
+ * door is found by the tests that start it, in the door's own words. A copy that fails its
+ * proof is made once more, because another check may just have been replacing the kept folder;
+ * a copy that fails again, and nothing kept at all, leads to a download. The download fills a
+ * temporary folder beside the kept one, proves a copy of it offline and publishes it by rename,
+ * with the environments uv made while filling left out of what is kept, each copy making its own. Two
+ * checks that find nothing kept may both download: the first to publish wins, and the other goes
+ * on with the copy it proved from its own download. A download is tried again when it stalls or
+ * fails, bounded by a time limit each try; when every try fails the error says the door's packages
+ * could not be downloaded, remembered for the rest of this test file so later calls fail at once
+ * with the same words. Kept packages older than a day are fetched afresh before they are used,
+ * with one try of at most 60 seconds; when that try fails, the kept ones are used as they are and
+ * nothing fails. A download also removes kept folders of other pins older than thirty days, and
+ * fill folders a killed check left behind once they are a day old.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomInt } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { scratchDir } from "./scratch.ts";
 
-const root = join(import.meta.dirname, "..", "..");
-const doorProgram = join(root, "bin", "assistant-door");
+const doorProgram = join(import.meta.dirname, "..", "..", "bin", "assistant-door");
 
 const DAY_MS = 86_400_000;
-const REFRESH_AGE_MS = DAY_MS;
 const PRUNE_AGE_MS = 30 * DAY_MS;
-const LEFTOVER_FILL_AGE_MS = DAY_MS;
 const PROOF_TIMEOUT_MS = 60_000;
 const REFRESH_TIMEOUT_MS = 60_000;
 const DOWNLOAD_TIMEOUT_MS = 180_000;
@@ -43,7 +40,7 @@ const DOWNLOAD_ATTEMPTS = 2;
 export type DoorKitOptions = {
 	/** The folder holding the kept kits, one folder per pin key inside it. Left out, `~/.cache/factory/door-kit`. */
 	cacheHome?: string;
-	/** Bounds every run of the door this helper makes: each download try, the one fresh try for stale packages and each offline proof. Left out, a download try gets 180 seconds and a fresh try or a proof 60. */
+	/** Bounds every run of uv this helper makes: each download try, the one fresh try for stale packages and each offline proof. Left out, a download try gets 180 seconds and a fresh try or a proof 60. */
 	timeoutMs?: number;
 };
 
@@ -88,15 +85,9 @@ const scriptHeader = (door: string): string => {
 
 	if (start < 0) {return lines.join("\n");}
 
-	const header: Array<string> = [];
+	const end = lines.findIndex((line, index) => index > start && line.trim() === "# ///");
 
-	for (const line of lines.slice(start + 1)) {
-		if (line.trim() === "# ///") {break;}
-
-		header.push(line);
-	}
-
-	return header.join("\n");
+	return lines.slice(start + 1, end < 0 ? undefined : end).join("\n");
 };
 
 /** The kept folder's key: a hash of the door's script header, so changed pins find nothing kept. */
@@ -109,35 +100,42 @@ const envFor = (folder: string): DoorKitEnv => ({
 	UV_OFFLINE: "1",
 });
 
-/** The first line a program said, for an error that names why a download failed. */
-const firstLine = (said: string): string => said.split("\n").find((line) => line.trim())?.trim().slice(0, 200) ?? "";
-
 /** The line naming a timed-out run where one stands, else the first line said: a progress line must not hide that the try was cut off. */
 const failureLine = (said: string): string => {
-	const timedOut = said.split("\n").find((line) => {
+	const lines = said.split("\n");
+
+	const timedOut = lines.find((line) => {
 		const lower = line.toLowerCase();
 
 		return lower.includes("timed out") || lower.includes("etimedout");
 	});
 
-	return timedOut?.trim().slice(0, 200) ?? firstLine(said);
+	return (timedOut ?? lines.find((line) => line.trim()))?.trim().slice(0, 200) ?? "";
 };
 
 /**
- * Runs the door to its usage line under `uvEnv`, bounded by `timeoutMs`, and says whether the
- * usage line was reached. The door reached with no port prints that line and stops, which is how
- * the door's own setting proves its kit installed. Offline, a missing package fails at once with
- * uv's words instead of waiting on a download.
+ * Runs `uv sync --script <the door's program>` under `uvEnv`, bounded by `timeoutMs`, and says
+ * whether uv succeeded, by its exit code alone. The sync installs what the program's header names
+ * and runs nothing, so the door itself is never started here. `--quiet` keeps uv's errors and
+ * drops its progress line, so a failure names uv's reason, not a path. Offline, a missing
+ * package fails at once with uv's words instead of waiting on a download.
  */
-const runDoor = (uvEnv: DoorKitEnv, offline: boolean, timeoutMs: number) => {
+const runUvSync = (uvEnv: DoorKitEnv, offline: boolean, timeoutMs: number) => {
 	const env: NodeJS.ProcessEnv = { ...process.env, ...uvEnv };
 
 	if (offline) {env.UV_OFFLINE = "1";} else {delete env.UV_OFFLINE;}
 
-	const done = spawnSync(doorProgram, [], { env, encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 16_777_216 });
+	// Detached, so a cut-off run is killed as its whole group, as tests/fixtures/door-server.ts
+	// kills its doors: killing uv alone would leave anything uv started running behind.
+	const done = spawnSync("uv", ["sync", "--script", doorProgram, "--quiet"], { env, encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL", detached: true, maxBuffer: 16_777_216 });
+
+	if (done.error?.code === "ETIMEDOUT" && done.pid !== undefined) {
+		try {process.kill(-done.pid, "SIGKILL");} catch { /* the group is already gone */ }
+	}
+
 	const said = `${done.stdout ?? ""}\n${done.stderr ?? ""}\n${done.error?.message ?? ""}`;
 
-	return { ok: said.includes("usage: assistant-door"), said };
+	return { ok: done.status === 0, said };
 };
 
 /** A copy-on-write copy of `source` in a scratch folder of its own, both uv folders made inside it. */
@@ -158,11 +156,7 @@ const copyFrom = (source: string): string => {
 	return copy;
 };
 
-/**
- * A proved copy of `source`, or nothing where neither of two copies reached the door's usage line
- * offline. The copy is made once more after a failure, because another check may just have been
- * replacing the kept folder under the first copy.
- */
+/** A proved copy of `source`, or nothing where neither of two copies synced offline: the second copy covers another check just replacing the kept folder under the first. */
 const provedCopy = (source: string, timeoutMs: number): DoorKitEnv | undefined => {
 	for (let attempt = 0; attempt < 2; attempt++) {
 		let copy: string;
@@ -173,7 +167,7 @@ const provedCopy = (source: string, timeoutMs: number): DoorKitEnv | undefined =
 			continue;
 		}
 
-		if (runDoor(envFor(copy), true, timeoutMs).ok) {return envFor(copy);}
+		if (runUvSync(envFor(copy), true, timeoutMs).ok) {return envFor(copy);}
 
 		rmSync(dirname(copy), { recursive: true, force: true });
 	}
@@ -191,12 +185,10 @@ const stripEnvironments = (cacheDir: string): void => {
 };
 
 /**
- * Publishes a filled folder as the kept one by rename, where the folder standing there is the one
- * `replaceIdentity` names (the one this caller found stale or unusable), moving it aside first and
- * taking it away once the new folder stands. Where another folder stands there — one a rival check
- * published first, or any folder where this caller found nothing kept — nothing is replaced: the
- * filled folder is left to the caller's removal, what the rival published stands, and the caller's
- * proved copy is its own download.
+ * Publishes a filled folder as the kept one by rename, replacing only the folder `replaceIdentity`
+ * names (the one this caller found stale or unusable), moved aside first. Where another folder
+ * stands there — a rival's, or any where this caller found nothing kept — nothing is replaced:
+ * the rival's stands, and this caller's proved copy is its own download.
  */
 const publish = (filled: string, place: Place, replaceIdentity: KeptIdentity | undefined): void => {
 	const current = identityOf(place.kept);
@@ -250,7 +242,7 @@ const pruneOldKits = (place: Place): void => {
 
 		const folder = join(place.cacheHome, entry.name);
 
-		const limit = entry.name.startsWith(".fill-") || entry.name.startsWith(".old-") ? LEFTOVER_FILL_AGE_MS : PRUNE_AGE_MS;
+		const limit = entry.name.startsWith(".fill-") || entry.name.startsWith(".old-") ? DAY_MS : PRUNE_AGE_MS;
 
 		try {
 			if (Date.now() - statSync(folder).mtimeMs > limit) {
@@ -262,11 +254,7 @@ const pruneOldKits = (place: Place): void => {
 	}
 };
 
-/**
- * One download of the door's packages into a temporary folder beside the kept one, proved on a
- * copy of it offline and published by rename. Throws, naming what the door said, where the
- * download stalls, fails or does not prove; whatever stands kept is untouched until the publish.
- */
+/** One download into a temporary folder beside the kept one, proved on a copy offline and published by rename, naming what uv said where it stalls, fails or does not prove. */
 const attemptDownload = (place: Place, replaceIdentity: KeptIdentity | undefined, fillTimeoutMs: number, proofTimeoutMs: number): DoorKitEnv => {
 	const filled = mkdtempSync(join(place.cacheHome, `.fill-${place.key.slice(0, 12)}-`));
 
@@ -274,10 +262,10 @@ const attemptDownload = (place: Place, replaceIdentity: KeptIdentity | undefined
 		mkdirSync(join(filled, "cache"), { recursive: true });
 		mkdirSync(join(filled, "python"), { recursive: true });
 
-		const downloaded = runDoor(envFor(filled), false, fillTimeoutMs);
+		const downloaded = runUvSync(envFor(filled), false, fillTimeoutMs);
 
 		if (!downloaded.ok) {
-			throw new Error(failureLine(downloaded.said) || "uv did not reach the door's usage line");
+			throw new Error(failureLine(downloaded.said) || "uv sync did not succeed");
 		}
 
 		stripEnvironments(join(filled, "cache"));
@@ -295,13 +283,20 @@ const attemptDownload = (place: Place, replaceIdentity: KeptIdentity | undefined
 	}
 };
 
+/** Failures this process already had, by cache folder and in their first words, so a later call in the same test file fails at once instead of downloading again. */
+const failedDownloads = new Map<string, string>();
+
 /**
  * The uv environment of a test file's own proved copy of the door's kept packages, downloading
  * and keeping them first where nothing usable is kept, as the header at the top of this file says.
  * Each call takes a fresh copy, so a test file calls once and keeps the environment it is given.
  */
 export const doorKitEnv = (options: DoorKitOptions = {}): DoorKitEnv => {
-	const cacheHome = options.cacheHome ?? join(homedir(), ".cache", "factory", "door-kit");
+	const cacheHome = resolve(options.cacheHome ?? join(homedir(), ".cache", "factory", "door-kit"));
+	const remembered = failedDownloads.get(cacheHome);
+
+	if (remembered) {throw new Error(remembered);}
+
 	const key = kitKey();
 	const place: Place = { cacheHome, kept: join(cacheHome, key), key };
 	const proofTimeoutMs = options.timeoutMs ?? PROOF_TIMEOUT_MS;
@@ -317,7 +312,7 @@ export const doorKitEnv = (options: DoorKitOptions = {}): DoorKitEnv => {
 	if (existsSync(place.kept)) {
 		const stale = ((): boolean => {
 			try {
-				return Date.now() - statSync(place.kept).mtimeMs > REFRESH_AGE_MS;
+				return Date.now() - statSync(place.kept).mtimeMs > DAY_MS;
 			} catch {
 				return false;
 			}
@@ -344,5 +339,8 @@ export const doorKitEnv = (options: DoorKitOptions = {}): DoorKitEnv => {
 		}
 	}
 
-	throw new Error(`the door's packages could not be downloaded${lastSaid ? `: ${lastSaid}` : ""}`);
+	const message = `the door's packages could not be downloaded${lastSaid ? `: ${lastSaid}` : ""}`;
+
+	failedDownloads.set(cacheHome, message);
+	throw new Error(message);
 };

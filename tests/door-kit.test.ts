@@ -2,9 +2,12 @@
  * The helper that gives a door test file its uv folders (tests/fixtures/door-kit.ts): the seam is
  * the helper called with a cache folder of the test's choosing, with a stand-in uv first on PATH
  * that records its calls and can fail or hang, so the helper's own tests need no network. The
- * stand-in answers as uv at the door's edge does: called through the door's own shebang for
- * `uv run --script`, it either leaves a ready marker in the uv cache it was given and reaches the
- * door's usage line, or it does not; offline, it reaches that line only where the marker stands.
+ * stand-in answers as `uv sync --script` at the door's edge does: it leaves a ready marker in
+ * the uv cache it was given and exits 0, or it does not and exits 1; offline, it succeeds only
+ * where the marker stands. Like the real uv, it prints its `Creating script environment at:`
+ * line before a failure unless `--quiet` was given, so a helper that read that line as the
+ * reason would be caught. Starting the door through its own shebang would call the stand-in as
+ * `uv run --script`, which the recorded calls show at once.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -13,9 +16,10 @@ import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { putProgram } from "./fixtures/copy-template.ts";
 import { doorKitEnv } from "./fixtures/door-kit.ts";
-import { scratchDir } from "./fixtures/scratch.ts";
+import { alive, scratchDir } from "./fixtures/scratch.ts";
 
 const DAY_MS = 86_400_000;
+const doorProgram = join(import.meta.dirname, "..", "bin", "assistant-door");
 
 const originalPath = process.env.PATH;
 const originalControl = process.env.DOOR_KIT_UV_CONTROL;
@@ -27,7 +31,7 @@ afterEach(() => {
 });
 
 const uvStandIn = String.raw`#!/usr/bin/env python3
-import os, sys, time
+import os, subprocess, sys, time
 from pathlib import Path
 
 control = Path(os.environ["DOOR_KIT_UV_CONTROL"])
@@ -35,7 +39,7 @@ cache = Path(os.environ.get("UV_CACHE_DIR", ""))
 offline = os.environ.get("UV_OFFLINE") == "1"
 control.mkdir(parents=True, exist_ok=True)
 with open(control / "uv.log", "a") as handle:
-    handle.write(("offline=1 " if offline else "offline=0 ") + cache.as_posix() + "\n")
+    handle.write(("offline=1 " if offline else "offline=0 ") + " ".join(sys.argv) + " cache=" + cache.as_posix() + "\n")
 
 def left(name):
     try:
@@ -46,28 +50,32 @@ def left(name):
 def set_left(name, value):
     (control / name).write_text(str(value))
 
-def usage():
-    print("usage: assistant-door <port> [--host <loopback address>]", file=sys.stderr)
+def progress():
+    if "--quiet" not in sys.argv:
+        print("Creating script environment at: " + (cache / "environments-v2" / "assistant-door-standin").as_posix(), file=sys.stderr, flush=True)
 
 if offline:
     if left("offline-failures-left") > 0:
         set_left("offline-failures-left", left("offline-failures-left") - 1)
+        progress()
         print("uv: offline and the packages are missing", file=sys.stderr)
         sys.exit(1)
     if not (cache / "door-kit-ready").exists():
+        progress()
         print("uv: offline and the packages are missing", file=sys.stderr)
         sys.exit(1)
     env = cache / "environments-v2" / "assistant-door"
     env.mkdir(parents=True, exist_ok=True)
     (env / "pyvenv.cfg").write_text("an environment uv made offline\n")
-    usage()
-    sys.exit(1)
+    sys.exit(0)
 
 if (control / "download-fails").exists():
+    progress()
     print("uv: downloading the packages failed", file=sys.stderr)
     sys.exit(1)
 if left("download-failures-left") > 0:
     set_left("download-failures-left", left("download-failures-left") - 1)
+    progress()
     print("uv: downloading the packages failed", file=sys.stderr)
     sys.exit(1)
 if (control / "download-hangs").exists():
@@ -75,6 +83,15 @@ if (control / "download-hangs").exists():
     time.sleep(60)
 if left("download-hangs-left") > 0:
     set_left("download-hangs-left", left("download-hangs-left") - 1)
+    print("Downloading pydantic-core", file=sys.stderr, flush=True)
+    time.sleep(60)
+if (control / "download-hangs-after-ready").exists():
+    number = left("download-successes") + 1
+    set_left("download-successes", number)
+    cache.mkdir(parents=True, exist_ok=True)
+    (cache / "door-kit-ready").write_text(os.environ.get("DOOR_KIT_UV_READY") or f"download-{number}\n")
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    (control / "hang-child-pid").write_text(str(child.pid))
     print("Downloading pydantic-core", file=sys.stderr, flush=True)
     time.sleep(60)
 
@@ -88,8 +105,7 @@ cache.mkdir(parents=True, exist_ok=True)
 env = cache / "environments-v2" / "assistant-door"
 env.mkdir(parents=True, exist_ok=True)
 (env / "pyvenv.cfg").write_text("an environment uv made while downloading\n")
-usage()
-sys.exit(1)
+sys.exit(0)
 `;
 
 type Harness = {
@@ -145,6 +161,8 @@ const ageFolder = (folder: string, agoMs: number): void => {
 	utimesSync(folder, when, when);
 };
 
+const pause = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
+
 /** Every file under a folder, by its path inside it and its text. */
 const filesUnder = (folder: string): Array<[string, string]> => {
 	const files: Array<[string, string]> = [];
@@ -185,6 +203,21 @@ void test("with nothing kept the helper downloads once and keeps the packages wi
 	assert.ok(calls(h, true).length >= 1, "the second use proves its copy offline");
 	assert.equal(readyText(second.UV_CACHE_DIR), "download-1\n", "the second use runs on the kept packages");
 	assert.equal(readyText(join(keptFolder(h), "cache")), "download-1\n", "and the kept packages are the ones first kept");
+});
+
+void test("the helper runs uv only as uv sync --script on the door's program and never starts the door", () => {
+	const h = harness();
+
+	doorKitEnv({ cacheHome: h.cacheHome, timeoutMs: 5000 });
+	doorKitEnv({ cacheHome: h.cacheHome, timeoutMs: 5000 });
+	const recorded = [...calls(h, false), ...calls(h, true)];
+
+	assert.ok(recorded.length >= 2, "the download and the offline proof were both recorded");
+
+	for (const line of recorded) {
+		assert.ok(line.includes(` sync --script ${doorProgram} `), `every uv call syncs the door's program: ${line}`);
+		assert.ok(!line.includes(" run --script"), `no uv call runs the door: ${line}`);
+	}
 });
 
 void test("a kept folder that does not work offline is replaced by a fresh download", () => {
@@ -238,17 +271,49 @@ void test("a download that stalls is tried again and then succeeds", () => {
 	assert.equal(readyText(env.UV_CACHE_DIR), "download-1\n", "the second try's packages are handed back");
 });
 
-void test("when every download try fails the error says the door's packages could not be downloaded", () => {
+void test("when every download try fails the error says the door's packages could not be downloaded and names uv's reason", () => {
 	const h = harness();
 
 	writeFileSync(join(h.control, "download-fails"), "");
+	let said = "";
 
-	assert.throws(
-		() => doorKitEnv({ cacheHome: h.cacheHome, timeoutMs: 5000 }),
-		/the door's packages could not be downloaded/,
-		"the failure is named as the door's packages that could not be downloaded",
-	);
+	try {
+		doorKitEnv({ cacheHome: h.cacheHome, timeoutMs: 5000 });
+	} catch (error) {
+		said = error instanceof Error ? error.message : String(error);
+	}
+
+	assert.match(said, /the door's packages could not be downloaded/, "the failure is named as the door's packages that could not be downloaded");
+	assert.ok(said.includes("uv: downloading the packages failed"), `the reason uv gave stands in the error: ${said}`);
+	assert.ok(!said.includes("Creating script environment at"), `uv's progress line does not stand in place of the reason: ${said}`);
 	assert.equal(calls(h, false).length, 2, "the download was tried again before the helper gave up");
+});
+
+void test("when every download fails a later call fails at once with the same words and downloads nothing more", () => {
+	const h = harness();
+
+	writeFileSync(join(h.control, "download-fails"), "");
+	let first = "";
+
+	try {
+		doorKitEnv({ cacheHome: h.cacheHome, timeoutMs: 5000 });
+	} catch (error) {
+		first = error instanceof Error ? error.message : String(error);
+	}
+
+	assert.match(first, /the door's packages could not be downloaded/, "the first failure names the download");
+	assert.equal(calls(h, false).length, 2, "the first call makes both tries");
+	let second = "";
+
+	try {
+		doorKitEnv({ cacheHome: h.cacheHome, timeoutMs: 5000 });
+	} catch (error) {
+		second = error instanceof Error ? error.message : String(error);
+	}
+
+	assert.equal(second, first, "the later call fails with the same words");
+	assert.equal(calls(h, false).length, 2, "the later call downloads nothing more");
+	assert.equal(calls(h, true).length, 0, "and proves nothing offline");
 });
 
 void test("kept packages older than a day are fetched afresh with one try", () => {
@@ -295,6 +360,37 @@ void test("kept packages older than a day are used as they are when the fresh tr
 	assert.equal(calls(h, false).length, 1, "the fresh try is made once only");
 	assert.equal(readyText(env.UV_CACHE_DIR), "download-1\n", "the kept packages are used as they are");
 	assert.equal(readyText(join(keptFolder(h), "cache")), "download-1\n", "and nothing replaces them");
+});
+
+void test("a refresh cut off after its download left packages behind uses the kept packages and leaves no process running", async () => {
+	const h = harness();
+
+	doorKitEnv({ cacheHome: h.cacheHome, timeoutMs: 5000 });
+	const kept = keptFolder(h);
+
+	ageFolder(kept, 2 * DAY_MS);
+	writeFileSync(join(h.control, "download-hangs-after-ready"), "");
+	clearCalls(h);
+	const started = Date.now();
+	const env = doorKitEnv({ cacheHome: h.cacheHome, timeoutMs: 1000 });
+
+	assert.ok(Date.now() - started < 10_000, "the cut-off refresh is not waited out");
+	assert.equal(calls(h, false).length, 1, "the fresh try is made once only, however far it came");
+	assert.equal(readyText(env.UV_CACHE_DIR), "download-1\n", "the kept packages are used as they are");
+	assert.equal(readyText(join(keptFolder(h), "cache")), "download-1\n", "and the cut-off refresh publishes nothing");
+	const childPid = Number(readFileSync(join(h.control, "hang-child-pid"), "utf8"));
+	let stillRunning = alive(childPid);
+
+	for (let tries = 0; stillRunning && tries < 20; tries++) {
+		await pause(100);
+		stillRunning = alive(childPid);
+	}
+
+	if (stillRunning) {
+		try {process.kill(childPid, "SIGKILL");} catch { /* already gone */ }
+	}
+
+	assert.equal(stillRunning, false, "the process the cut-off refresh left behind is not running");
 });
 
 void test("a download removes kept folders of other pins older than thirty days and leaves younger ones", () => {
