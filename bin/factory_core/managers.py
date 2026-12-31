@@ -254,7 +254,7 @@ def empty_look_counts(dead_before, same, boot_time, seen_file_at):
     cannot count as fresh on one moment while the other says it is old. A look with no Mac
     start to match counts nowhere. This is the one judgment of an empty pane seen twice:
     the watchdog's own look asks it before restarting a Manager in its pane, and the tidying
-    asks it before opening a Manager that died while the watchdog is not on."""
+    asks it before opening a needed Manager that died, whatever the watchdog's setting says."""
     if not (same and dead_before is not None and dead_before.get("empty")):
         return False
     empty_at = dead_before.get("empty_at")
@@ -940,20 +940,24 @@ def _locked_start(label):
         yield
 
 
-def restart_in_own_pane(manager):
-    """Types a dead Manager's start into the pane it died in, on its own conversation, and returns.
+def restart_in_own_pane(manager, wait=False, timeout=SESSION_TIMEOUT):
+    """Types a dead Manager's start into the pane it died in, on its own conversation.
 
-    The watchdog's way back (bin/watchdog), whose pane still stands at a shell prompt, so no new
-    pane is made. It takes the same per-Manager lock and leaves the same start note as
-    `bring_back` (`_start_in`, without waiting), so a line left for this Manager at once after
-    finds the start under way instead of opening it again in another pane and taking the
-    person's focus. A Manager already on record running, or whose start is already noted, is
-    left alone. What herdr refuses raises ManagerNotStarted with herdr's reason."""
+    The watchdog's way back (bin/watchdog), and the tidying's for a needed Manager that died
+    whose old pane stands at an empty shell prompt, so no new pane is made. It takes the same
+    per-Manager lock and leaves the same start note as `bring_back` (`_start_in`), so a line
+    left for this Manager at once after finds the start under way instead of opening it again
+    in another pane and taking the person's focus. A Manager already on record running, or
+    whose start is already noted, is left alone: the pane the start was typed into is handed
+    back, or "" when nothing was typed. With `wait` it waits until the Manager is ready within
+    `timeout`, raising ManagerStartedNotReady naming the pane when it is not, for a caller that
+    must know the Manager is up before it goes on; the watchdog's own repair does not wait.
+    What herdr refuses raises ManagerNotStarted with herdr's reason."""
     with _locked_start(manager.label):
         if find(manager.label) or _start_noted(manager.label):
-            return
+            return ""
         command = f"cd {shlex.quote(manager.folder)} && {command_to_bring_back(manager)}"
-        _start_in(manager.pane, manager.label, command, time.time(), SESSION_TIMEOUT, wait=False)
+        return _start_in(manager.pane, manager.label, command, time.time(), timeout, wait)
 
 
 def _bring_back_locked(manager, asked_as, timeout, wait, allow_in_run, first_message=""):

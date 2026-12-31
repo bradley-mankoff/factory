@@ -305,6 +305,15 @@ open(session, "a").write("{}\\n")
 with open(os.path.join(os.environ["STAND_INS"], f"pi-{label}.json"), "w") as handle:
     json.dump({"args": sys.argv[1:], "env": dict(os.environ), "folder": os.getcwd()}, handle)
 subprocess.run([${JSON.stringify(join(root, "bin", "record"))}, "manager-state", str(os.getpid()), "idle", "a-session", session])
+flip = os.path.join(os.environ["STAND_INS"], f"pi-flip-{label}")
+if os.path.exists(flip):
+    with open(flip) as handle:
+        flipped = handle.read()
+    with open(os.path.join(os.environ["STAND_INS"], "process-info.json"), "w") as handle:
+        handle.write(flipped)
+delay = os.path.join(os.environ["STAND_INS"], f"pi-delay-{label}")
+if os.path.exists(delay):
+    time.sleep(float(open(delay).read()))
 notices = os.path.join(os.path.expanduser("~"), ".local", "share", "factory", "notices", label)
 os.makedirs(os.path.dirname(notices), exist_ok=True)
 waiting = open(notices + ".md").read().count("\\n") if os.path.exists(notices + ".md") else 0

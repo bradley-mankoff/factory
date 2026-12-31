@@ -55,10 +55,11 @@ failing, or whose Notice came while it was busy needs nothing from here: it sees
 Every repair is one line in ~/Library/Logs/factory/watchdog.log and one in watchdog/faults.jsonl.
 After its own look, the same script tidies (factory_core/tidying.py): a Manager nobody needs is
 asked to close itself and its pane goes after it, a Manager who is needed and not running is
-opened (one that died is brought back by the look above in its own pane while the watchdog is
-on, and by the tidying while the watchdog is not on, only for a Manager who is needed and only
-when its pane is gone or has been seen at an empty shell prompt at two looks in a row for the
-same death), and once a day each finished worktree is removed with the command its row gives,
+opened -- whatever the watchdog's setting says, so a needed Manager that died is opened by the
+tidying too, only for a Manager who is needed and only when its pane is gone or has been seen at
+an empty shell prompt at two looks in a row for the same death, in its old pane then as this look
+above starts it, so it is started once and not twice where both turns would start it -- and once
+a day each finished worktree is removed with the command its row gives,
 under the TIDYING setting, read apart from WATCHDOG -- either works whatever the other says,
 and a failure in the tidying is one line here and never stops the look above. A look that is
 off for tidying reads nothing for it.
@@ -545,7 +546,7 @@ def main():
     if tidying_mode == "off":
         return
     try:
-        tidying.run(acting=tidying_mode == "on", log=log, watchdog_acting=mode == "on")
+        tidying.run(acting=tidying_mode == "on", log=log)
     except Exception as failure:
         log(f"tidying failed: {failure}")
 
