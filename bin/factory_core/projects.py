@@ -394,6 +394,24 @@ def roots_among(beads):
     return sorted((bead for bead in beads if is_root_bead(bead)), key=lambda root: str(root.get("created_at", "")))
 
 
+def state_among(beads):
+    """A project's state from Beads already read, as `project_roadmap` names it.
+
+    Retired when the earliest root Bead is closed, paused when it is deferred, and active
+    otherwise; None when no root Bead stands among them. A caller that could not read the
+    Beads at all holds no rows to ask with, and keeps what it has, as before.
+    """
+    roots = roots_among(beads)
+    if not roots:
+        return None
+    status = roots[0].get("status")
+    if status == "closed":
+        return "retired"
+    if status == "deferred":
+        return "paused"
+    return "active"
+
+
 # The metadata key on a project's root Bead holding the order of its Epics: Epic ids separated
 # by commas, first to last, over all levels. Nothing else holds an order.
 EPIC_ORDER_KEY = "epic_order"
@@ -648,13 +666,7 @@ def project_roadmap(repo, limits=None):
     tags = sorted(
         label for label in (bead.get("labels") or []) if isinstance(label, str) and label != ROOT_LABEL
     )
-    status = bead.get("status")
-    if status == "closed":
-        state = "retired"
-    elif status == "deferred":
-        state = "paused"
-    else:
-        state = "active"
+    state = state_among(listed)
     moment = due_moment(due)
     overdue = state != "retired" and moment is not None and moment < datetime.now(timezone.utc)
     entry = {

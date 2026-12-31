@@ -130,7 +130,7 @@ from factory_core import managers, news
 from factory_core import runs as runs_module
 from factory_core.asks import mac_wide_limits, project_asks
 from factory_core.place import BIN, FACTORY_ROOT
-from factory_core.projects import below_priority_floor, exported_beads, listed_repos, main_checkout, priority_floor, project_name, project_roadmap, roots_among
+from factory_core.projects import below_priority_floor, exported_beads, listed_repos, main_checkout, priority_floor, project_name, project_roadmap, state_among
 from factory_core.reads import _deadline_seconds_from_env, run_bounded
 
 # How long a Manager must have stood idle before the tidying may ask it to close. Inside two
@@ -1134,10 +1134,10 @@ def _tidy_managers(acting, log):
     # on no list, and one whose listed folder is gone, are reads that never arrived -- never
     # no questions -- so both keep their Managers too, each under the reason that is true of
     # it. Every read runs under the Mac-wide Ask limits, fresh for each project. The one
-    # export read supplies the root Bead too, whose closed status is the retired project
-    # `project_roadmap` names: a retired project's questions are left out, so they keep
-    # nobody here and open nobody -- they stand only on the status page -- and no second
-    # read is made to tell the project retired.
+    # export read supplies the root Bead too, whose state `state_among` -- the one step
+    # `project_roadmap` uses -- names: a retired project's questions are left out, so they
+    # keep nobody here and open nobody -- they stand only on the status page -- and no
+    # second read is made to tell the project retired.
     repositories = {project_name(repo): repo for repo in listed_repos()}
     asks_by_project, unreadable, unlisted = {}, set(), set()
     for project in sorted({manager.project for manager in candidates} | {manager.project for manager in closed}):
@@ -1150,10 +1150,8 @@ def _tidy_managers(acting, log):
             continue
         limits = mac_wide_limits()
         beads = exported_beads(repo, limits=limits)
-        if beads is not None:
-            roots = roots_among(beads)
-            if roots and roots[0].get("status") == "closed":
-                continue
+        if beads is not None and state_among(beads) == "retired":
+            continue
         asks, failed = project_asks(repo, open_only=True, limits=limits, beads=beads)
         if failed:
             unreadable.add(project)
