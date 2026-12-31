@@ -137,6 +137,12 @@ PRIORITY_FLOOR=
 # looks at nothing. It takes on, record, off.
 WATCHDOG=on
 
+# Whether the watchdog tidies idle Managers. Whether the watchdog asks Managers nobody needs to
+# close themselves, and closes their panes after them. on acts, record writes what it would have
+# done to its log and does nothing, and off looks at nothing. It is read apart from WATCHDOG: either
+# works whatever the other says. It takes on, record, off.
+TIDYING=on
+
 # --- Phone and peer ---
 
 # The other Mac. The other Mac, for the two-computer GM link: its ssh host, or user@host over the

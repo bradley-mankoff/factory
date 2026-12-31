@@ -292,6 +292,12 @@ SETTINGS = [
         choices=["on", "record", "off"],
     ),
     _entry(
+        "TIDYING", "Whether the watchdog tidies idle Managers",
+        "Whether the watchdog asks Managers nobody needs to close themselves, and closes their panes after them. on acts, record writes what it would have done to its log and does nothing, and off looks at nothing. It is read apart from WATCHDOG: either works whatever the other says.",
+        "choice", "on", "Runs and checks", "at once",
+        choices=["on", "record", "off"],
+    ),
+    _entry(
         "GM_PEER", "The other Mac",
         "The other Mac, for the two-computer GM link: its ssh host, or user@host over the ssh access this Mac already has. Each Mac's GM can then leave a line as a Notice for the other Mac's GM with `factory gm-send`; `factory live` reads the same setting to ask that Mac's version record over ssh. A release cut when the Factory's develop moves onto main is sent to that Mac too, into the folder its install names as its source, and that Mac is told to update.",
         "address", "", "Phone and peer", "at once",
@@ -2257,7 +2263,7 @@ def replace_old_keys(profile, old_keys, key, value_from):
 _SET_IN_A_NEW_PROFILE = {
     "PM_MODEL", "EM_MODEL", "EO_MODEL", "GM_MODEL", "BOARD_PORT", "CHAINS", "CLAUDE", "PROJECTS_DIR", "PARTS",
     "ADDONS", "PHONE", "LANDING", "FULL_CHECKS", "MAX_RUNS", "MAX_PROJECTS", "PRIORITY_FLOOR",
-    "WATCHDOG", "GM_PEER", "SPEC_REVIEW", "PROTECTED_TARGETS", "ARCHON_HOME", "LIBRARY",
+    "WATCHDOG", "TIDYING", "GM_PEER", "SPEC_REVIEW", "PROTECTED_TARGETS", "ARCHON_HOME", "LIBRARY",
 }
 
 

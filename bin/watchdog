@@ -53,9 +53,15 @@ failing, or whose Notice came while it was busy needs nothing from here: it sees
 (project-manager/factory-manager.ts, project-manager/notices.ts).
 
 Every repair is one line in ~/Library/Logs/factory/watchdog.log and one in watchdog/faults.jsonl.
+After its own look, the same script tidies (factory_core/tidying.py): a Manager nobody needs is
+asked to close itself and its pane goes after it, under the TIDYING setting, read apart from
+WATCHDOG -- either works whatever the other says, and a failure in the tidying is one line here
+and never stops the look above. A look that is off for tidying reads nothing for it.
+
 When a look finds the WATCHDOG setting other than the last one written down, or none written down
 yet, one line with the time and the new value goes to both places, in every mode; a look that is
-off writes that line and looks at no Manager and no Run. So the records can be read as before and
+off writes that line and its own look looks at no Manager and no Run (the tidying above may
+still). So the records can be read as before and
 after the moment it was switched on. A kind of fault that is repaired three times in a day, counting
 only repairs that were really made and not ones only written down on record, is a fault in the
 Factory, so its Project Manager gets one report naming each time, at most once a week for a kind.
@@ -74,7 +80,7 @@ import subprocess
 import sys
 import time
 
-from factory_core import managers, runs, settings
+from factory_core import managers, runs, settings, tidying
 from factory_core.place import BIN, FACTORY_ROOT
 from factory_core.projects import below_priority_floor, listed_repos, priority_floor, project_name, project_roadmap
 from factory_core.reads import bd_json, run_bounded
@@ -567,12 +573,18 @@ def look_at_runs(look):
 def main():
     mode = settings.get_value("WATCHDOG")
     write_setting_down(mode, past_faults())
-    if mode == "off":
+    if mode != "off":
+        look = Look(acting=mode != "record")
+        look_at_managers(look)
+        look.save_seen()
+        look_at_runs(look)
+    tidying_mode = settings.get_value("TIDYING")
+    if tidying_mode == "off":
         return
-    look = Look(acting=mode != "record")
-    look_at_managers(look)
-    look.save_seen()
-    look_at_runs(look)
+    try:
+        tidying.run(acting=tidying_mode == "on", log=log)
+    except Exception as failure:
+        log(f"tidying failed: {failure}")
 
 
 if __name__ == "__main__":

@@ -84,7 +84,6 @@ VERBS = {
     "roadmap": ("projects", "roadmap", "[--json]", "the projects in the person's order"),
     "floor": ("projects", "floor", "[<priority>|none]", "show or set the lowest priority the Factory wakes"),
     "settings": ("settings_command", "settings", "[--json] [<key> [<value>|--default] [--here]]", "show or change this Mac's settings"),
-    "spaces": ("spaces", "spaces", "[--close]", "which herdr spaces nobody uses"),
     "land": ("landing", "land", "<epic id> [--onto <branch>] | --promote [--release <version>]", "land an Epic, or move develop onto main"),
     "live": ("live", "live", "[--json] [<bead or epic id>]", "how far landed work has travelled on this Mac and the other Mac"),
     "new": ("making", "new", "<name>", "make a project"),

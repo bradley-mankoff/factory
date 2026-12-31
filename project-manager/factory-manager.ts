@@ -17,6 +17,18 @@
  * is lost. Restarts are spread over two minutes, because twenty Managers starting at once slow
  * the Mac.
  *
+ * **Closing itself.** A request left for this process in `close/<pid>` (the watchdog's tidying,
+ * factory_core/tidying.py) asks the same quiet, but with fifteen minutes since the last key
+ * instead of five -- the last key's moment is kept in the environment, so `/new`, a reload and
+ * the Manager's own restart do not make it look as if no key was ever pressed -- and no spread,
+ * because the request is dropped when older than two minutes
+ * -- one look of the watchdog -- and the tidying asks anew at its next look if the Manager is
+ * still nobody's. The Manager then quits pi as when a person quits it (not as a restart: no
+ * launcher follows, and the shutdown below writes its goodbye), and leaves the request standing,
+ * so the tidying can tell whose pane to close after it. A line that arrives while it closes is
+ * not lost: it stands in the Manager's Notice file, and the tidying opens the Manager again
+ * elsewhere through `bring_back` rather than closing that pane over it.
+ *
  * A model the person picked by hand survives. The launcher exports the model it started this
  * process on in `FACTORY_MANAGER_STARTED_MODEL`; a restart resolves those words with pi's own
  * `resolveCliModel`, the lookup pi itself used at the start — a thinking level after a colon,
@@ -46,7 +58,7 @@
  * stops a Manager.
  */
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { resolveCliModel } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext, ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -55,6 +67,7 @@ import { factoryRoot, whoAmI } from "./who.ts";
 const record = join(factoryRoot, "bin", "record");
 const stampFile = join(factoryRoot, "managers-stamp");
 const requestFile = join(factoryRoot, "restart", String(process.pid));
+const closeFile = join(factoryRoot, "close", String(process.pid));
 
 /** Milliseconds from the environment, for tests, or the default. */
 const millis = (name: string, usual: number): number => {
@@ -65,6 +78,11 @@ const millis = (name: string, usual: number): number => {
 
 const lookEvery = millis("FACTORY_MANAGER_LOOK_MS", 5000);
 const quietFor = millis("FACTORY_MANAGER_QUIET_MS", 5 * 60_000);
+const quietForClose = millis("FACTORY_MANAGER_CLOSE_QUIET_MS", 15 * 60_000);
+
+/** How long a close request stands before this Manager drops it: one look of the watchdog. */
+const closeRequestFor = 2 * 60_000;
+
 const spreadOver = millis("FACTORY_MANAGER_SPREAD_MS", 2 * 60_000);
 const failuresBeforeRestart = 3;
 const healAgainAfter = 60 * 60_000;
@@ -142,6 +160,15 @@ const attempt = (command: string, args: Array<string>, timeout: number): Promise
 		});
 	});
 
+/** How long ago a close request was left for this process, or null where none stands. */
+const closeRequestedFor = (): number | null => {
+	try {
+		return Date.now() - statSync(closeFile).mtimeMs;
+	} catch {
+		return null;
+	}
+};
+
 export default function manager(pi: ExtensionAPI): void {
 	const who = whoAmI();
 
@@ -156,7 +183,11 @@ export default function manager(pi: ExtensionAPI): void {
 	let current: ExtensionContext | undefined;
 	let writes: Promise<void> = Promise.resolve();
 	let asking = false;
-	let lastKeyAt = 0;
+	// The last key's moment, kept in the environment as the starting stamp and the healed hour
+	// are: a new or reloaded closure (/new, /resume, /reload) and the next process after this
+	// Manager restarts itself both inherit it, where a closure starting at 0 would read as no
+	// key pressed for fifteen minutes at once.
+	let lastKeyAt = Number(process.env.FACTORY_MANAGER_LAST_KEY_AT ?? 0) || 0;
 	let failures = 0;
 	let wantedSince = 0;
 	let restarting = false;
@@ -189,8 +220,8 @@ export default function manager(pi: ExtensionAPI): void {
 		return failures >= failuresBeforeRestart && Date.now() - healedAt > healAgainAfter ? "its last answers all failed" : "";
 	};
 
-	const quiet = (ctx: ExtensionContext): boolean =>
-		ctx.isIdle() && !ctx.hasPendingMessages() && !asking && ctx.ui.getEditorText().trim() === "" && Date.now() - lastKeyAt >= quietFor;
+	const quiet = (ctx: ExtensionContext, forMs: number): boolean =>
+		ctx.isIdle() && !ctx.hasPendingMessages() && !asking && ctx.ui.getEditorText().trim() === "" && Date.now() - lastKeyAt >= forMs;
 
 	const restart = (ctx: ExtensionContext): void => {
 		restarting = true;
@@ -246,6 +277,7 @@ export default function manager(pi: ExtensionAPI): void {
 		stopListening?.();
 		stopListening = ctx.mode === "tui" ? ctx.ui.onTerminalInput(() => {
 			lastKeyAt = Date.now();
+			process.env.FACTORY_MANAGER_LAST_KEY_AT = String(lastKeyAt);
 
 			return undefined;
 		}) : undefined;
@@ -256,6 +288,23 @@ export default function manager(pi: ExtensionAPI): void {
 		look = setInterval(() => {
 			if (restarting || !current) {return;}
 
+			const closing = closeRequestedFor();
+
+			if (closing !== null) {
+				if (closing > closeRequestFor) {
+					rmSync(closeFile, { force: true });
+					wantedSince = 0;
+
+					return;
+				}
+
+				// Quitting as a person quits it: `restarting` stays false, so the shutdown below
+				// writes this Manager's goodbye, and the request file stands for the tidying.
+				if (quiet(current, quietForClose)) {current.shutdown();}
+
+				return;
+			}
+
 			if (!reason()) {
 				wantedSince = 0;
 
@@ -264,13 +313,16 @@ export default function manager(pi: ExtensionAPI): void {
 
 			wantedSince ||= Date.now();
 
-			if (Date.now() - wantedSince >= wait && quiet(current)) {restart(current);}
+			if (Date.now() - wantedSince >= wait && quiet(current, quietFor)) {restart(current);}
 		}, lookEvery);
 		look.unref();
 	});
 
 	pi.on("agent_start", (_event, ctx) => {
 		current = ctx;
+		// A turn starting is not a Manager nobody needs any more: drop a close request left
+		// while it stood idle, rather than close it seconds after settling, with work going.
+		rmSync(closeFile, { force: true });
 		say("working");
 	});
 

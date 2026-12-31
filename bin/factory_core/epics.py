@@ -288,7 +288,7 @@ def bead_under_epic(repo, bead_id, epic):
     return any(record.get("id") == epic for record in ancestor_records(repo, bead_id))
 
 
-def read_bead_record(repo, bead):
+def read_bead_record(repo, bead, timeout=None):
     """One Bead as bd shows it, and whether bd could answer for it.
 
     bd answers an absent Bead plainly: exit 1, its not-found line on stderr and an
@@ -296,8 +296,9 @@ def read_bead_record(repo, bead):
     True): the Bead is absent, which ends a parent walk. Any other failure (no Beads
     database, say), or an answer that is not bd's JSON, gives (None, False): the
     record is unreadable, which refuses a walk that must not guess (fac-as77.34.2).
+    Given a timeout, a bd that does not answer within it is unreadable the same way.
     """
-    result = run_bd("-C", repo, "show", bead, "--json")
+    result = run_bd("-C", repo, "show", bead, "--json", timeout=timeout)
     if result.returncode != 0 and result.stderr:
         sys.stderr.write(result.stderr)
     parsed = True
@@ -315,9 +316,9 @@ def read_bead_record(repo, bead):
     return (row if isinstance(row, dict) else None), True
 
 
-def bead_record(repo, bead):
+def bead_record(repo, bead, timeout=None):
     """One Bead as bd shows it, or None when bd names no such Bead or could not answer."""
-    record, _readable = read_bead_record(repo, bead)
+    record, _readable = read_bead_record(repo, bead, timeout=timeout)
     return record
 
 

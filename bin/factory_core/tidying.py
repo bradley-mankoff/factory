@@ -1,0 +1,405 @@
+"""Tidying: Managers nobody needs close themselves, and their panes go after them.
+
+    bin/watchdog calls run(acting, log) at every look, after its own look
+
+The watchdog's tidying turn (fac-as77.36.2). A Manager the rule below does not name is asked to
+close (`managers.ask_to_close`): the Manager itself acts on the request once it is quiet for
+fifteen minutes, and drops a request older than two minutes (project-manager/factory-manager.ts).
+No program signals a Manager, reads its screen or types into its box to close it. It quits as
+when a person quits it, so its record holds its goodbye and no look reports it as died. At a
+later look the pane it held is closed, with its tab when only herdr's own sidebar would be
+left in it, and with its space when the tab was the space's last; a pane that never held a
+Manager, or in which something else now runs, is not closed.
+
+What stays open is the person's rule: everything that is working or waits for him, and the
+Managers above each (`who_is_needed`, the one function the closing here and the opening of
+needed Managers both ask, so no look closes what the next one opens). A Manager stays when it
+works or has a prompt open, when a Run it started is going or waits at a gate, when a question
+of its own is open, when a line in its Notice file still waits for it (`_waiting_notice`: one
+never taken in, or one it took in less than a day ago but has not acted on), when it has been
+idle for less than two minutes, when its pane is in the tab on screen, and when it is the GM,
+which always stays. Above a staying Epic Manager stand its
+Epic Owner and its Project Manager; above a staying Epic Owner stands its Project Manager. A
+read that could not be made keeps everything it would have decided about: Archon unreadable
+asks nobody to close, herdr unreadable does the same, and a project's questions unreadable
+keep every Manager of that project. A project's questions are read only for a project that has
+a Manager about to be asked to close.
+
+A line left in a Manager's Notice file while it closes must not lie unread: at the look that
+would settle its pane, a line that still waits opens the Manager again through
+`managers.bring_back` (asked with `why_it_waits`, as for the person's own answer), wherever
+its pane now is -- gone, holding something else, or behind another program. A Manager of a
+retired project is not opened: the tidying leaves retired projects out itself. Every other
+way back for a closed Manager already exists (`bin/tell-pm`, `factory answer`, a Run's ending).
+
+On record (`acting` False) nothing is asked and no pane is closed: one `would have:` line in
+the watchdog's log for each Manager it would have asked, pane or opening. Closings and
+openings are no faults and never go into faults.jsonl. The setting is `TIDYING` in
+`factory_core/settings.py`, read apart from `WATCHDOG` by the watchdog; with it off this
+module is not called and nothing here is read.
+"""
+import datetime
+import hashlib
+import json
+import os
+import time
+
+from factory_core import managers
+from factory_core import runs as runs_module
+from factory_core.asks import mac_wide_limits, project_asks
+from factory_core.projects import listed_repos, main_checkout, project_name, project_roadmap
+
+# How long a Manager must have stood idle before the tidying may ask it to close. Inside two
+# minutes it has only just settled, and the person may still be about to speak to it.
+IDLE_FOR = 2 * 60
+
+# How long a Notice a session took in stays retryable: project-manager/notices.ts reads a
+# `delivered` record older than its deliveredTtlMs, a day, as acted on, and so does the
+# waiting check here.
+DELIVERED_FOR = 24 * 60 * 60
+
+
+def _idle_seconds(manager):
+    """How long this Manager has stood in its state, or None when its moment cannot be read,
+    so an idle Manager of unknown standing is kept rather than asked on a guess."""
+    try:
+        then = datetime.datetime.fromisoformat(str(manager.state_at).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if then.tzinfo is None:
+        then = then.replace(tzinfo=datetime.timezone.utc)
+    return time.time() - then.timestamp()
+
+
+def _newest_by_label(everyone):
+    """Each Manager label's newest record, a running one first, as `last_known` chooses."""
+    by_label = {}
+    for manager in everyone:
+        held = by_label.get(manager.label)
+        if held is None or (manager.running, manager.started_at) > (held.running, held.started_at):
+            by_label[manager.label] = manager
+    return by_label
+
+
+def who_is_needed(everyone, going, asks_by_project, focused_panes, waiting=()):
+    """The labels of the Managers that must be open: the GM always; a running Manager that is
+    working, has a prompt open, has been idle for less than two minutes (or its standing cannot
+    be read), or whose pane is in the tab on screen; a Manager in `waiting`, whose Notice file
+    holds a line that still waits for a session to act on it (`_waiting_notice`, read by the
+    caller, so this stays a pure function of its arguments); the Manager that started each
+    going Run; the Manager each open question names in `asks_by_project` (project name to its
+    open Asks, as `asks.project_asks` answers them); and above each of those, its Epic Owner
+    and Project Manager, or its Project Manager. Pure, so the closing and the opening decide
+    by the same rule: a project missing from `asks_by_project` simply offers no question
+    here, and its caller keeps that project's Managers itself when their questions could not
+    be read."""
+    by_label = _newest_by_label(everyone)
+    people = list(by_label.values())
+    needed = set()
+    for manager in people:
+        if manager.role == "gm":
+            needed.add(manager.label)
+        elif manager.running:
+            idle_for = _idle_seconds(manager) if manager.state == "idle" else None
+            if manager.state != "idle" or manager.label in waiting or idle_for is None or idle_for < IDLE_FOR or manager.pane in focused_panes:
+                needed.add(manager.label)
+    for run in going or []:
+        if run.pane:
+            needed.add(run.pane)
+    for asks in asks_by_project.values():
+        for ask in asks:
+            if ask.get("asking_pane"):
+                needed.add(ask["asking_pane"])
+
+    def above(manager):
+        """The labels standing above this Manager: its Epic Owner and Project Manager, or its
+        Project Manager alone."""
+        labels = []
+        if manager.role == "em":
+            owner = next((each for each in people if each.role == "eo" and each.project == manager.project and each.epic == manager.epic), None)
+            if owner:
+                labels.append(owner.label)
+        if manager.role in ("em", "eo"):
+            project = next((each for each in people if each.role == "pm" and each.project == manager.project), None)
+            if project:
+                labels.append(project.label)
+        return labels
+
+    changed = True
+    while changed:
+        changed = False
+        for label in list(needed):
+            held = by_label.get(label)
+            if held is None:
+                continue
+            for over in above(held):
+                if over not in needed:
+                    needed.add(over)
+                    changed = True
+    return needed
+
+
+def _is_plugin(pane):
+    """The sidebar and other panes herdr's own plugins draw hold no one's work."""
+    return any(str(name).startswith("herdr-sidebar") for name in pane.get("tokens") or {}) or pane.get("label") == "Sidebar"
+
+
+def _waiting_notice(label):
+    """Whether a line in this Manager's Notice file (or a kept line beside it) still waits for
+    a session to act on it -- the one reading the closing and the opening again both ask. A
+    line waits when no session has acted on it and it is either never taken in (no record
+    beside the file says a session took it in) or taken in less than a day ago but not acted
+    on: a turn that failed or was stopped leaves its lines at `delivered` in
+    project-manager/notices.ts, and asking such a Manager to close would have a later look
+    open it again for that line and call the model again, around a circle, until the day
+    ends it. Past a day a delivered line counts as handled here, as notices.ts counts it
+    (its deliveredTtlMs), so it neither keeps its Manager open nor opens it again. The
+    records beside the file are read as notices.ts reads them: the last sound record for an
+    id wins, and one written before the time was kept reads as recorded long ago."""
+    lines = []
+    for suffix in (".md", ".held"):
+        try:
+            with open(os.path.join(managers.NOTICES, f"{label}{suffix}"), encoding="utf8", errors="ignore") as handle:
+                text = handle.read()
+        except OSError:
+            continue
+        # A line with no newline after it is one still being written, not a Notice.
+        for line in text.split("\n")[:-1]:
+            line = line[:-1] if line.endswith("\r") else line
+            if line.strip():
+                lines.append(line)
+    if not lines:
+        return False
+    statuses = {}
+    try:
+        with open(os.path.join(managers.NOTICES, f"{label}.status"), encoding="utf8", errors="ignore") as handle:
+            for line in handle:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(record, dict):
+                    continue
+                at = record.get("at", 0)
+                if not isinstance(record.get("id"), str) or record.get("status") not in ("delivered", "acted on") or isinstance(at, bool) or not isinstance(at, (int, float)):
+                    continue
+                statuses[record["id"]] = (record["status"], at)
+    except OSError:
+        pass
+    now_ms = time.time() * 1000
+    for line in lines:
+        held = statuses.get(hashlib.sha256(line.encode()).hexdigest()[:16])
+        if held is None:
+            return True
+        status, at = held
+        if status == "delivered" and now_ms - at <= DELIVERED_FOR * 1000:
+            return True
+    return False
+
+
+def _on_screen_panes(panes):
+    """Every pane in the tab the person is looking at: herdr shows the whole tab, sidebar or
+    split other half included, so every pane in the focused pane's tab is on screen, not only
+    the pane holding the focus."""
+    focused_tabs = {str(pane.get("tab_id")) for pane in panes if isinstance(pane, dict) and pane.get("focused") and pane.get("tab_id")}
+    return {
+        str(pane.get("pane_id"))
+        for pane in panes
+        if isinstance(pane, dict) and pane.get("pane_id") and (pane.get("focused") or (pane.get("tab_id") and str(pane.get("tab_id")) in focused_tabs))
+    }
+
+
+def _open_again(manager, acting, log):
+    """Opens a Manager that closed with a line that still waits, wherever its pane now is.
+    True when its old pane may be settled at this look -- opened elsewhere, or refused here --
+    and False when its close request and pane must stand for a later look: its opening is
+    already under way, herdr refused it for now, or its project's roadmap could not be read.
+    A retired project is left out here, as the shared design says: nothing is opened there."""
+    label = manager.label
+    why = managers.why_it_waits(manager, allow_in_run=True, woken=True)
+    if why:
+        log(f"did not open {label} again: {label} {why}")
+        return True
+    state = project_roadmap(main_checkout(manager.folder), limits=mac_wide_limits()).get("state")
+    if state == "unreadable":
+        log(f"could not read {manager.project}'s project, so {label} was not opened again")
+        return False
+    if state == "retired":
+        log(f"did not open {label} again: its project is retired")
+        return True
+    if not acting:
+        log(f"would have: opened {label} again, whose pane held a line while it closed")
+        return False
+    try:
+        started = managers.bring_back(manager, asked_as="watchdog", wait=False, allow_in_run=True)
+    except managers.ManagerNotStarted as failure:
+        log(f"could not open {label} again: {failure}")
+        return False
+    if not started.startswith("started "):
+        # Already running again, or its start is noted under way: the record then standing
+        # settles this pane at a later look, so nothing is said or dropped here.
+        return False
+    log(f"opened {label} again, whose pane held a line while it closed")
+    return True
+
+
+def _close_panes(everyone, panes, acting, log):
+    """Closes the pane of each Manager that closed at the tidying's asking and whose pane still
+    stands, with its tab or space when nothing else would be left in them. A line that still
+    waits opens its Manager again elsewhere first, whatever became of its pane; a pane in the tab
+    on screen, or behind another program, keeps its close request for a later look (a pane
+    somebody else now runs in, and a pane already gone, take theirs away once no line still
+    waits)."""
+    entries = {str(pane.get("pane_id")): pane for pane in panes if isinstance(pane, dict) and pane.get("pane_id")}
+    on_screen = _on_screen_panes(panes)
+    running_by_label = {}
+    for manager in everyone:
+        if manager.running:
+            running_by_label[manager.label] = manager
+
+    eligible = {}
+    for manager in everyone:
+        if not (manager.ended and manager.pane and managers.close_asked(manager)):
+            continue
+        back = running_by_label.get(manager.label)
+        if back is not None and back.pane == manager.pane:
+            managers.drop_close_request(manager)
+            continue
+        # A line that still waits, and this Manager not already back under another pane (where its
+        # new session reads the same Notice file), is settled before its pane is: a pane gone,
+        # taken by another agent or behind another program takes the request away below only
+        # once no line still waits to lie unread. Opened elsewhere or refused here, this pane may
+        # still be settled at this look; opening already under way keeps it for the next one.
+        if back is None and _waiting_notice(manager.label) and not _open_again(manager, acting, log):
+            continue
+        entry = entries.get(manager.pane)
+        if entry is None:
+            managers.drop_close_request(manager)
+            continue
+        if entry.get("agent"):
+            managers.drop_close_request(manager)
+            continue
+        if manager.pane in on_screen or not managers.at_a_shell_prompt(manager.pane):
+            continue
+        eligible.setdefault(manager.pane, []).append(manager)
+
+    if not eligible:
+        return
+    if not acting:
+        for pane_id in sorted(eligible):
+            for manager in eligible[pane_id]:
+                log(f"would have: closed {manager.label}'s pane")
+        return
+
+    plugin = {pane_id for pane_id, entry in entries.items() if _is_plugin(entry)}
+    standing = set(eligible) | plugin
+
+    def all_going(entries_held):
+        return bool(entries_held) and all(str(each.get("pane_id")) in standing for each in entries_held)
+
+    tabs = {}
+    spaces = {}
+    for entry in entries.values():
+        if entry.get("tab_id"):
+            tabs.setdefault(str(entry["tab_id"]), []).append(entry)
+        if entry.get("workspace_id"):
+            spaces.setdefault(str(entry["workspace_id"]), []).append(entry)
+    tabs_going = {tab for tab, held in tabs.items() if all_going(held) and any(str(each.get("pane_id")) in eligible for each in held)}
+    spaces_going = {space for space, held in spaces.items() if all_going(held) and any(str(each.get("pane_id")) in eligible for each in held)}
+
+    def closed_through(kind, target, managers_held, said):
+        """Closes one pane, tab or space for these Managers, logs it per Manager, and takes
+        their close requests away; a refusal is one line per Manager and the requests stand,
+        for the next look to try again."""
+        trouble = managers.close_herdr(kind, target)
+        for manager in managers_held:
+            if trouble:
+                log(f"could not close {manager.label}'s pane: {trouble}")
+            else:
+                managers.drop_close_request(manager)
+                log(f"closed {manager.label}'s pane{said}")
+        return not trouble
+
+    # Each pane is handled once in a look: a refused tab or space close is not retried pane by
+    # pane below it in the same look, only at the next one, its requests still standing.
+    done = set()
+    for space in sorted(spaces_going):
+        held = [manager for pane_id, holders in sorted(eligible.items()) if pane_id in {str(each.get("pane_id")) for each in spaces[space]} for manager in holders]
+        closed_through("workspace", space, held, ", its tab and its space")
+        done.update(pane_id for pane_id in eligible if pane_id in {str(each.get("pane_id")) for each in spaces[space]})
+    for pane_id in sorted(eligible):
+        if pane_id in done:
+            continue
+        entry = entries[pane_id]
+        tab = str(entry.get("tab_id") or "")
+        if tab and tab in tabs_going:
+            held = [manager for held_pane in sorted(eligible) if str(entries[held_pane].get("tab_id") or "") == tab for manager in eligible[held_pane]]
+            closed_through("tab", tab, held, " and its tab")
+            done.update(held_pane for held_pane in eligible if str(entries[held_pane].get("tab_id") or "") == tab)
+        elif closed_through("pane", pane_id, eligible[pane_id], ""):
+            done.add(pane_id)
+
+
+def run(acting, log):
+    """One tidying look: asks each Manager nobody needs to close itself, then closes the panes
+    of those that already have. `log` is the watchdog's one log line writer, so every line
+    lands in the watchdog's log beside its own."""
+    everyone = managers.every()
+    preliminary = who_is_needed(everyone, [], {}, set())
+    candidates = [manager for manager in everyone if manager.running and manager.label not in preliminary]
+    awaiting = [manager for manager in everyone if manager.ended and manager.pane and managers.close_asked(manager)]
+    if not candidates and not awaiting:
+        return
+
+    # One listing gets a minute, as the listing bin/run-slots rides on does, so a hung Archon
+    # cannot hold the watchdog's next looks: an answer that never arrived is None, never no Runs.
+    going = runs_module.going(timeout=60)
+    if going is None:
+        log("Archon could not be read, so no Manager was asked to close")
+        return
+    panes = managers.herdr_list("panes", "pane", "list")
+    if panes is None:
+        log("herdr could not be read, so no Manager was asked to close")
+        return
+    focused = _on_screen_panes(panes)
+
+    # A project's questions are read only when a Manager of it may be asked to close, and a
+    # read that failed keeps every Manager of that project. A project on no list, and one
+    # whose listed folder is gone, are reads that never arrived -- never no questions -- so
+    # both keep their Managers too, each under the reason that is true of it. Every read runs
+    # under the Mac-wide Ask limits, fresh for each project.
+    repositories = {project_name(repo): repo for repo in listed_repos()}
+    asks_by_project, unreadable, unlisted = {}, set(), set()
+    for project in sorted({manager.project for manager in candidates}):
+        repo = repositories.get(project)
+        if not project or repo is None:
+            unlisted.add(project)
+            continue
+        if not os.path.isdir(repo):
+            unreadable.add(project)
+            continue
+        asks, failed = project_asks(repo, open_only=True, limits=mac_wide_limits())
+        if failed:
+            unreadable.add(project)
+        else:
+            asks_by_project[project] = asks
+    for project in sorted(unreadable):
+        log(f"could not read {project}'s questions, so its Managers were left alone")
+    for project in sorted(unlisted):
+        log(f"{project or 'a project'} is not on this Mac's project list, so its Managers were left alone")
+
+    # A line that still waits keeps its Manager, and the Managers above it: asking it to close
+    # would have a later look open it again for that line. Only a Manager about to be asked
+    # has its Notice file read here, as its project's questions are.
+    waiting = {manager.label for manager in candidates if _waiting_notice(manager.label)}
+    needed = who_is_needed(everyone, going, asks_by_project, focused, waiting)
+    for manager in sorted(candidates, key=lambda each: each.label):
+        if manager.label in needed or manager.project in unreadable or manager.project in unlisted:
+            continue
+        if acting:
+            if managers.ask_to_close(manager):
+                log(f"asked {manager.label} to close")
+        else:
+            log(f"would have: asked {manager.label} to close")
+
+    _close_panes(everyone, panes, acting, log)

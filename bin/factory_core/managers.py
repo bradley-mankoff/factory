@@ -11,6 +11,9 @@ A Manager restarts itself, from inside pi, when it is idle, its text box is empt
 open and nobody has typed in its pane for a few minutes (project-manager/factory-manager.ts). It does so
 when what it runs on has changed, which it sees from the stamp install writes, and when asked
 to here. So no program types into a Manager's pane, and nothing the person is writing is lost.
+A Manager nobody needs closes itself the same way, when asked to in `close/<pid>` and quiet for
+fifteen minutes instead of five: it quits as when a person quits it, so its record holds its
+goodbye and nothing reports it as died.
 
     factory managers [--json]              who runs, in which state, on which model
     factory restart <label>|--all [<why>]  ask Managers to restart themselves once they are quiet
@@ -36,6 +39,7 @@ from factory_core.reads import _deadline_seconds_from_env, find_herdr, run_bound
 
 NOTICES = os.path.join(FACTORY_ROOT, "notices")
 RESTART_REQUESTS = os.path.join(FACTORY_ROOT, "restart")
+CLOSE_REQUESTS = os.path.join(FACTORY_ROOT, "close")
 START_LOCKS = os.path.join(FACTORY_ROOT, "start-locks")
 # The launchers, by the paths that last, because a Manager outlives this version. A checkout starts its own.
 START = os.path.join(LASTING_FOLDER, "project-manager", "start")
@@ -307,12 +311,16 @@ def at_a_shell_prompt(pane_id):
     foreground_process_group_id), and only when they are the same is nothing else in front: a
     shell script in front of the pane's shell, such as a Manager's launcher while it starts, is
     another group and does not count, though it is a shell all the same. False too when herdr
-    does not say, so nothing is typed into a pane nobody could look into."""
-    answer, error = run_command([find_herdr() or "herdr", "pane", "process-info", "--pane", pane_id], os.getcwd())
-    if error is not None:
+    does not say, so nothing is typed into a pane nobody could look into. The read is cut off
+    at twenty seconds, as every herdr read here is: no answer within it is the same False."""
+    try:
+        done = run_bounded([find_herdr() or "herdr", "pane", "process-info", "--pane", pane_id], default_timeout=20)
+    except OSError:
+        return False
+    if done is None or done.returncode != 0:
         return False
     try:
-        info = json.loads(answer)["result"]["process_info"]
+        info = json.loads(done.stdout)["result"]["process_info"]
         shell = info["shell_pid"]
         group = info["foreground_process_group_id"]
     except (ValueError, KeyError, TypeError):
@@ -409,7 +417,7 @@ def command_to_bring_back(manager, first_message=""):
 
     The conversation is last_known's for the Manager's label -- its newest record with the
     newest conversation file that still exists -- so every way back (the watchdog in the
-    pane it died in, bin/manager-resume, bring_back and the line `factory spaces` prints)
+    pane it died in, bin/manager-resume and bring_back)
     opens the same one, though the pane, folder, Epic and branch stay those of the Manager
     given. A Manager with no record at all keeps the conversation it was given, if its file
     stands. With `first_message`, the command also starts it on that message, after the
@@ -652,9 +660,11 @@ def short_name_of(bead):
 
 def _tab_label(manager):
     """What an Epic's tab is named: its short name, else its id. A Project Manager's tab is its
-    project's, which its own start renames to PM once it runs."""
+    project's, which its own start renames to PM once it runs. bd gets twenty seconds to name
+    the Epic; a bd that does not answer within them names the tab by its id, as an unreadable
+    Bead does, rather than holding the opening that asked."""
     if manager.epic:
-        bead = bead_record(main_checkout(manager.folder), manager.epic)
+        bead = bead_record(main_checkout(manager.folder), manager.epic, timeout=20)
         return (short_name_of(bead) if bead else "") or manager.epic
     return manager.project or os.path.basename(manager.folder)
 
@@ -671,6 +681,17 @@ def _run_herdr(*arguments):
     if done.returncode != 0:
         raise ManagerNotStarted((done.stderr or done.stdout).strip() or f"exit status {done.returncode}")
     return done.stdout
+
+
+def close_herdr(kind, target):
+    """Closes one pane, tab or space through herdr, handing back '' when it closed and herdr's
+    words when it did not, so a caller closing several things logs the trouble in its own words
+    beside the thing it tried to close."""
+    try:
+        _run_herdr(kind, "close", target)
+    except ManagerNotStarted as failure:
+        return str(failure)
+    return ""
 
 
 def made_pane(what, *arguments):
@@ -938,6 +959,43 @@ def ask_to_restart(manager, why):
     os.makedirs(RESTART_REQUESTS, exist_ok=True)
     with open(os.path.join(RESTART_REQUESTS, str(manager.pid)), "w", encoding="utf8") as handle:
         handle.write(why.strip() + "\n")
+
+
+def ask_to_close(manager):
+    """Leaves a request for this Manager process in `close/<pid>` that it acts on itself once it is quiet
+    for fifteen minutes, and drops when older than two minutes (project-manager/factory-manager.ts),
+    handing back True when a new request stood nothing there before, False when one already stood for
+    this process, so the one caller, the watchdog's tidying, asks and says so once. The file is left
+    standing when the Manager acts on it, so the tidying can tell at a later look that this Manager --
+    the process it named -- closed at its asking and its pane may go after it; `drop_close_request`
+    takes it away."""
+    os.makedirs(CLOSE_REQUESTS, exist_ok=True)
+    path = os.path.join(CLOSE_REQUESTS, str(manager.pid))
+    if os.path.exists(path):
+        # Already asked and not yet acted on: stand the request anew from this look, so the
+        # Manager drops it only once the tidying has stopped asking (it is needed again), not
+        # while it is merely not quiet yet.
+        try:
+            os.utime(path, None)
+        except OSError:
+            pass
+        return False
+    with open(path, "w", encoding="utf8") as handle:
+        handle.write(manager.label.strip() + "\n")
+    return True
+
+
+def close_asked(manager):
+    """Whether a close request stands for this Manager process."""
+    return os.path.exists(os.path.join(CLOSE_REQUESTS, str(manager.pid)))
+
+
+def drop_close_request(manager):
+    """Takes away this Manager process's close request, once its pane has gone or it has opened again."""
+    try:
+        os.unlink(os.path.join(CLOSE_REQUESTS, str(manager.pid)))
+    except OSError:
+        pass
 
 
 def stamp():

@@ -1,7 +1,7 @@
 /**
  * Who runs on this Mac (factory_core/managers.py over factory_core/record.py), and how the programs
  * that need a Manager find one, write to one and bring one back: `factory managers`, `factory
- * restart`, `factory spaces`, pm-find-manager, epic-owner-pane, manager-resume and tell-pm.
+ * restart`, pm-find-manager, epic-owner-pane, manager-resume and tell-pm.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -962,24 +962,6 @@ with open(os.path.join(os.environ["STAND_INS"], f"pi-{label}.json"), "w") as han
 	assert.equal(back.status, 0, back.stderr);
 	const { args } = mac.started("pm-app");
 	assert.equal(args[args.indexOf("--session") + 1], session, "on the older conversation, the newest one that still exists");
-});
-
-void test("a space is closed only when nothing in it has work, and how to bring its Manager back is printed", () => {
-	const mac = factoryHome();
-	const app = mac.project("app");
-	const busy = mac.project("busy", { beads: [{ id: "busy-1", issue_type: "epic", status: "in_progress" }] });
-	mac.manager("pm-app", { role: "pm", folder: app, pane: "p1", state: "idle" });
-	mac.manager("em-busy-busy-1", { role: "em", epic: "busy-1", folder: busy, pane: "p2", state: "working" });
-	mkdirSync(join(mac.factory, "notices"), { recursive: true });
-	mac.stand("workspaces.json", JSON.stringify({ result: { workspaces: [{ workspace_id: "w1", label: "app", focused: false }, { workspace_id: "w2", label: "busy", focused: false }] } }));
-	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p1", workspace_id: "w1", tab_id: "t1", label: "pm-app" }, { pane_id: "p2", workspace_id: "w2", tab_id: "t2", label: "em-busy-busy-1" }] } }));
-
-	const spaces = mac.run("factory", ["spaces"]).stdout;
-	assert.match(spaces, /CLOSE\s+app/);
-	assert.match(spaces, /KEEP\s+busy/);
-	mac.run("factory", ["spaces", "--close"]);
-	assert.match(mac.log("herdr"), /workspace close w1/);
-	assert.doesNotMatch(mac.log("herdr"), /workspace close w2/);
 });
 
 void test("when herdr refuses the command that starts a Manager, no space is left behind", () => {

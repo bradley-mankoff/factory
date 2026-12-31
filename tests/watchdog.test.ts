@@ -4,11 +4,13 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { putProgram } from './fixtures/copy-template.ts';
 import { factoryHome, promised } from './fixtures/factory-home.ts';
 import type { Home } from './fixtures/factory-home.ts';
 
@@ -52,6 +54,15 @@ const noticesOf = (mac: Home, label: string): string => {
 };
 
 const hoursAgo = (hours: number): string => new Date(Date.now() - hours * 3_600_000).toISOString();
+
+/** Writes one Notice line and the record of its being taken in -- `delivered` at `deliveredAt`, as project-manager/notices.ts records it when pi pulls a Notice into the conversation -- with no later record of a session acting on it, as when the turn holding it failed or was stopped. */
+const leaveDeliveredNotice = (mac: Home, label: string, deliveredAt: number): void => {
+	const line = "2026-12-30 10:00 a line taken in whose turn failed";
+	const id = createHash("sha256").update(line).digest("hex").slice(0, 16);
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	writeFileSync(join(mac.factory, "notices", `${label}.md`), `${line}\n`);
+	writeFileSync(join(mac.factory, "notices", `${label}.status`), `${JSON.stringify({ id, status: "delivered", at: deliveredAt })}\n`);
+};
 
 /** One assistant message asking for each tool call named, as pi writes it to a conversation file. */
 const callMessage = (ids: Array<string>): string =>
@@ -122,6 +133,29 @@ const died = async (stands: ReturnType<Home["manager"]>): Promise<void> => {
 	const gone = once(stands, "exit");
 	stands.kill("SIGKILL");
 	await gone;
+};
+
+/** Makes every Manager on this Mac look as if it has stood in its state `minutes` ago, so a look can tell idle from just settled. */
+const ageState = (mac: Home, minutes: number): void => {
+	const store = new DatabaseSync(join(mac.factory, "record.db"));
+	store.prepare("UPDATE managers SET state_at = ?").run(hoursAgo(minutes / 60));
+	store.close();
+};
+
+/** The close request tidying leaves for a Manager process, by its process number. */
+const closeRequest = (mac: Home, stands: ReturnType<Home["manager"]>): string => join(mac.factory, "close", String(stands.pid));
+
+/** What a real Manager does when it quits itself: it writes that it ended, and its process goes. */
+const goodbye = async (mac: Home, stands: ReturnType<Home["manager"]>): Promise<void> => {
+	mac.run("record", ["manager-ended", String(stands.pid)]);
+	await died(stands);
+};
+
+type StandingPane = { pane_id: string; workspace_id?: string; tab_id?: string; focused?: boolean; label?: string; agent?: string };
+
+/** Stands in herdr's pane list for this Mac. */
+const standingPanes = (mac: Home, panes: Array<StandingPane>): void => {
+	mac.stand("panes.json", JSON.stringify({ result: { panes } }));
 };
 
 void test("a Manager that died with work left is brought back in its own pane, on its own conversation, by the second look at its empty prompt, and only once", async () => {
@@ -739,7 +773,7 @@ void test("in record mode it writes down what it would do and does nothing, and 
 	assert.deepEqual(typed(mac), []);
 	assert.match(watchdogLog(mac), /would have: brought em-app-app-1 back/);
 
-	mac.profile("WATCHDOG=off\n");
+	mac.profile("WATCHDOG=off\nTIDYING=off\n");
 	const before = mac.log("archon");
 	mac.run("watchdog");
 	assert.equal(mac.log("archon"), before);
@@ -1073,7 +1107,7 @@ void test("a look on record, two looks on and a look off write exactly three set
 
 void test("a look that is off writes nothing else and looks at no Manager and no Run", async () => {
 	const mac = factoryHome();
-	mac.profile("WATCHDOG=off\n");
+	mac.profile("WATCHDOG=off\nTIDYING=off\n");
 	const { stands } = epicManager(mac, "idle");
 	mac.stand("process-info.json", atAShellPrompt);
 	mac.runs([
@@ -1115,4 +1149,568 @@ void test("two faults noted on record send no report at the first real repair, a
 	const told = noticesOf(mac, "pm-factory").trim().split("\n");
 	assert.equal(told.length, 1, "the third real repair sends one report");
 	assert.match(told[0] ?? "", /The watchdog met the same fault 3 times in a day: run-unheard/, "and it says three times, counting only the repairs really made");
+});
+
+void test("a Manager idle for two minutes that nobody needs is asked to close at one look, says goodbye itself, has its pane closed, and is never reported as died", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	standingPanes(mac, [{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false }]);
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(existsSync(closeRequest(mac, stands)), "the look left a close request for its process");
+	assert.match(watchdogLog(mac), /asked em-app-app-1 to close/);
+	assert.deepEqual(otherFaults(mac), [], "a closing is no fault and goes in no fault note");
+	assert.doesNotMatch(mac.log("herdr"), /pane close|tab close|workspace close/, "its pane stands until the Manager itself has gone");
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(existsSync(closeRequest(mac, stands)), "the request still stands at the next look");
+	assert.equal(watchdogLog(mac).split("asked em-app-app-1 to close").length - 1, 1, "and it is asked once, not at every look");
+
+	await goodbye(mac, stands);
+	assert.equal(mac.run("watchdog").status, 0);
+
+	const rows = mac.record("SELECT ended_at FROM managers WHERE label = 'em-app-app-1'");
+	assert.ok(rows[0]?.ended_at, "its record holds its goodbye");
+	assert.match(mac.log("herdr"), /workspace close w1/, "with its last pane the space goes too");
+	assert.equal(existsSync(closeRequest(mac, stands)), false, "the close request is taken away once its pane is gone");
+	assert.doesNotMatch(watchdogLog(mac), /left alone em-app-app-1/, "the next look writes no died line for it");
+	assert.deepEqual(otherFaults(mac), [], "and still no fault note");
+});
+
+const keepCases: Array<{ why: string; setup: (mac: Home) => Array<ReturnType<Home["manager"]>> }> = [
+	{
+		why: "the GM always stays",
+		setup: (mac) => {
+			const stands = [mac.manager("gm", { role: "gm", folder: mac.home, pane: "pg", state: "idle" })];
+			ageState(mac, 3);
+
+			return stands;
+		},
+	},
+	{
+		why: "one that is working stays",
+		setup: (mac) => {
+			const stands = [epicManager(mac, "working").stands];
+			ageState(mac, 3);
+
+			return stands;
+		},
+	},
+	{
+		why: "one with a prompt open stays",
+		setup: (mac) => {
+			const stands = [epicManager(mac, "asking").stands];
+			ageState(mac, 3);
+
+			return stands;
+		},
+	},
+	{
+		why: "one whose Run is going stays",
+		setup: (mac) => {
+			const stands = [epicManager(mac, "idle").stands];
+			mac.runs([{ id: "77777777-aaaa", status: "running", workflow_name: "factory-build", user_message: "em-app-app-1 \u00b7 app-1.1", codebase_name: "p/app" }]);
+			ageState(mac, 3);
+
+			return stands;
+		},
+	},
+	{
+		why: "one whose Run waits at a gate stays",
+		setup: (mac) => {
+			const stands = [epicManager(mac, "idle").stands];
+			mac.runs([{ id: "77777777-aaaa", status: "paused", workflow_name: "factory-build", user_message: "em-app-app-1 \u00b7 app-1.1", codebase_name: "p/app", question: "Approve?" }]);
+			ageState(mac, 3);
+
+			return stands;
+		},
+	},
+	{
+		why: "one with an open question of its own stays",
+		setup: (mac) => {
+			const { folder, stands } = epicManager(mac, "idle");
+			mac.run("factory", ["ask", "app-1", "decision", "Which?"], { cwd: folder, env: { FACTORY_PM_AGENT: "em-app-app-1" } });
+			ageState(mac, 3);
+
+			return [stands];
+		},
+	},
+	{
+		why: "one with a line in its Notice file never taken in stays",
+		setup: (mac) => {
+			const { stands } = epicManager(mac, "idle");
+			mkdirSync(join(mac.factory, "notices"), { recursive: true });
+			writeFileSync(join(mac.factory, "notices", "em-app-app-1.md"), "2026-12-30 10:00 a line never taken in\n");
+			ageState(mac, 3);
+
+			return [stands];
+		},
+	},
+	{
+		why: "one with a line it took in less than a day ago but did not act on stays",
+		setup: (mac) => {
+			const { stands } = epicManager(mac, "idle");
+			leaveDeliveredNotice(mac, "em-app-app-1", Date.now() - 3_600_000);
+			ageState(mac, 3);
+
+			return [stands];
+		},
+	},
+	{
+		why: "the Epic Owner and the Project Manager above an Epic Manager that stays stay",
+		setup: (mac) => {
+			const { folder, stands } = epicManager(mac, "working");
+			const owner = mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "app-1-work", folder, pane: "p8", state: "idle" });
+			const project = mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
+			ageState(mac, 3);
+
+			return [stands, owner, project];
+		},
+	},
+	{
+		why: "one whose pane is on screen stays",
+		setup: (mac) => {
+			const stands = [epicManager(mac, "idle").stands];
+			standingPanes(mac, [{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: true }]);
+			ageState(mac, 3);
+
+			return stands;
+		},
+	},
+	{
+		why: "one in a tab on screen stays, although another pane in the tab holds focus",
+		setup: (mac) => {
+			const stands = [epicManager(mac, "idle").stands];
+			standingPanes(mac, [
+				{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false },
+				{ pane_id: "p98", workspace_id: "w1", tab_id: "t1", label: "Sidebar", focused: true },
+			]);
+			ageState(mac, 3);
+
+			return stands;
+		},
+	},
+	{
+		why: "one idle for less than two minutes stays",
+		setup: (mac) => [epicManager(mac, "idle").stands],
+	},
+	{
+		why: "every Manager of a project whose questions could not be read stays",
+		setup: (mac) => {
+			const { folder, stands } = epicManager(mac, "idle");
+			const project = mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
+			writeFileSync(join(folder, ".beads", "broken"), "");
+			ageState(mac, 3);
+
+			return [stands, project];
+		},
+	},
+	{
+		why: "every Manager of a project whose folder is gone stays",
+		setup: (mac) => {
+			const { folder, stands } = epicManager(mac, "idle");
+			const project = mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
+			renameSync(folder, `${folder}-gone`);
+			ageState(mac, 3);
+
+			return [stands, project];
+		},
+	},
+	{
+		why: "every Manager when Archon could not be read stays",
+		setup: (mac) => {
+			const { folder, stands } = epicManager(mac, "idle");
+			const project = mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
+			mac.stand("archon-broken", "");
+			ageState(mac, 3);
+
+			return [stands, project];
+		},
+	},
+];
+
+for (const keep of keepCases) {
+	void test(`the tidying keeps a Manager: ${keep.why}`, async () => {
+		const mac = factoryHome();
+		const askedStands = keep.setup(mac);
+
+		assert.equal(mac.run("watchdog").status, 0, keep.why);
+
+		for (const stands of askedStands) {
+			assert.equal(existsSync(closeRequest(mac, stands)), false, keep.why);
+		}
+
+		if (keep.why === "the GM always stays") {
+			assert.doesNotMatch(watchdogLog(mac), /could not read .*questions|not on this Mac's project list, so its Managers were left alone/, "the GM is kept by the GM rule, not by a read that failed");
+		}
+	});
+}
+
+void test("a Manager with a line it took in more than a day ago but did not act on is asked to close, and that line does not open it again once it has closed", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	standingPanes(mac, [{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false }]);
+	leaveDeliveredNotice(mac, "em-app-app-1", Date.now() - 48 * 3_600_000);
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(existsSync(closeRequest(mac, stands)), "past a day the line counts as handled, so the Manager is asked to close like any other");
+	assert.match(watchdogLog(mac), /asked em-app-app-1 to close/);
+
+	await goodbye(mac, stands);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(typed(mac), [], "the day-old line does not open it again");
+	assert.doesNotMatch(watchdogLog(mac), /opened em-app-app-1 again/);
+	assert.match(watchdogLog(mac), /closed em-app-app-1's pane, its tab and its space/, "its pane is closed instead");
+	assert.equal(existsSync(closeRequest(mac, stands)), false, "the close request is taken away once its pane is gone");
+});
+
+void test("a line left while a Manager closes opens it again elsewhere, and its old pane is closed after it", async () => {
+	const mac = factoryHome();
+	const { session, stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	standingPanes(mac, [{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false }]);
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(existsSync(closeRequest(mac, stands)));
+
+	// The line lands in its Notice file while it is closing, as bin/tell-pm writes one, and no session acts on it.
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	writeFileSync(join(mac.factory, "notices", "em-app-app-1.md"), "2026-12-30 10:00 a line left while you closed\n");
+	await goodbye(mac, stands);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(typed(mac).length, 1, "it was opened again, in a pane bring_back made for it");
+	assert.match(typed(mac)[0] ?? "", new RegExp(`^pane run (new-pane|split-pane) FACTORY_EM_EPIC=app-1 FACTORY_PM_BRANCH=app-1-work \\S+/project-manager/start --session ${session}$`));
+	assert.match(mac.log("herdr"), /workspace close w1/, "its old pane's space is closed once it runs elsewhere");
+	assert.match(watchdogLog(mac), /opened em-app-app-1 again/);
+	assert.equal(existsSync(closeRequest(mac, stands)), false, "the close request is taken away once its old pane is gone");
+});
+
+void test("a Manager already opened again in another pane leaves its old pane to be closed, with the line it reads there", async () => {
+	const mac = factoryHome();
+	const { folder, session, stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	standingPanes(mac, [
+		{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false },
+		{ pane_id: "p8", workspace_id: "w1", tab_id: "t2", focused: false },
+	]);
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	writeFileSync(join(mac.factory, "notices", "em-app-app-1.md"), "2026-12-30 10:00 a line left while you closed\n");
+	await goodbye(mac, stands);
+	// The line's sender opened it again in another pane before this look, where it now runs.
+	mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "app-1-work", folder, pane: "p8", state: "idle", session });
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(typed(mac), [], "nothing is typed into a pane for a Manager already running");
+	assert.match(mac.log("herdr"), /tab close t1/, "its old pane's tab is closed, since only its pane stood there");
+	assert.doesNotMatch(mac.log("herdr"), /tab close t2|workspace close|pane close p8/, "the pane it runs in now stands");
+});
+
+void test("a pane close herdr refuses is logged once at the look, its request standing, and is tried again at the next look", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	standingPanes(mac, [{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false }]);
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	await goodbye(mac, stands);
+
+	const herdr = join(dirname(mac.home), "bin", "herdr");
+	renameSync(herdr, `${herdr}-shared`);
+	putProgram(herdr, `#!/bin/sh\ncase "$1 $2" in\n\t"pane close"|"tab close"|"workspace close") echo "herdr refused the close" >&2; exit 1 ;;\nesac\nexec "$0-shared" "$@"\n`);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.match(watchdogLog(mac), /could not close em-app-app-1's pane: herdr refused the close/);
+	assert.ok(existsSync(closeRequest(mac, stands)), "its request stands for the next look");
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(watchdogLog(mac).split("could not close em-app-app-1's pane").length - 1, 2, "tried again at the next look, one line each");
+});
+
+void test("a pane that never held a Manager keeps its tab open, and a pane in which something else now runs is not closed", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	standingPanes(mac, [
+		{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false },
+		{ pane_id: "p99", workspace_id: "w1", tab_id: "t1", label: "the-persons-own" },
+	]);
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	await goodbye(mac, stands);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.match(mac.log("herdr"), /pane close p7/, "the Manager's own pane is closed");
+	assert.doesNotMatch(mac.log("herdr"), /pane close p99/, "a pane that never held a Manager is not closed");
+	assert.doesNotMatch(mac.log("herdr"), /tab close|workspace close/, "its tab and space stand while the other pane stands");
+
+	const busy = factoryHome();
+	const { stands: busyStands } = epicManager(busy, "idle");
+	busy.stand("process-info.json", atAShellPrompt);
+	standingPanes(busy, [{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false, agent: "pi" }]);
+	ageState(busy, 3);
+
+	assert.equal(busy.run("watchdog").status, 0);
+	await goodbye(busy, busyStands);
+	assert.equal(busy.run("watchdog").status, 0);
+	assert.doesNotMatch(busy.log("herdr"), /pane close|tab close|workspace close/, "a pane in which something else now runs is not closed");
+});
+
+void test("the tidying setting is read apart from the watchdog's: on beside a watchdog on record or off it asks a Manager to close, on record it only writes that it would have, and off it reads nothing", async () => {
+	for (const [profile, closes, word] of [
+		["WATCHDOG=record\nTIDYING=on\n", true, "asked em-app-app-1 to close"],
+		["WATCHDOG=off\nTIDYING=on\n", true, "asked em-app-app-1 to close"],
+		["WATCHDOG=on\nTIDYING=record\n", false, "would have: asked em-app-app-1 to close"],
+	] as const) {
+		const mac = factoryHome();
+		mac.profile(profile);
+		const { stands } = epicManager(mac, "idle");
+		ageState(mac, 3);
+
+		assert.equal(mac.run("watchdog").status, 0, profile);
+		assert.equal(existsSync(closeRequest(mac, stands)), closes, profile);
+		assert.match(watchdogLog(mac), new RegExp(word), profile);
+		assert.deepEqual(otherFaults(mac), [], profile);
+	}
+
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=record\nTIDYING=off\n");
+	const { stands } = epicManager(mac, "idle");
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(existsSync(closeRequest(mac, stands)), false, "off asks nothing");
+	assert.doesNotMatch(watchdogLog(mac), /asked em-app-app-1 to close/, "off writes no tidying line");
+	assert.equal(mac.log("herdr"), "", "off reads no pane");
+});
+
+void test("a line left while a Manager closes, while another caller is already opening it, stands for the next look and is not reported opened", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	standingPanes(mac, [{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false }]);
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	writeFileSync(join(mac.factory, "notices", "em-app-app-1.md"), "2026-12-30 10:00 a line left while you closed\n");
+	await goodbye(mac, stands);
+	// Another caller has just typed this Manager's start, so its start is noted and its record has not reported it yet.
+	mkdirSync(join(mac.factory, "start-locks"), { recursive: true });
+	writeFileSync(join(mac.factory, "start-locks", "em-app-app-1.starting"), "now\n");
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(typed(mac), [], "nothing is typed into the pane for a Manager whose start is already under way");
+	assert.doesNotMatch(watchdogLog(mac), /opened em-app-app-1 again/, "the look does not say it opened a Manager it left to the other caller");
+	assert.ok(existsSync(closeRequest(mac, stands)), "its close request stands for the next look to settle its pane");
+	assert.doesNotMatch(mac.log("herdr"), /pane close|tab close|workspace close/, "its pane is not closed over the line");
+
+	rmSync(join(mac.factory, "start-locks", "em-app-app-1.starting"));
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(typed(mac).length, 1, "at the next look the line opens it again elsewhere");
+	assert.match(mac.log("herdr"), /workspace close w1/, "and its old pane's space is closed after it");
+	assert.equal(existsSync(closeRequest(mac, stands)), false, "and its close request is then taken away");
+});
+
+void test("a tab holding only a closed Manager's pane and herdr's own sidebar is closed with the pane", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	standingPanes(mac, [
+		{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false },
+		{ pane_id: "p98", workspace_id: "w1", tab_id: "t1", label: "Sidebar" },
+		{ pane_id: "p99", workspace_id: "w1", tab_id: "t2", label: "the-persons-own" },
+	]);
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	await goodbye(mac, stands);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.match(mac.log("herdr"), /tab close t1/, "the tab goes, although the sidebar stood in it beside the pane");
+	assert.doesNotMatch(mac.log("herdr"), /tab close t2|workspace close/, "the person's other tab and the space stand");
+});
+
+void test("a line left while a Manager closes opens it again elsewhere although its pane is gone", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	standingPanes(mac, []);
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	writeFileSync(join(mac.factory, "notices", "em-app-app-1.md"), "2026-12-30 10:00 a line left while you closed\n");
+	await goodbye(mac, stands);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(typed(mac).length, 1, "it was opened again in the pane bring_back made for it");
+	assert.match(watchdogLog(mac), /opened em-app-app-1 again/);
+	assert.equal(existsSync(closeRequest(mac, stands)), false, "the close request is taken away, so the line does not lie unread");
+});
+
+void test("a line left while a Manager closes opens it again elsewhere although something else now runs in its pane", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	standingPanes(mac, [{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false, agent: "pi" }]);
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	writeFileSync(join(mac.factory, "notices", "em-app-app-1.md"), "2026-12-30 10:00 a line left while you closed\n");
+	await goodbye(mac, stands);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(typed(mac).length, 1, "it was opened again in the pane bring_back made for it");
+	assert.match(watchdogLog(mac), /opened em-app-app-1 again/);
+	assert.doesNotMatch(mac.log("herdr"), /pane close p7|tab close|workspace close/, "the pane something else runs in is not closed");
+	assert.equal(existsSync(closeRequest(mac, stands)), false, "the close request is taken away, so the line does not lie unread either");
+});
+
+void test("a line left while a Manager closes opens it again elsewhere although a program stands in front of its pane's shell", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", JSON.stringify({ result: { process_info: { shell_pid: 4242, foreground_process_group_id: 9999 } } }));
+	standingPanes(mac, [{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false }]);
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	writeFileSync(join(mac.factory, "notices", "em-app-app-1.md"), "2026-12-30 10:00 a line left while you closed\n");
+	await goodbye(mac, stands);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(typed(mac).length, 1, "it was opened again without waiting for that program to end");
+	assert.match(watchdogLog(mac), /opened em-app-app-1 again/);
+	assert.doesNotMatch(mac.log("herdr"), /pane close|tab close|workspace close/, "its pane is not closed while a program stands in front of its shell");
+	assert.ok(existsSync(closeRequest(mac, stands)), "its close request stands until that pane can be settled");
+});
+
+void test("a line left while a Manager closes is not opened again in a retired project, and its pane is closed", async () => {
+	const mac = factoryHome();
+	const { folder, stands } = epicManager(mac, "idle");
+	setRootStatus(mac, folder, "closed");
+	mac.stand("process-info.json", atAShellPrompt);
+	standingPanes(mac, [{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false }]);
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	writeFileSync(join(mac.factory, "notices", "em-app-app-1.md"), "2026-12-30 10:00 a line left while you closed\n");
+	await goodbye(mac, stands);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(typed(mac), [], "nothing is opened in a retired project");
+	assert.match(watchdogLog(mac), /did not open em-app-app-1 again: its project is retired/);
+	assert.doesNotMatch(watchdogLog(mac), /opened em-app-app-1 again/);
+	assert.match(mac.log("herdr"), /workspace close w1/, "its empty pane is closed");
+	assert.equal(existsSync(closeRequest(mac, stands)), false, "its close request is taken away with its pane");
+});
+
+void test("a line left while a Manager closes is not opened again when its folder is gone, and its pane is closed", async () => {
+	const mac = factoryHome();
+	const { folder, stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	standingPanes(mac, [{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false }]);
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	writeFileSync(join(mac.factory, "notices", "em-app-app-1.md"), "2026-12-30 10:00 a line left while you closed\n");
+	await goodbye(mac, stands);
+	renameSync(folder, `${folder}-gone`);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(typed(mac), [], "no start is typed for a folder that is gone");
+	assert.match(watchdogLog(mac), /did not open em-app-app-1 again: em-app-app-1 has a folder that is gone/);
+	assert.match(mac.log("herdr"), /workspace close w1/, "its empty pane is closed");
+	assert.equal(existsSync(closeRequest(mac, stands)), false, "its close request is taken away with its pane");
+});
+
+void test("a closed Manager's pane in the tab on screen is not closed, although another pane in the tab holds focus", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	standingPanes(mac, [
+		{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false },
+		{ pane_id: "p98", workspace_id: "w1", tab_id: "t1", label: "Sidebar", focused: false },
+	]);
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	await goodbye(mac, stands);
+
+	// The person is now looking at the tab, in its sidebar pane.
+	standingPanes(mac, [
+		{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false },
+		{ pane_id: "p98", workspace_id: "w1", tab_id: "t1", label: "Sidebar", focused: true },
+	]);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.doesNotMatch(mac.log("herdr"), /pane close|tab close|workspace close/, "nothing in the tab on screen is closed");
+	assert.ok(existsSync(closeRequest(mac, stands)), "its close request stands while the tab is on screen");
+
+	standingPanes(mac, [
+		{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false },
+		{ pane_id: "p98", workspace_id: "w1", tab_id: "t1", label: "Sidebar", focused: false },
+	]);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.match(mac.log("herdr"), /workspace close w1/, "once the tab is no longer on screen, its pane and the sidebar's space go");
+	assert.equal(existsSync(closeRequest(mac, stands)), false, "its close request is then taken away");
+});
+
+void test("a herdr that never answers process-info does not hold the tidying look, and the pane is left standing", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	standingPanes(mac, [{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false }]);
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(existsSync(closeRequest(mac, stands)), "the first look asked it to close");
+	await goodbye(mac, stands);
+
+	const herdr = join(dirname(mac.home), "bin", "herdr");
+	renameSync(herdr, `${herdr}-shared`);
+	putProgram(herdr, `#!/bin/sh\ncase "$1 $2" in\n\t"pane process-info") sleep 45 ;;\nesac\nexec "$0-shared" "$@"\n`);
+
+	const startedAt = Date.now();
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(Date.now() - startedAt < 35_000, "the look ended on the read's limit, not on the sleeping herdr's");
+	assert.ok(existsSync(closeRequest(mac, stands)), "no answer counts as not at a shell prompt, so its request stands");
+	assert.doesNotMatch(mac.log("herdr"), /pane close|tab close|workspace close/, "its pane was not closed on no answer");
+});
+
+void test("a bd that never answers show does not hold the tidying look when a line opens its Manager again", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	standingPanes(mac, [{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false }]);
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	writeFileSync(join(mac.factory, "notices", "em-app-app-1.md"), "2026-12-30 10:00 a line left while you closed\n");
+	await goodbye(mac, stands);
+
+	const bd = join(dirname(mac.home), "bin", "bd");
+	renameSync(bd, `${bd}-shared`);
+	putProgram(bd, `#!/bin/sh\ncase "$3" in\n\tshow) sleep 45 ;;\nesac\nexec "$0-shared" "$@"\n`);
+
+	const startedAt = Date.now();
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(Date.now() - startedAt < 35_000, "the look ended on the read's limit, not on the sleeping bd");
+	assert.equal(typed(mac).length, 1, "the Manager was still opened again, on a tab named by its Epic's id");
+	assert.match(watchdogLog(mac), /opened em-app-app-1 again/);
+	assert.match(mac.log("herdr"), /workspace close w1/, "and its old pane's space was closed after it");
 });
