@@ -47,6 +47,12 @@ FACTORY_ROOT = os.path.join(os.path.expanduser("~"), ".local", "share", "factory
 FACTORY_DEMOS = os.path.join(FACTORY_ROOT, "demos")
 
 
+# The building folder: the locks and marks `factory build` keeps for each Epic, the moment
+# bin/run-slots last looked for Epics being built, and the last list of marked Epics each
+# project gave, kept under the state of its Beads by factory_core/epics.py.
+BUILDING_FOLDER = os.path.join(FACTORY_ROOT, "building")
+
+
 # The guided setup's command on a Mac with no clone: the setup step in the installed
 # release tree, which install keeps (fac-y6zb.1). Refusals that need the person to
 # connect GitHub name this command, never a path in a repo the Mac does not keep.

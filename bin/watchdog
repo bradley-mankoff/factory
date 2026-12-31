@@ -763,7 +763,8 @@ def look_at_epics(look):
             if owner_project == project and owner_epic not in epic_ids:
                 del look.seen_still[key]
         # The building list is read before the project's roadmap, so a project with no Epic
-        # being built pays for one Beads read in this look, not two.
+        # being built normally pays for no Beads read at all in this look, while its Beads
+        # are unchanged.
         if not epic_ids or look.left_alone(project):
             if epic_ids:
                 for key in list(look.seen_still):

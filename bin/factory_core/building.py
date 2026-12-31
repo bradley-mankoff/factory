@@ -103,7 +103,7 @@ from factory_core.epics import (
     label_bead,
 )
 from factory_core.managers import label_for
-from factory_core.place import BIN, FACTORY_DEMOS, FACTORY_ROOT, file_value, verb_usage
+from factory_core.place import BIN, BUILDING_FOLDER, FACTORY_DEMOS, file_value, verb_usage
 from factory_core.projects import ROOT_LABEL, epic_worktree, landing_branch, main_checkout, project_name, project_roadmap
 from factory_core.reads import bd_json, run_bd, run_bounded
 from factory_core.runs import artifacts_of, dead, epoch_of, find_archon, going, recent, run_by_id, run_message, tell_pane, waiting_bead
@@ -114,7 +114,7 @@ BY_HAND = "by-hand"
 WORKFLOW_PREFIX = "workflow:"
 DEFAULT_WORKFLOW = "factory-build"
 EPIC_REVIEW = "factory-epic-review"
-LOCK_FOLDER = os.path.join(FACTORY_ROOT, "building")
+LOCK_FOLDER = BUILDING_FOLDER
 # The commands this program runs itself for an answer — the push, an Archon start, unqueue, the
 # going and claim reads — carry one of these limits, held while the Epic's lock is held, so a hung
 # one cannot block every later call for the Epic for ever. Reads inside shared helpers it calls
