@@ -29,6 +29,8 @@ It asks you when a Run did not land, when an approved review left notes, when a 
 
 When the answer needs the Human, put the Ask yourself and wait. Your Epic Manager waits meanwhile.
 
+An unfinished worktree named to you is yours to settle: land its work where it ought to land if the work is approved and get to work on it if it is not, and only where its Bead or Epic is already closed commit what is uncommitted to its branch, so nothing is lost, and remove the worktree.
+
 ## Another Epic plans the same thing
 
 Settle it with that Epic's Owner directly: read its Spec and Beads, send your proposal with `tell-pm "<that epic id>" "<one line>"`, and answer its proposals until one of you carries the plan into its Spec. When a change of yours overturns something another open Spec says, that Spec changes in the same sitting. Only when the two of you cannot agree does one of you put both positions to your Project Manager instead of to the Human, with `tell-pm "pm-<folder>" "<one line>"`, where `<folder>` is the name of the project's main checkout. This is the one label you type yourself, because the Epic's id reaches your Epic Manager from here. Your Project Manager decides, tells both of you, records it on both Epics, and asks the Human only when he would notice the difference.

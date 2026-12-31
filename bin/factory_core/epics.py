@@ -288,7 +288,7 @@ def bead_under_epic(repo, bead_id, epic):
     return any(record.get("id") == epic for record in ancestor_records(repo, bead_id))
 
 
-def read_bead_record(repo, bead):
+def read_bead_record(repo, bead, timeout=None):
     """One Bead as bd shows it, and whether bd could answer for it.
 
     bd answers an absent Bead plainly: exit 1, its not-found line on stderr and an
@@ -296,8 +296,9 @@ def read_bead_record(repo, bead):
     True): the Bead is absent, which ends a parent walk. Any other failure (no Beads
     database, say), or an answer that is not bd's JSON, gives (None, False): the
     record is unreadable, which refuses a walk that must not guess (fac-as77.34.2).
+    Given a timeout, a bd that does not answer within it is unreadable the same way.
     """
-    result = run_bd("-C", repo, "show", bead, "--json")
+    result = run_bd("-C", repo, "show", bead, "--json", timeout=timeout)
     if result.returncode != 0 and result.stderr:
         sys.stderr.write(result.stderr)
     parsed = True
@@ -315,9 +316,9 @@ def read_bead_record(repo, bead):
     return (row if isinstance(row, dict) else None), True
 
 
-def bead_record(repo, bead):
+def bead_record(repo, bead, timeout=None):
     """One Bead as bd shows it, or None when bd names no such Bead or could not answer."""
-    record, _readable = read_bead_record(repo, bead)
+    record, _readable = read_bead_record(repo, bead, timeout=timeout)
     return record
 
 
@@ -348,6 +349,39 @@ def epics_carried(main):
     return carried
 
 
+def _epic_branches(repo, arguments):
+    """Every Epic bd lists with `arguments`, by the branch each one's label names, as
+    (id, status) pairs in bd's order. Raises BeadRecordUnreadable when bd could not list
+    them, so that no caller takes an unread list for no Epics."""
+    listed = bd_json("-C", repo, "list", "--type", "epic", *arguments, "--json", "--limit", "0")
+    if not isinstance(listed, list):
+        raise BeadRecordUnreadable("bd could not list this project's Epics")
+    branches = {}
+    for bead in listed:
+        if not isinstance(bead, dict) or not bead.get("id"):
+            continue
+        branch = epic_branch_of(bead)
+        if branch:
+            branches.setdefault(branch, []).append((str(bead["id"]), str(bead.get("status") or "")))
+    return branches
+
+
+def open_epic_branches(repo):
+    """The open Epics by the branch each one's label names, in bd's order.
+
+    Raises BeadRecordUnreadable when bd could not list them, as `_epic_branches` does.
+    """
+    held = _epic_branches(repo, ("--status", "open,in_progress,blocked,deferred"))
+    return {branch: [epic for epic, _status in epics] for branch, epics in held.items()}
+
+
+def epic_branches(repo):
+    """Every Epic by the branch each one's label names, open ones and closed ones alike, as
+    (id, status) pairs in bd's order, so a caller can tell an Epic that is closed from one
+    that never stood on a branch. Raises BeadRecordUnreadable when bd could not list them."""
+    return _epic_branches(repo, ("--all",))
+
+
 def open_epics_on(repo, branch):
     """The ids of the open Epics whose branch this is. main and develop are never an Epic's.
 
@@ -356,10 +390,7 @@ def open_epics_on(repo, branch):
     """
     if branch in ("main", "develop"):
         return []
-    listed = bd_json("-C", repo, "list", "--type", "epic", "--status", "open,in_progress,blocked,deferred", "--json", "--limit", "0")
-    if not isinstance(listed, list):
-        raise BeadRecordUnreadable("bd could not list this project's Epics")
-    return [str(bead["id"]) for bead in listed if epic_branch_of(bead) == branch]
+    return open_epic_branches(repo).get(branch, [])
 
 
 def why_not_on(repo, bead, branch):
