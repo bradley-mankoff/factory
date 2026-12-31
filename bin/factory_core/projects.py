@@ -398,8 +398,7 @@ def state_among(beads):
     """A project's state from Beads already read, as `project_roadmap` names it.
 
     Retired when the earliest root Bead is closed, paused when it is deferred, and active
-    otherwise; None when no root Bead stands among them. A caller that could not read the
-    Beads at all holds no rows to ask with, and keeps what it has, as before.
+    otherwise; None when no root Bead stands among them.
     """
     roots = roots_among(beads)
     if not roots:
