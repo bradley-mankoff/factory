@@ -8,6 +8,7 @@
  * checks that what exists is named, never how the page words it.
  */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -131,6 +132,43 @@ void test("the page names where council files and soft-delete copies are kept in
 	const recorded = section(page(), "## What is recorded, and where", "### Whether you are at the Mac");
 	assert.ok(recorded.includes("~/.local/state/factory/gm/councils/"), "what is recorded names where council files are kept");
 	assert.ok(recorded.includes("~/.local/share/soft-delete/"), "what is recorded names where soft-delete copies are kept");
+});
+
+void test("every shipped or offered add-on is named on the page by its package name", () => {
+	const names = execFileSync(
+		"python3",
+		[
+			"-c",
+			String.raw`import sys; sys.path.insert(0, sys.argv[1]); from factory_core.addons import VETTED, merged_entries; print("\n".join([each.full_name for each in merged_entries([])] + list(VETTED)))`,
+			join(repoRoot, "bin"),
+		],
+		{ cwd: repoRoot, encoding: "utf8" },
+	)
+		.split("\n")
+		.filter((each) => each.length > 0);
+
+	assert.ok(names.length > 0, "the one add-on list names shipped and offered add-ons");
+
+	const text = page();
+
+	for (const name of names) {
+		assert.ok(text.includes(name), `the page names the add-on ${name}`);
+	}
+});
+
+void test("the page names agy's conversation folders and the assistant door's kept messages in what is recorded and outside the Factory's folders", () => {
+	const text = page();
+	const recorded = section(text, "## What is recorded, and where", "### Whether you are at the Mac");
+	const outside = section(text, "## What install changes outside the Factory's own folders", "## Turning things off");
+
+	for (const folder of ["~/.gemini/antigravity-cli/brain/", "~/.gemini/antigravity-cli/conversations/", "~/.gemini/antigravity-cli/conversation_summaries.db"]) {
+		assert.ok(recorded.includes(folder), `what is recorded names ${folder}`);
+		assert.ok(outside.includes(folder), `what install changes outside the Factory's folders names ${folder}`);
+	}
+
+	assert.ok(outside.includes("~/.gemini/antigravity-cli/settings.json"), "what install changes outside the Factory's folders names where the Gemini bridge writes its queuedMessages setting");
+
+	assert.ok(recorded.includes("~/.local/share/factory/assistant-messages.jsonl"), "what is recorded names where assistant-door messages are kept");
 });
 
 void test("the README's install part and the setup guide's add-ons step link to the page, and the file it leads to exists", () => {
