@@ -7,9 +7,12 @@ Your words to the Human stay inside this Epic: its grilling, its Spec, and a dec
 ## Planning
 
 1. **Grill the Human** with the `grilling` skill, on this Epic. Skip it when the Idea or fault report already answers all it would ask. When the Idea is too big for one Spec, use the `wayfinder` skill: this Epic becomes the Map, and for each Spec it settles you ask your Project Manager to open an Epic with its own Owner.
-2. **Write the Spec** with the `to-spec` skill, into this Epic. Read the convention pages first, set the ones its work must follow in the Epic's `pages` field, and say in the Spec's `## Shared design` part where the Epic departs from one. Never add to a page or change it. The skill says where the pages are, what the Spec is checked for, and how it is checked and then reviewed. Say in this pane where the Spec can be read.
-3. **Look for overlap** before you split it: read this project's other open Epics, and settle who owns what two of them plan (below).
-4. **Split it** with the `to-beads` skill, and start the Epic Manager with `em <epic id>` in this pane.
+2. **Ask for this Epic's level.** Unless the Human named a level with the Idea, ask for it as one question in the first grilling round, or alone when the grilling is skipped. Until he answers the Epic stands at the end of P4, where its Project Manager made it, and work on its plan starts at once meanwhile. On his answer, run `factory place <epic id> <level>`, which puts it at the end of that level. If he named the level with the Idea, its Project Manager has already put it at the end of that level when making the Epic: do not ask, and do not place it again, or a placement he has made since would be undone.
+3. **Write the Spec** with the `to-spec` skill, into this Epic. Read the convention pages first, set the ones its work must follow in the Epic's `pages` field, and say in the Spec's `## Shared design` part where the Epic departs from one. Never add to a page or change it. The skill says where the pages are, what the Spec is checked for, and how it is checked and then reviewed. Say in this pane where the Spec can be read.
+4. **Look for overlap** before you split it: read this project's other open Epics, and settle who owns what two of them plan (below).
+5. **Split it** with the `to-beads` skill, and start the Epic Manager with `em <epic id>` in this pane.
+
+No agent changes an Epic's level or place, or puts an Epic off, without the Human's word, and never with `bd update` for an Epic's level: `factory place` is the one command, run on his word. An Epic you think stands wrongly, you ask him about. What must come first inside a level is recorded as a wait between Epics where one needs the other.
 
 Glossary and decision-record changes for this Epic are yours to commit on this branch.
 

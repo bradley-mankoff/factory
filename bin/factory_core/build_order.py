@@ -2,22 +2,23 @@
 
 Levels are compared one after another, and a tie goes to the next:
 
-1. The project's level: its root Bead's priority, P2 when the root Bead names none. An Epic at P0
-   counts as if its project were P0, for the builds of that Epic only.
-2. The Epic's level: the priority of the nearest Epic above the piece. A piece at P0 counts as if
-   its Epic were P0. That never changes the project's level.
-3. The piece's own level.
-4. Who asked first.
+1. The project's level: its root Bead's priority, P2 when the root Bead names none.
+2. The Epic's level: the priority of the nearest Epic above the piece.
+3. The Epic's place in its level: how many Epics of its project stand before it there (`epic_place`).
+4. The piece's own level.
+5. Who asked first.
 
-A piece directly under the root Bead, with no Epic of its own, counts as its own Epic, and at P0 it
-does not raise its project. A level nobody has answered for counts as P2 until it is answered for.
-The look that starts a Run (`bin/run-slots`) and the waiting list behind `factory runs` both take the
-order from here, so the two cannot drift apart. `project_level` answers for a whole project, so that
-waking can ask the same rule about a project with a P0 Epic.
+A piece directly under the root Bead, with no Epic of its own, counts as its own Epic. A level nobody
+has answered for counts as P2 until it is answered for. The look that starts a Run (`bin/run-slots`)
+and the waiting list behind `factory runs` both take the order from here, so the two cannot drift
+apart.
 
 A request carries its three levels as `project_priority`, `epic_priority` and `piece_priority`, each
 with a `<level>_known` flag saying whether Beads has answered for it, `own_epic` when the piece counts
-as its own Epic, and `asked_at`.
+as its own Epic, `epic_place` for the Epic's place in its level, and `asked_at`.
+
+That record is shared with the version before (docs/adr/008-versions-side-by-side.md): a request
+written without `epic_place` counts as first in its level, and nothing else in it changes.
 """
 
 # The level Beads has not answered for counts as, and a root Bead naming no priority counts as.
@@ -36,6 +37,9 @@ def default_levels(answered):
         "epic_priority": DEFAULT_PRIORITY,
         "epic_known": answered,
         "own_epic": False,
+        # No Epic identified yet: -1 names no place in `why`, while the order still counts it
+        # first (see `epic_place`); an identified Epic's place is set where Beads answer for it.
+        "epic_place": -1 if answered else 0,
         "piece_priority": DEFAULT_PRIORITY,
         "piece_known": answered,
     }
@@ -46,46 +50,57 @@ def priority_level(value):
     return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 4 else DEFAULT_PRIORITY
 
 
-def project_level(project_priority, has_open_p0_epic=False):
-    """A project's level: its root Bead's priority, P0 while it has an open Epic at P0.
+def epic_place(request):
+    """An Epic's place in its level, as how many of its project's Epics stand before it there.
 
-    Waking asks this for a whole project, so there an open P0 Epic raises the project itself; in the
-    Run queue it raises only that Epic's builds (`effective_levels`).
+    A waiting request written by the version before carries no `epic_place`: it counts as first
+    in its level, as that record is shared between the two versions (docs/adr/008-versions-side-by-side.md).
+    A request no Epic was identified for carries -1, which counts the same way for the order and
+    names no place in `why`, there being no Epic whose place it could be.
     """
-    if has_open_p0_epic:
-        return 0
-    return priority_level(project_priority)
+    place = _place_or_none(request.get("epic_place"))
+    return place if place is not None else 0
 
 
-def effective_levels(project_priority, epic_priority, piece_priority, own_epic=False):
-    """The three levels a start stands at, best first as a tuple: project, Epic, piece.
+def _place_or_none(value):
+    """A place as written, or None where the words name no place: missing, -1, or no whole number 0 or more."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
-    An Epic at P0 counts as if its project were P0, unless the piece is its own Epic, which never
-    raises its project. A piece at P0 counts as if its Epic were P0, which never raises its project.
-    """
-    epic = priority_level(epic_priority)
-    piece = priority_level(piece_priority)
-    return (
-        project_level(project_priority, epic == 0 and not own_epic),
-        0 if piece == 0 else epic,
-        piece,
-    )
+
+def place_name(place):
+    """A place in a level as its words: 0 is `1st`, then `2nd`, `3rd`, `4th` and so on."""
+    number = place + 1
+    if 10 <= number % 100 <= 20:
+        suffix = "th"
+    elif number % 10 == 1:
+        suffix = "st"
+    elif number % 10 == 2:
+        suffix = "nd"
+    elif number % 10 == 3:
+        suffix = "rd"
+    else:
+        suffix = "th"
+    return f"{number}{suffix}"
 
 
 def queue_key(request):
-    """Where a waiting request stands, best first: its three levels, then who asked first."""
-    levels = effective_levels(request["project_priority"], request["epic_priority"], request["piece_priority"], request["own_epic"])
-    return (*levels, request["asked_at"])
+    """Where a waiting request stands, best first: project, Epic, the Epic's place, piece, then who asked first."""
+    return (
+        priority_level(request["project_priority"]),
+        priority_level(request["epic_priority"]),
+        epic_place(request),
+        priority_level(request["piece_priority"]),
+        request["asked_at"],
+    )
 
 
 def why(request):
     """Why a waiting request stands where it does, in plain words naming its three levels.
 
     An unanswered level is said to count as P2 until it is answered for, without saying by whom,
-    because a resumed Run's piece is Archon's to name and every other answer is Beads's. A P0 Epic
-    or a P0 piece that lifted the start is said plainly, with what the lift does and does not do.
+    because a resumed Run's piece is Archon's to name and every other answer is Beads's.
     """
-    epic, piece, own_epic = request["epic_priority"], request["piece_priority"], request["own_epic"]
+    piece, own_epic = request["piece_priority"], request["own_epic"]
     unanswered = f"counts as P{DEFAULT_PRIORITY} until it is answered for"
 
     def named(label, level):
@@ -95,12 +110,12 @@ def why(request):
     if own_epic:
         parts.append(f"the piece is its own Epic at P{piece}")
     else:
-        parts += [named("its Epic", "epic"), named("the piece", "piece")]
-    words = f"Its {', '.join(parts[:-1])} and {parts[-1]}."
-    if epic == 0 and not own_epic:
-        words += " Its Epic is P0, an emergency, so it goes ahead of every project's ordinary work."
-    elif piece == 0 and own_epic:
-        words += " The piece is P0, an emergency, and as its own Epic that does not raise its project."
-    elif piece == 0:
-        words += " The piece is P0, an emergency, so it goes ahead as if its Epic were P0, without raising its project."
-    return words
+        # An Epic Beads has answered for stands at a place in its level, and the words name it: a
+        # level nobody has answered for has no known place to name. The piece that is its own Epic
+        # is no Epic of its project's order, so it has no place there either.
+        epic_part = named("its Epic", "epic")
+        place = _place_or_none(request.get("epic_place"))
+        if request["epic_known"] and place is not None:
+            epic_part += f", {place_name(place)} in its level"
+        parts += [epic_part, named("the piece", "piece")]
+    return f"Its {', '.join(parts[:-1])} and {parts[-1]}."

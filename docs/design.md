@@ -11,8 +11,8 @@ It is made for one person on one computer. A second Mac named by `GM_PEER` recei
 | Agent | One for each | Decides | Asks the Human |
 |---|---|---|---|
 | GM | Mac | where an idea without a project goes | before it makes a new project |
-| Project Manager | project | which Epic an Idea belongs to, its priority, whose plan holds when two Epic Owners cannot agree | to move develop onto main, and which of two such plans holds where he would notice the difference |
-| Epic Owner | Epic | the Spec, its Beads, every question from its Epic Manager, the landing | the grilling, the Spec, a Decision |
+| Project Manager | project | which Epic an Idea belongs to, whose plan holds when two Epic Owners cannot agree | an Epic's level, to move develop onto main, and which of two such plans holds where he would notice the difference |
+| Epic Owner | Epic | the Spec, its Beads, every question from its Epic Manager, the landing | an Epic's level, the grilling, the Spec, a Decision |
 | Epic Manager | Epic | which ready Bead to start, with which Workflow | whether a demo looks and feels right |
 | Agents in a Run | step of a Workflow | the work, or the verdict of a review | nothing |
 
@@ -47,6 +47,7 @@ Each fact has one writer and one reader, and everything else asks that reader. T
 | Which add-ons each pi loads | the list in `bin/factory_core/addons.py` and this Mac's `ADDONS` | `factory settings ADDONS` |
 | Which models a role runs on | the Chains file | `/chains`, the status page's Chains page, `bin/archon-roles` |
 | The person's order of projects | each project's root Bead | `factory roadmap` |
+| A project's order of its Epics | each project's root Bead, metadata `epic_order` | `factory place`, the Run queue, the Epics page |
 | How far landed work has travelled | landing commits, tags, this Mac's `version.json`, the other Mac's over ssh and its last known record | `factory live` |
 
 The questions are answered in `bin/factory_core/`, one module for each. The `factory` command, the status page, the watchdog and the launchers import them. Every verb with `--json` is a promise to programs outside this repo, the menu bar app among them.
@@ -55,7 +56,7 @@ The questions are answered in `bin/factory_core/`, one module for each. The `fac
 
 - **The status page** (`bin/hub-serve`) shows what is going and what waits on the Human, takes his answers, and shows and changes this Mac's settings.
 - **The Run queue** (`bin/run-slots`): a start that has to wait is a written request. Every twenty seconds a look starts the first of them in the build order (`bin/factory_core/build_order.py`), when there is room.
-- **Waking** (`factory wake`): a project that runs out of work hands its place to the next one in the Human's order, counting one with an open Epic at P0 as P0. It offers the place again at the end of each of its Manager's turns, and `factory resume` hands out the free places after a pause.
+- **Waking** (`factory wake`): a project that runs out of work hands its place to the next one in the Human's order. It offers the place again at the end of each of its Manager's turns, and `factory resume` hands out the free places after a pause.
 - **Upkeep** (`factory upkeep`): an update, or an install that applies a changed setting, goes in beside the Runs that are going, and no Run starts while the installer works. Only one with another Archon, or with records the version in use cannot share, waits until no Run is going or paused.
 - **A Manager restarts itself** when what it runs on has changed, once it is idle, nobody is typing in its pane and nothing waits there for an answer.
 - **The watchdog** (`bin/watchdog`) looks every two minutes for a Manager or Run that stopped with work left. It is a plain script, because it must work when every model is out of reach.

@@ -38,6 +38,8 @@ The heading and a question's text may be left out; its number, title and recomme
 
 **One decision in a question.** When to start and how something is handled are two.
 
+**The Epic's level, in the first round.** Unless the Human named a level with the Idea, one question of the first round asks at which level this Epic stands, P0 to P4, in the consequence words above: what stands before it and what after it at that level, and that until he answers it stands at the end of P4 while its plan goes on.
+
 **No word he has not met.** Leave out Bead ids, file and code names and words like Notice or landing, or say in the same sentence what the thing does for him.
 
 - Yours to decide: "Should every squash landing push be guarded, naming the commit the branch must still be on?" Nothing he would notice changes.

@@ -595,51 +595,45 @@ async function sendProjectLimit(entry, projects) {
     'The project limit change could not be sent. Try again.', 'The project limit change was refused.');
 }
 
-// The information icon that opens the Runs page (fac-as77.24.2): one on an
-// Epic section, one on each project section and one at the top of
-// the page (in the global section), each a tap rather than a hover, a phone
-// having no hover. It stands only where this Mac can serve the Runs page —
-// the sidebar's Runs entry, whose address it opens — and names what it
-// filters by, the project and the Epic that holds the Runs:
-// an Epic icon its project and Epic, a project icon its project
-// alone, and the top icon neither, so every Run stands. The icon is kept
-// across refreshes like a header's other controls, so a poll neither
-// duplicates it nor drops it; its click stops there, as a header control's
-// does, so tapping it opens the Runs page rather than toggling the section
-// it sits in. The link itself is never stopped: the tap follows it.
-const runsInfoIcons = new Map();
+// The information icon beside a project, which opens that project's Epics on
+// the Epics page: a tap rather than a hover, a phone having no hover. It
+// stands only where this Mac can serve the Epics page — the sidebar's Epics
+// entry, whose address it opens on the project (`epics/#<project>`, as the
+// Chains page opens on a role) — and no icon stands beside an Epic, whose
+// builds fold open where they stand instead. The icon is kept across
+// refreshes like a header's other controls, so a poll neither duplicates it
+// nor drops it; its click stops there, as a header control's does, so tapping
+// it opens the Epics page rather than toggling the section it sits in. The
+// link itself is never stopped: the tap follows it.
+const epicsInfoIcons = new Map();
 
-function runsPageHref(data) {
+function epicsPageHref(data) {
   const pages = data && Array.isArray(data.pages) ? data.pages : [];
-  const runs = pages.find((page) => page && page.title === 'Runs' && typeof page.href === 'string');
+  const epics = pages.find((page) => page && page.title === 'Epics' && typeof page.href === 'string');
 
-  return runs ? runs.href : null;
+  return epics ? epics.href : null;
 }
 
-function runsInfoIcon(key, header, runsHref, project, epic) {
-  let link = runsInfoIcons.get(key);
+function epicsInfoIcon(key, header, epicsHref, project) {
+  let link = epicsInfoIcons.get(key);
 
-  if (!runsHref) {
-    if (link) {link.remove(); runsInfoIcons.delete(key);}
+  if (!epicsHref) {
+    if (link) {link.remove(); epicsInfoIcons.delete(key);}
 
     return;
   }
 
-  const named = [['project', project], ['epic', epic]].filter((pair) => pair[1]);
-  const href = named.length ? runsHref + '?' + named.map((pair) => pair[0] + '=' + encodeURIComponent(pair[1])).join('&') : runsHref;
-  const label = named.length ? 'Runs for ' + named.map((pair) => pair[1]).join(' \u00b7 ') : 'All Runs';
-
   if (!link) {
     link = document.createElement('a');
-    link.className = 'runs-info-icon';
+    link.className = 'epics-info-icon';
     link.textContent = '\u24d8';
     link.onclick = (event) => { if (event && event.stopPropagation) {event.stopPropagation();} };
 
-    runsInfoIcons.set(key, link);
+    epicsInfoIcons.set(key, link);
   }
 
-  link.href = href;
-  link.setAttribute('aria-label', label);
+  link.href = epicsHref + '#' + encodeURIComponent(project);
+  link.setAttribute('aria-label', 'Epics for ' + project);
 
   if ((link.parentNode || link.parent) !== header) {header.append(link);}
 }
@@ -1641,8 +1635,7 @@ function renderProviders(data, container) {
 // at once and how many projects may be going at once, each with how many
 // there are now — and the one global go button. The button runs factory
 // wake, which sets going only as many projects as there are free places, from
-// those the priority floor does not hold back; an open P0 Epic lifts its
-// project over the floor. No other setting stands here: the full Settings
+// those the priority floor does not hold back. No other setting stands here: the full Settings
 // page is reached elsewhere, and no project stands here, each project's own
 // go rides in its section's header. The controls and the button are kept
 // across refreshes, like an Ask block, so a refusal's message stays beside
@@ -1652,11 +1645,8 @@ function renderProviders(data, container) {
 // follows the facts. Showing them sends nothing: only tapping the go calls
 // sendGoAll, only changing the floor calls sendFloor, and only changing a
 // limit box calls sendRunLimit or sendProjectLimit — an emptied project box
-// sends no limit. The Runs page's information icon stands here too
-// (fac-as77.24.2), opening every Run: beside the go in the floor's row, above
-// the two limits, kept across refreshes with the controls above. Under the
-// floor row stands the GM's own line, of the same kind as a Manager section's
-// (fac-as77.144.3): GM, then what the GM runs on.
+// sends no limit. Under the floor row stands the GM's own line, of the same kind as a Manager
+// section's (fac-as77.144.3): GM, then what the GM runs on.
 let globalEntry = null;
 
 // One limit beside the floor, in its own place on its own line: its name,
@@ -1783,8 +1773,6 @@ function renderGlobal(data, container) {
   // directly under the priority floor row, starting with GM: no GM running,
   // or none answered yet, leaves no line (managerBlock).
   managerBlock('global\0gm', container, data.gm || null, 1, 'GM ');
-  const runsHref = runsPageHref(data);
-  runsInfoIcon('global\0runs', globalEntry.floorRow, runsHref, null, null);
 }
 
 // When something shown was taken, as the person reads it on his phone: HH:MM, with the
@@ -1865,12 +1853,29 @@ function managerBlock(key, parent, manager, position, prefix = '') {
 // person marked and one paused for anything else said to be paused — no
 // Bead's id and no Workflow name, which the Runs page keeps. Where an Epic
 // heading stands above the line, the Epic is named there and not again on
-// the line. The block and the signature of the lines it was built from are
-// kept by the section's key like the Manager row, so the lines are rebuilt
-// only when they change; a section with no Run leaves no block behind.
-// Returns whether a block stands there, which the sections below it count
-// in their wanted places.
+// the line. Each line folds open where it stands to the steps of its build,
+// drawn by runStepLines in shared.js as the Runs page draws them, its going
+// step in the line's colour and carrying its ticking time: the line's head
+// button carries its name over the full width, and the row under the head says what that step
+// runs on. What it runs on stands outside the head button, so a tap on the model opens the
+// Chains page and folds nothing. Which lines he opened is kept by each Run's id, so a line
+// redrawn by a poll stands open as he left it — and stands open too when
+// its Run moves between the project's own level and an Epic section,
+// because what was kept for a Run that has ended is dropped once, after the
+// whole page is drawn (render below), not as each block is rebuilt. A
+// redraw gives the keyboard back to the same button or model link, in
+// whichever block now holds it (render below). The block and the signature of the
+// lines it was built from are kept by the section's key like the Manager
+// row, so the lines are rebuilt only when they change; a section with no
+// Run leaves no block behind. Returns whether a block stands there, which
+// the sections below it count in their wanted places.
 const runLineBlocks = new Map();
+const openRunLines = new Set();
+
+/** The key an opened line is kept by: its Run's id, else its name where the facts hold none. */
+function runKey(run) {
+  return run.id || run.title;
+}
 
 function runLinesBlock(key, parent, runs, position) {
   let block = runLineBlocks.get(key);
@@ -1884,37 +1889,68 @@ function runLinesBlock(key, parent, runs, position) {
   if (!block) {
     const entry = document.createElement('div');
     entry.className = 'run-lines';
-    block = {entry, signature: null};
+    block = {entry, signature: null, times: [], reachable: new Map()};
     runLineBlocks.set(key, block);
   }
 
-  const lines = runs.map(({title, step, on, role, waiting, paused}) => ({title, step: paused && !waiting ? (step ? 'paused at ' + step : 'paused') : step, on, role, waiting}));
+  const lines = runs.map(({id, title, step, on, role, waiting, paused, steps}) => ({key: runKey({id, title}), title, step: paused && !waiting ? (step ? 'paused at ' + step : 'paused') : step, on, role, waiting, paused, steps: steps || []}));
   const signature = JSON.stringify(lines);
 
   if (block.signature !== signature) {
+    const reachable = new Map();
+    const times = [];
     block.entry.textContent = '';
 
     for (const line of lines) {
       const row = document.createElement('div');
-      row.className = line.waiting ? 'run-line run-line-waiting' : 'run-line';
-      row.append(makeElement('span', 'run-line-title', line.title));
+      row.className = line.waiting ? 'run-line run-line-waiting' : line.paused ? 'run-line run-line-paused' : 'run-line run-line-building';
+      const isOpen = openRunLines.has(line.key);
+      const head = makeElement('button', 'run-line-head');
+      head.setAttribute('type', 'button');
+      head.setAttribute('aria-expanded', String(isOpen));
+      head.append(makeElement('span', 'run-line-title', line.title));
+      reachable.set('head:' + line.key, head);
+      const stepsBox = makeElement('div', 'run-line-steps');
+      stepsBox.hidden = !isOpen;
+      stepsBox.append(...runStepLines(line, 'chains/#', (since) => tickingSpan(since, times), (link, step) => reachable.set('model:' + line.key + ':' + step.name, link)));
+
+      const toggle = () => {
+        const nowOpen = !openRunLines.has(line.key);
+
+        if (nowOpen) {openRunLines.add(line.key);} else {openRunLines.delete(line.key);}
+
+        head.setAttribute('aria-expanded', String(nowOpen));
+        stepsBox.hidden = !nowOpen;
+      };
+
+      head.onclick = toggle;
+      row.append(head);
 
       if (line.step || line.on) {
         const detail = makeElement('span', 'run-line-detail');
 
         if (line.step) {detail.append(makeElement('span', '', line.on ? line.step + ' \u00b7 ' : line.step));}
 
-        if (line.on) {detail.append(onElement(line.on, line.role, 'chains/#'));}
+        if (line.on) {
+          const link = onElement(line.on, line.role, 'chains/#');
+          detail.append(link);
+
+          if (line.role) {reachable.set('model:' + line.key, link);}
+        }
 
         row.append(detail);
       }
 
+      row.append(stepsBox);
       block.entry.append(row);
     }
 
     block.signature = signature;
+    block.times = times;
+    block.reachable = reachable;
   }
 
+  showTicking(block.times);
   placeAt(parent, block.entry, position);
 
   return true;
@@ -1971,7 +2007,7 @@ function render(data) {
     counted(data.counts.projects, 'project') + ' · ' + counted(data.counts.epics, 'Epic') + ' · ' +
     (data.counts.runs === null || data.counts.runs === undefined ? counted(data.counts.runs, 'Run') : counted(data.counts.runs, 'Run') + ' in motion') + staleWords;
   const main = document.getElementById('projects');
-  const runsHref = runsPageHref(data);
+  const epicsHref = epicsPageHref(data);
   const shown = new Set();
   // Each Ask's key with its id, in the order they stand on the page.
   const shownAsks = new Map();
@@ -1982,24 +2018,34 @@ function render(data) {
   // departed neighbour stood would be moved by placeAt below for no change
   // of its own, and moving a node reloads a slideshow frame inside it,
   // sending it back to its first slide.
+  // Each Run's key this refresh shows, for the kept openings below.
+  const shownRuns = new Set();
+
   for (const project of data.projects || []) {
     shown.add(project.project);
 
     for (const ask of project.asks || []) { shownAsks.set(keyForAsk(project.project, ask), ask.id); }
 
+    for (const run of project.runs || []) { shownRuns.add(runKey(run)); }
+
     for (const epic of project.epics || []) {
       shown.add(project.project + '\0' + epic.id);
 
       for (const ask of epic.asks || []) { shownAsks.set(keyForAsk(project.project, ask), ask.id); }
+
+      for (const run of epic.runs || []) { shownRuns.add(runKey(run)); }
     }
   }
 
   clearAsks(shownAsks);
   // The held line's sections rebuilt below, in page order (fac-as77.24.10).
   heldSections.length = 0;
+  // Where the keyboard stands among the run lines, by name, so a redraw can give it back
+  // to the same button or model link in whichever block now holds that Run.
+  const [heldRunLine] = [...runLineBlocks.values()].flatMap((block) => [...block.reachable]).find(([, element]) => element === document.activeElement) ?? [];
 
   for (const [key, entry] of sections) {
-    if (!shown.has(key)) { entry.section.remove(); sections.delete(key); managerRows.delete(key); runLineBlocks.delete(key); runsInfoIcons.delete(key + '\0runs'); }
+    if (!shown.has(key)) { entry.section.remove(); sections.delete(key); managerRows.delete(key); runLineBlocks.delete(key); epicsInfoIcons.delete(key + '\0epics'); }
   }
 
   for (const project of data.projects || []) {
@@ -2012,9 +2058,8 @@ function render(data) {
     const projectEntry = section(project.project, main, project.project + ' ·', projectPosition++, project.open_ask_count, project.asks_incomplete);
     heldSections.push({ header: projectEntry.header, words: project.project, waiting: project.open_ask_count, section: projectEntry.section, parentSection: null });
     const controls = projectControls(project.project, projectEntry.header, project.priority);
-    // The project's information icon (fac-as77.24.2): every Run of this
-    // project, and no other project's.
-    runsInfoIcon(project.project + '\0runs', projectEntry.header, runsHref, project.project, null);
+    // The project's information icon: this project's Epics, on the Epics page.
+    epicsInfoIcon(project.project + '\0epics', projectEntry.header, epicsHref, project.project);
     // An Epic count no finished Beads read has answered is None in the facts
     // and is said in words here, never as 0.
     const epicsCount = counted(project.open_epics, 'Epic');
@@ -2048,8 +2093,6 @@ function render(data) {
       // place counts all of those ahead of them.
       const epicEntry = section(epicKey, projectEntry.section, (epic.name || epic.id) + ' · ' + counted(epic.run_count, 'Run'), 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length + (projectRunsShown ? 1 : 0) + epicPosition++, epic.ask_count, epic.asks_incomplete);
       heldSections.push({ header: epicEntry.header, words: project.project + ' \u203a ' + (epic.name || epic.id), waiting: epic.ask_count, section: epicEntry.section, parentSection: projectEntry.section });
-      // That section's information icon (fac-as77.24.2): only its Epic's Runs.
-      runsInfoIcon(epicKey + '\0runs', epicEntry.header, runsHref, project.project, epic.id);
       // The Epic Owner's own row, where one runs: under the summary, ahead
       // of the Epic's Asks, as a Manager's row stands in its own section.
       const epicManagerShown = managerBlock(epicKey, epicEntry.section, epic.manager, 1);
@@ -2060,6 +2103,20 @@ function render(data) {
       }
 
       runLinesBlock(epicKey, epicEntry.section, epic.runs, 1 + (epicManagerShown ? 1 : 0) + (epic.asks || []).length);
+    }
+  }
+
+  // What was kept open for a Run that has ended goes, once the whole page stands drawn,
+  // so a Run that only moved between blocks in this refresh keeps its opening.
+  for (const key of openRunLines) {
+    if (!shownRuns.has(key)) {openRunLines.delete(key);}
+  }
+
+  if (heldRunLine) {
+    for (const block of runLineBlocks.values()) {
+      const element = block.reachable.get(heldRunLine);
+
+      if (element) {element.focus({preventScroll: true}); break;}
     }
   }
 

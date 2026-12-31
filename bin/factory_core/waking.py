@@ -8,10 +8,9 @@ otherwise, `none` for no limit, and 0 for no project set going by itself) while 
 Owner is working, or it was woken in the last few minutes and has not started yet. A project goes
 next when all of these hold: it is active on the roadmap, its priority is at or above the floor,
 it holds no place, it was not woken in the last three hours, and it has something to do, which is
-ready work in its Beads or an answer of the person's nobody has acted on. A project with an open
-Epic at P0 counts as a P0 project, for the floor and for its place in line, however low its root
-Bead stands. The next ones go by priority, then due date, then name, as many as there are free
-places. Lowering the limit stops nothing that is going.
+ready work in its Beads or an answer of the person's nobody has acted on. The next ones go by
+priority, then due date, then name, as many as there are free places. Lowering the limit stops
+nothing that is going.
 
     factory motion [--json]           who holds a place and why, the limit, and the free places
     factory wake [--dry-run]          set the next projects going, as far as places are free
@@ -50,12 +49,13 @@ import subprocess
 import sys
 import time
 
+from factory_core.build_order import priority_level
 from factory_core import managers as managers_module
 from factory_core import news, runs as runs_module, settings
 from factory_core.place import BIN, FACTORY_ROOT, verb_usage
 from factory_core.projects import (
-    beads_read_with_signature, below_priority_floor, due_moment, effective_project_level, exported_beads,
-    listed_repos, not_a_project, priority_floor, project_name, project_roadmap, repo_groups,
+    beads_read_with_signature, below_priority_floor, due_moment, exported_beads, listed_repos, not_a_project,
+    priority_floor, project_name, project_roadmap, repo_groups,
 )
 from factory_core.reads import AskReadLimits, _deadline_seconds_from_env, bd_json, stop_reads_when_signalled
 
@@ -228,7 +228,7 @@ def going_next(held, limit, limits):
         name = project_name(repo)
         if name in held or now - woken.get(name, 0) < NOT_AGAIN_FOR:
             continue
-        candidates.append((effective_project_level(entry), entry.get("due") or "9999", name, repo))
+        candidates.append((priority_level(entry.get("priority")), entry.get("due") or "9999", name, repo))
     chosen = []
     for _priority, _due, name, repo in sorted(candidates):
         # Beads is asked only as far down this line as there are places to fill.

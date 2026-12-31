@@ -25,7 +25,7 @@ const asks = (id: string, title: string): RunFacts => run(id, title, { state: "a
 /** One project of one Epic with these Runs, and one Run under no Epic. */
 const facts = (runs: Array<RunFacts>, more: Partial<RunsData> = {}): RunsData => ({
 	pages: [], projects: [{ name: "alpha", runs: [run("alpha-2", "A Bead of its own")], epics: [{ id: "alpha-1", name: "runs page", runs }] }],
-	starts: [], held_back: "", message: null, filter: null, ...more,
+	starts: [], held_back: "", message: null, ...more,
 });
 
 const start = (place: number, title: string, epic: string) => ({ place, project: "alpha", epic, title, note: `alpha-1.${place} · factory-build` });
@@ -78,12 +78,11 @@ void test("projects and Epics start open and Runs folded, and each keeps how he 
 	assert.deepEqual(folds((await open(data, kept)).body), [false, false, true]);
 });
 
-void test("what is kept for a Run goes once it has ended, but not because a filter leaves it out", async () => {
+void test("what is kept for a Run goes once it has ended, but not while the Runs could not be read", async () => {
 	const kept = new Map<string, string>();
 	const both = facts([run("alpha-1.2", "The page folds"), run("alpha-1.3", "Another one")]);
 	const screen = await open(both, kept);
 	await tap(heading(screen.body, "The page folds"));
-	await screen.show({ ...none, filter: { project: "beta" } });
 	await screen.show({ ...none, projects: null, message: "Archon could not be read." });
 	await screen.show(both);
 	assert.equal(isOpen(screen.body, "The page folds"), true);
@@ -198,9 +197,17 @@ void test("a refresh leaves the keyboard where it was, and leaves the page alone
 	assert.equal(screen.document.activeElement, heading(screen.body, "The page folds"));
 });
 
-void test("the filter a Runs page was opened with is shown, and one tap takes it away", async () => {
-	const screen = await open({ ...none, filter: { project: "alpha", epic: "runs page" } }, new Map(), "http://mac.test/hub/runs/?project=alpha&epic=alpha-1");
-	assert.deepEqual(screen.asked, ["/hub/runs/data.json?project=alpha&epic=alpha-1"]);
-	assert.ok(seen(screen.body).includes("Showing only alpha · runs page Runs"));
-	assert.equal(the(screen.body, "the way back", (each) => each.textContent === "Show all Runs").href, "http://mac.test/hub/runs/");
+void test("the Runs page reads no project or Epic from its address: it asks for every project's Runs and shows no filter", async () => {
+	const screen = await open(facts([run("alpha-1.2", "The page folds")]), new Map(), "http://mac.test/hub/runs/?project=alpha&epic=alpha-1");
+	assert.deepEqual(screen.asked, ["/hub/runs/data.json"]);
+	assert.ok(!seen(screen.body).some((each) => each.includes("Showing only")));
+});
+
+void test("a Run and a step that began less than a minute ago say 0m, never seconds", async () => {
+	const steps = [{ name: "work", on: "gpt high", role: null, state: "now" as const, since: ago(0) }];
+	const screen = await open(facts([run("alpha-1.2", "The page folds", { steps, since: ago(0) })]));
+	await tap(heading(screen.body, "The page folds"));
+	const times = seen(screen.body).filter((each) => /^\d+[a-z]$/.test(each));
+	assert.deepEqual(times.filter((each) => each === "0m").length, 2, `the Run's time and its step's: ${times.join(", ")}`);
+	assert.ok(!times.some((each) => each.endsWith("s")), times.join(", "));
 });
