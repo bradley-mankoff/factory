@@ -85,5 +85,6 @@ def place_epic_move(payload):
         _old, new = place_epic(repo, epic_id, level, after=after, first=first)
     except PlaceRefused as refused:
         # One line on the page, however bd worded the failure behind it.
-        return 409, " ".join(str(refused).split())
+        why = " ".join(str(refused).split()).rstrip(".")
+        return 409, f"{why[:1].upper()}{why[1:]}."
     return 200, f"Moved to {new}."

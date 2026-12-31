@@ -81,13 +81,6 @@ const notices = (mac: Home, pane: string): Array<string> => {
 	return existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : [];
 };
 
-/** Puts an order on a project's root Bead in its stand-in Beads, as the Epics the Human has placed stand there. */
-const setEpicOrder = (folder: string, order: Array<string>): void => {
-	const path = join(folder, ".beads", "stand-in.json");
-	const beads = promised<Array<{ id: string; labels?: Array<string>; metadata?: Record<string, string> }>>(readFileSync(path, "utf8"));
-	writeFileSync(path, JSON.stringify(beads.map((bead) => bead.labels?.includes("project-root") ? { ...bead, metadata: { ...(bead.metadata ?? {}), epic_order: order.join(",") } } : bead)));
-};
-
 /** A Bead's priority in a project's stand-in Beads, set as bd would store it. */
 const setPriority = (folder: string, id: string, priority: number): void => {
 	const path = join(folder, ".beads", "stand-in.json");
@@ -567,7 +560,7 @@ void test("the Epic that stands first in its level starts first, though the othe
 	const mac = withPlaces(1);
 	mac.runs([otherRun()]);
 	const appa = mac.project("appa", { priority: 2, beads: [epic("appa-first", 1), piece("appa-first.1", 3, "appa-first"), epic("appa-second", 1), piece("appa-second.1", 0, "appa-second")] });
-	setEpicOrder(appa, ["appa-first", "appa-second"]);
+	execFileSync("bd", ["-C", appa, "update", "appa-root", "--set-metadata", "epic_order=appa-first,appa-second"], { env: mac.env });
 	build(mac, appa, "appa-second.1");
 	build(mac, appa, "appa-first.1");
 
@@ -583,7 +576,7 @@ void test("between two projects at one level, a first Epic's piece starts before
 	const mac = withPlaces(1);
 	mac.runs([otherRun()]);
 	const appa = mac.project("appa", { priority: 1, beads: [epic("appa-one", 1), piece("appa-one.1", 2, "appa-one"), epic("appa-two", 1), piece("appa-two.1", 2, "appa-two"), epic("appa-three", 1), piece("appa-three.1", 2, "appa-three")] });
-	setEpicOrder(appa, ["appa-one", "appa-two", "appa-three"]);
+	execFileSync("bd", ["-C", appa, "update", "appa-root", "--set-metadata", "epic_order=appa-one,appa-two,appa-three"], { env: mac.env });
 	const appb = mac.project("appb", { priority: 1, beads: [epic("appb-one", 1), piece("appb-one.1", 2, "appb-one")] });
 	build(mac, appa, "appa-three.1");
 	build(mac, appa, "appa-two.1");
@@ -618,7 +611,7 @@ void test("a waiting request written without a place, as the version before writ
 	const mac = withPlaces(1);
 	mac.runs([otherRun()]);
 	const appa = mac.project("appa", { priority: 2, beads: [epic("appa-first", 1), piece("appa-first.1", 3, "appa-first"), epic("appa-second", 1), piece("appa-second.1", 0, "appa-second")] });
-	setEpicOrder(appa, ["appa-first", "appa-second"]);
+	execFileSync("bd", ["-C", appa, "update", "appa-root", "--set-metadata", "epic_order=appa-first,appa-second"], { env: mac.env });
 	build(mac, appa, "appa-second.1");
 	build(mac, appa, "appa-first.1");
 	const folder = join(mac.factory, "run-requests");

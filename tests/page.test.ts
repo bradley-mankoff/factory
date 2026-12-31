@@ -4,7 +4,7 @@
  * it, and who counts as the person. What the browser draws from the facts is tests/page-view.test.ts.
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -33,13 +33,6 @@ const bead = (mac: Home, project: string, id: string): Bead => {
 
 const epic = (id: string, more: Partial<Bead> = {}): Bead => ({ id, title: `Epic ${id}`, issue_type: "epic", parent: `${id.split("-")[0]}-root`, ...more });
 const task = (id: string, more: Partial<Bead> = {}): Bead => ({ id, title: `Bead ${id}`, issue_type: "task", ...more });
-
-/** Puts an order on a project's root Bead in its stand-in Beads, as the Epics the Human has placed stand there. */
-const setEpicOrder = (folder: string, order: Array<string>): void => {
-	const path = join(folder, ".beads", "stand-in.json");
-	const beads = promised<Array<Bead>>(readFileSync(path, "utf8"));
-	writeFileSync(path, JSON.stringify(beads.map((each) => each.labels?.includes("project-root") ? { ...each, metadata: { ...(each.metadata ?? {}), epic_order: order.join(",") } } : each)));
-};
 
 /** A Run line as the main page is given it. */
 const line = (each: Run): Array<string> => [each.title, each.step, each.on];
@@ -118,7 +111,7 @@ void test("each project with something open or going has a section, in the perso
 
 	// The Human's order on the root Bead: at P2 alpha-2 stands before alpha-3, though its name
 	// ("Epic alpha-2") sorts after alpha-3's short name ("aardvark list").
-	setEpicOrder(alpha, ["alpha-2", "alpha-3", "alpha-1"]);
+	execFileSync("bd", ["-C", alpha, "update", "alpha-root", "--set-metadata", "epic_order=alpha-2,alpha-3,alpha-1"], { env: mac.env });
 
 	mac.project("Zulu", { priority: 0, beads: [epic("Zulu-1")] });
 	mac.project("beta", { priority: 0, due: "2099-01-01", beads: [epic("beta-1"), epic("beta-2", { status: "closed" })] });

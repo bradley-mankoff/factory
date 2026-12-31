@@ -202,3 +202,12 @@ void test("the Runs page reads no project or Epic from its address: it asks for 
 	assert.deepEqual(screen.asked, ["/hub/runs/data.json"]);
 	assert.ok(!seen(screen.body).some((each) => each.includes("Showing only")));
 });
+
+void test("a Run and a step that began less than a minute ago say 0m, never seconds", async () => {
+	const steps = [{ name: "work", on: "gpt high", role: null, state: "now" as const, since: ago(0) }];
+	const screen = await open(facts([run("alpha-1.2", "The page folds", { steps, since: ago(0) })]));
+	await tap(heading(screen.body, "The page folds"));
+	const times = seen(screen.body).filter((each) => /^\d+[a-z]$/.test(each));
+	assert.deepEqual(times.filter((each) => each === "0m").length, 2, `the Run's time and its step's: ${times.join(", ")}`);
+	assert.ok(!times.some((each) => each.endsWith("s")), times.join(", "));
+});

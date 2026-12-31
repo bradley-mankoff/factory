@@ -39,8 +39,7 @@ refreshed for the screens. A request without a mark was never handed to Archon, 
 Archon nothing about it at all: two starts asked for in the same words, in two folders or differing
 only in an `--input`, are therefore both built, each in its turn.
 
-**The order** is the build order (factory_core/build_order.py): project, Epic, the Epic's place
-in its level, piece, then who asked first. With room the look reads the levels of
+**The order** is the build order (factory_core/build_order.py). With room the look reads the levels of
 all that wait from Beads, one listing for each project, and starts the first; a request that waits
 alone needs no order. Without room it reads only for a request whose levels were last asked for over
 five minutes ago, or never, so the screens stay true. A level Beads does not answer for keeps its last

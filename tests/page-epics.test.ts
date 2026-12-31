@@ -9,11 +9,10 @@
  * height — in the installed Chrome.
  */
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { factoryHome, promised } from "./fixtures/factory-home.ts";
-import type { Bead, Home, Json } from "./fixtures/factory-home.ts";
+import type { Bead, Json } from "./fixtures/factory-home.ts";
 import { all, keyIn, openScreen, seen, the, withClass } from "./fixtures/page-browser.ts";
 import type { PageElement, Screen } from "./fixtures/page-browser.ts";
 import { servePage } from "./fixtures/page-server.ts";
@@ -22,20 +21,6 @@ import { launch, until } from "./fixtures/chrome.ts";
 import type { Box, BrowserContext, Page } from "./fixtures/chrome.ts";
 
 const epic = (id: string, priority: number, title: string, extra: Partial<Bead> = {}): Bead => ({ id, title, issue_type: "epic", priority, parent: "alpha-root", ...extra });
-
-/** Puts an order on a project's root Bead in its stand-in Beads, as the Epics the Human has placed stand there. */
-const setEpicOrder = (folder: string, order: Array<string>): void => {
-	const path = join(folder, ".beads", "stand-in.json");
-	const beads = promised<Array<Bead>>(readFileSync(path, "utf8"));
-	writeFileSync(path, JSON.stringify(beads.map((bead) => bead.labels?.includes("project-root") ? { ...bead, metadata: { ...(bead.metadata ?? {}), epic_order: order.join(",") } } : bead)));
-};
-
-/** The order as the root Bead now holds it, read back from the project's Beads. */
-const orderOf = (mac: Home, name = "alpha"): Array<string> =>
-	(mac.beads(name).find((bead) => bead.labels?.includes("project-root"))?.metadata?.epic_order ?? "").split(",").filter(Boolean);
-
-/** One Bead of a project as it now stands in Beads. */
-const beadOf = (mac: Home, id: string, name = "alpha"): Bead => mac.beads(name).find((bead) => bead.id === id) ?? { id };
 
 type ShownEpic = { id: string; title: string; level: number };
 
@@ -65,7 +50,7 @@ const macWithProjects = () => {
 		],
 	});
 
-	setEpicOrder(folder, ["alpha-a3", "alpha-a2", "alpha-gone"]);
+	execFileSync("bd", ["-C", folder, "update", "alpha-root", "--set-metadata", "epic_order=alpha-a3,alpha-a2,alpha-gone"], { env: mac.env });
 	mac.project("beta", { beads: [] });
 
 	return { mac, folder };
@@ -158,8 +143,8 @@ void test("letting go saves at once through the page's key, Beads then hold the 
 	const saved = await page.act("/epics/place", move, { Host: "mac.tailnet.ts.net", "X-Forwarded-For": "100.64.0.1", "Tailscale-User-Login": "person@example.com" });
 	assert.equal(saved.status, 200, saved.message);
 	assert.match(saved.message, /Moved to P1, 2nd in its level/, "the person's own phone saves, and the answer says where it landed");
-	assert.equal(beadOf(mac, "alpha-a3").priority, 1, "Beads hold the new level");
-	assert.deepEqual(orderOf(mac), ["alpha-first", "alpha-a2", "alpha-a3", "alpha-a1", "alpha-deferred"], "and the new order, the closed Epic dropped from the list");
+	assert.equal(mac.beads("alpha").find((bead) => bead.id === "alpha-a3")?.priority, 1, "Beads hold the new level");
+	assert.deepEqual(mac.beads("alpha").find((bead) => bead.id === "alpha-root")?.metadata?.epic_order, "alpha-first,alpha-a2,alpha-a3,alpha-a1,alpha-deferred", "and the new order, the closed Epic dropped from the list");
 	assert.deepEqual((await epicsAt(page, "?project=alpha")).epics?.map((each) => each.id), ["alpha-first", "alpha-a2", "alpha-a3", "alpha-a1", "alpha-deferred"], "the page then reads back the order it saved");
 	const unchanged = mac.beads("alpha");
 
@@ -173,6 +158,7 @@ void test("letting go saves at once through the page's key, Beads then hold the 
 		assert.equal((await page.act("/epics/place", payload)).status, status, JSON.stringify(payload));
 	}
 
+	assert.equal((await page.act("/epics/place", { ...move, after: "alpha-first" })).message, "The Epic to place it after stands at P0, not P1, so nothing changed.", "a refusal is one plain sentence without a Bead's id");
 	assert.deepEqual(mac.beads("alpha"), unchanged, "a refused move changes nothing in Beads");
 });
 
@@ -914,7 +900,7 @@ void test("in Chrome with simulated touch, holding a row for a quarter of a seco
 	await touch("touchEnd", 0, 0);
 	await saved;
 	assert.equal(await chromePage.locator(".epic-floating").count(), 0, "letting go puts the lifted row down");
-	assert.equal(beadOf(mac, "alpha-e02").priority, 2, "Beads hold Epic 02 at P2 with no tap beyond letting go");
+	assert.equal(mac.beads("alpha").find((bead) => bead.id === "alpha-e02")?.priority, 2, "Beads hold Epic 02 at P2 with no tap beyond letting go");
 	assert.deepEqual((await serverOrder()).filter((each) => each.level === 2).slice(0, 2).map((each) => each.id), ["alpha-e11", "alpha-e02"], "directly after Epic 11, the first Epic it passed on the way down");
 	assert.equal(places.length, 1);
 

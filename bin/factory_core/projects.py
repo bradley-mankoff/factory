@@ -405,7 +405,10 @@ PLACE_BD_SECONDS = 20.0
 
 
 class PlaceRefused(Exception):
-    """An Epic was not placed: the message says why, and whether anything changed, in the command's words."""
+    """An Epic was not placed: the message says why, and whether anything changed.
+
+    It names no Bead by its id, because the Epics page shows it to the person as it stands.
+    """
 
 
 def _is_epic_bead(bead):
@@ -486,46 +489,46 @@ def place_epic(repo, epic_id, level, after=None, first=False):
     closed, no Epic, or no longer in the level named.
     """
     if not isinstance(level, int) or isinstance(level, bool) or not 0 <= level <= 4:
-        raise PlaceRefused(f"{epic_id} was not placed: P{level} is not a level (P0 to P4), so nothing changed")
+        raise PlaceRefused(f"P{level} is not a level (P0 to P4), so nothing changed")
     if not has_beads_project(repo):
-        raise PlaceRefused(f"{epic_id} was not placed: this project has no root Bead, so nothing changed")
+        raise PlaceRefused("this project has no root Bead, so nothing changed")
     with _order_lock(repo):
         listed = bd_json("-C", repo, "list", "--all", "--json", "--limit", "0", hard_deadline=time.monotonic() + PLACE_BD_SECONDS)
         if not isinstance(listed, list):
-            raise PlaceRefused(f"{epic_id} was not placed: this project's Beads could not be read, so nothing changed")
+            raise PlaceRefused("this project's Beads could not be read, so nothing changed")
         roots = roots_among(listed)
         if not roots:
-            raise PlaceRefused(f"{epic_id} was not placed: this project has no root Bead, so nothing changed")
+            raise PlaceRefused("this project has no root Bead, so nothing changed")
         root = roots[0]
         by_id = {bead["id"]: bead for bead in listed if isinstance(bead, dict) and isinstance(bead.get("id"), str)}
 
         def refuse(why):
-            raise PlaceRefused(f"{epic_id} was not placed: {why}, so nothing changed")
+            raise PlaceRefused(f"{why}, so nothing changed")
 
         target = by_id.get(epic_id)
         if target is None:
-            refuse(f"there is no Bead {epic_id} in this project")
+            refuse("this project has no such Epic")
         if is_root_bead(target):
-            refuse(f"{epic_id} is its project's root Bead")
+            refuse("it is its project's root Bead")
         if not _is_epic_bead(target):
-            refuse(f"{epic_id} is not an Epic")
+            refuse("it is not an Epic")
         if target.get("status") == "closed":
-            refuse(f"{epic_id} is closed")
+            refuse("the Epic is closed")
         neighbour = None
         if after is not None:
             if after == epic_id:
-                refuse(f"{epic_id} cannot be placed after itself")
+                refuse("an Epic cannot be placed after itself")
             neighbour = by_id.get(after)
             if neighbour is None:
-                refuse(f"there is no Bead {after} in this project to place it after")
+                refuse("the Epic to place it after is not in this project")
             if is_root_bead(neighbour):
-                refuse(f"{after} is its project's root Bead")
+                refuse("the Epic to place it after is its project's root Bead")
             if not _is_epic_bead(neighbour):
-                refuse(f"{after} is not an Epic")
+                refuse("what it was to be placed after is not an Epic")
             if neighbour.get("status") == "closed":
-                refuse(f"{after} is closed")
+                refuse("the Epic to place it after is closed")
             if priority_level(neighbour.get("priority")) != level:
-                refuse(f"{after} stands at P{priority_level(neighbour.get('priority'))}, not P{level}")
+                refuse(f"the Epic to place it after stands at P{priority_level(neighbour.get('priority'))}, not P{level}")
 
         places = epic_places(listed)
         old_level, old_place = places[epic_id]
@@ -557,11 +560,11 @@ def place_epic(repo, epic_id, level, after=None, first=False):
 
         written = run_bd("-C", repo, "update", root["id"], "--set-metadata", f"{EPIC_ORDER_KEY}={','.join(new_order)}", track=False, timeout=PLACE_BD_SECONDS)
         if written.returncode != 0:
-            raise PlaceRefused(write_failed(written, f"{epic_id}: the order on {root['id']} could not be written"))
+            raise PlaceRefused(write_failed(written, "the order could not be written"))
         if old_level != level:
             written = run_bd("-C", repo, "update", epic_id, "--priority", str(level), track=False, timeout=PLACE_BD_SECONDS)
             if written.returncode != 0:
-                raise PlaceRefused(write_failed(written, f"{epic_id}: its level could not be set to P{level} after the order was written"))
+                raise PlaceRefused(write_failed(written, f"its level could not be set to P{level} after the order was written"))
         return _describe_place(old_level, old_place), _describe_place(level, new_place)
 
 
@@ -603,7 +606,7 @@ def place(argv):
     try:
         old, new = place_epic(os.getcwd(), epic_id, level, after=after, first=first)
     except PlaceRefused as refusal:
-        sys.exit(f"factory: {refusal}")
+        sys.exit(f"factory: {epic_id}: {refusal}")
     print(f"factory: placed {epic_id} from {old} to {new}")
 
 

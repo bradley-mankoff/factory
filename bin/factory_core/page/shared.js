@@ -235,7 +235,8 @@ function tickingText(seconds, countingDown) {
 // One ticking time, as a span, kept in the screen's own list of them (`[span, since]` pairs)
 // so the screen can refresh every one it drew at once: the Runs page's card and step times,
 // and the going step's time on the main page, are made and refreshed here once, by
-// tickingSpan and showTicking, rather than in each screen.
+// tickingSpan and showTicking, rather than in each screen. The first minute reads 0m, because
+// a screen says a length of time in minutes and hours, never in seconds.
 function tickingSpan(since, list) {
   const span = makeElement('span', 'run-time');
   list.push([span, Date.parse(since)]);
@@ -244,7 +245,10 @@ function tickingSpan(since, list) {
 }
 
 function showTicking(list) {
-  for (const [span, at] of list) {span.textContent = Number.isNaN(at) ? '' : tickingText((Date.now() - at) / 1000, false);}
+  for (const [span, at] of list) {
+    const seconds = (Date.now() - at) / 1000;
+    span.textContent = Number.isNaN(at) ? '' : seconds < 60 ? '0m' : tickingText(seconds, false);
+  }
 }
 
 // One reset instant as both pages draw it: 'resets in 3h12m', or '' when

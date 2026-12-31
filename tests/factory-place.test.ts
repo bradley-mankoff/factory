@@ -6,20 +6,14 @@
  * order on the project's root Bead. A refusal changes nothing.
  */
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { factoryHome, promised } from "./fixtures/factory-home.ts";
+import { factoryHome } from "./fixtures/factory-home.ts";
 import type { Bead, Home } from "./fixtures/factory-home.ts";
 
 const epic = (id: string, priority: number, extra: Partial<Bead> = {}): Bead => ({ id, issue_type: "epic", priority, parent: "appa-root", ...extra });
-
-/** Puts an order on a project's root Bead in its stand-in Beads, as the Epics the Human has placed stand there. */
-const setEpicOrder = (folder: string, order: Array<string>): void => {
-	const path = join(folder, ".beads", "stand-in.json");
-	const beads = promised<Array<Bead>>(readFileSync(path, "utf8"));
-	writeFileSync(path, JSON.stringify(beads.map((bead) => bead.labels?.includes("project-root") ? { ...bead, metadata: { ...(bead.metadata ?? {}), epic_order: order.join(",") } } : bead)));
-};
 
 /** The order as the root Bead now holds it, read back from the project's Beads. */
 const orderOf = (mac: Home, name = "appa"): Array<string> =>
@@ -45,7 +39,7 @@ const placedProject = () => {
 		],
 	});
 
-	setEpicOrder(folder, ["appa-a3", "appa-a2", "appa-gone"]);
+	execFileSync("bd", ["-C", folder, "update", "appa-root", "--set-metadata", "epic_order=appa-a3,appa-a2,appa-gone"], { env: mac.env });
 
 	return { mac, folder };
 };
