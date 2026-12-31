@@ -54,7 +54,13 @@
 # swept, and a dead check's folder used as $TMPDIR is swept inside, its contents being
 # leftovers the next check beside it then removes whole. This check's own parent is
 # still made under $TMPDIR as before, nested inside a live parent when run from one,
-# and removed by the trap at its end.
+# and removed by the trap at its end. A folder a test left with no permissions in it —
+# tests take all permissions from a folder to show what a program says when it cannot
+# read it, and give them back afterwards, which a killed check or a failed test between
+# the two never does — cannot be emptied by rm, so every removal first tries rm and, where
+# it fails, gives the owner access again on the folder and each real directory in it, and
+# tries rm once more (fac-as77.225.3). No symbolic link in the folder is followed out of it. A
+# folder still not removed then is left in silence for the next check, as before.
 set -e
 reach=
 case "$*" in
@@ -112,6 +118,20 @@ in_use() {
 	esac
 	kill -0 -- "-$pgid" 2>/dev/null || [ -n "$(ps -o pid= -g "$pgid" 2>/dev/null)" ]
 }
+# The removal described at the top, in silence. A file with the user-immutable flag stays
+# past both tries, as it should: giving access does not clear a flag.
+remove_tree() {
+	if rm -rf "$1" 2>/dev/null; then
+		return 0
+	fi
+	if [ -d "$1" ] && [ ! -L "$1" ]; then
+		# The folder itself first: find will not descend into a starting folder with no
+		# permissions, so it cannot unlock that one itself.
+		chmod u+rwx "$1" 2>/dev/null || true
+		find "$1" -type d -exec chmod u+rwx {} \; 2>/dev/null || true
+	fi
+	rm -rf "$1" 2>/dev/null || true
+}
 sweep_tmp=$outer_tmp
 walk_tmp=${outer_tmp%/}
 [ -n "$walk_tmp" ] || walk_tmp=/
@@ -147,12 +167,15 @@ for entry in "$sweep_tmp"/factory-check-*; do
 	if in_use "$pid" "$entry"; then
 		continue
 	fi
-	# Silently: a folder still being written in, or one rm may not delete, stays for the
-	# next check to remove, so its message helps nobody and must not reach the output
-	# (fac-as77.225.2), where a reader of the joined streams took it for the closing report.
-	rm -rf "$entry" 2>/dev/null || true
+	# Silently, by remove_tree: a folder still being written in, or one rm may not delete even
+	# after the owner is given access again, stays for the next check to remove, so its message
+	# helps nobody and must not reach the output (fac-as77.225.2), where a reader of the joined
+	# streams took it for the closing report.
+	remove_tree "$entry"
 done
-find "$sweep_tmp" -maxdepth 1 -name 'factory-*' ! -name 'factory-check-[0-9]*' -mmin +360 -exec rm -rf {} + 2>/dev/null || true
+find "$sweep_tmp" -maxdepth 1 -name 'factory-*' ! -name 'factory-check-[0-9]*' -mmin +360 -print 2>/dev/null | while IFS= read -r entry; do
+	remove_tree "$entry"
+done || true
 factory_check_tmp=$(mktemp -d "$outer_tmp/factory-check-$$-XXXXXX")
 export TMPDIR=$factory_check_tmp
 # Written now, because nobody can ask a dead shell for its group.
@@ -179,7 +202,7 @@ cat > "$factory_check_tmp/gitconfig" <<'GITCONFIG'
 GITCONFIG
 export GIT_CONFIG_GLOBAL="$factory_check_tmp/gitconfig"
 export GIT_CONFIG_SYSTEM=/dev/null
-trap 'rm -rf "$factory_check_tmp" 2>/dev/null || true' EXIT
+trap 'remove_tree "$factory_check_tmp"' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
