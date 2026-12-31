@@ -26,10 +26,11 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
-import { scratchDir } from "./fixtures/scratch.ts";
+import { scratchDir, trackScratch } from "./fixtures/scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 
@@ -390,6 +391,42 @@ void test("without the option every test file runs, under a full-check slot", ()
 	assert.equal(namedSlowest(output), 5, "five slowest test files are named");
 	assert.match(lines[lines.findIndex((line) => line.includes("five slowest")) + 1], /tests\/aaa-slow\.test\.ts \(\d+ms\)/, "the slowest file is the one that ended last");
 	assert.match(lines.join("\n"), /check: processor time: [0-9.]+s/);
+});
+
+void test("a check that cannot remove an ended check's folder says nothing about it and ends with its closing report", () => {
+	// The folder an ended check left holds a file with the user-immutable flag, which rm may
+	// not delete, so the start sweep meets it and cannot take it. The next check removes it
+	// once the flag is cleared, so nobody can use the sweep's message; the check prints
+	// nothing about it and ends with its closing report. The flag is cleared again in the
+	// finally, so the folder goes however the check went.
+	const repo = scratchRepo();
+	// A holder made directly in the folder above this run's topmost check parent, as
+	// tests/scratch.test.ts makes one: a simulated outer $TMPDIR rooted under this run's
+	// own check parent has that live check above it, and the sweep steps out beside that
+	// one instead of sweeping the simulated folder.
+	let above = tmpdir();
+
+	while (/^factory-check-\d+-/.test(basename(above))) {above = dirname(above);}
+
+	const holder = trackScratch(mkdtempSync(join(above, "factory-check-reach-tmp-")));
+	const outerTmp = join(holder, "tmp");
+	mkdirSync(outerTmp, { recursive: true });
+	const dead = join(outerTmp, "factory-check-999999-seeded0");
+	mkdirSync(dead);
+	const locked = join(dead, "locked");
+	writeFileSync(locked, "left by a check that has ended\n");
+	assert.equal(spawnSync("chflags", ["uchg", locked]).status, 0, "the file takes the user-immutable flag rm may not delete");
+
+	try {
+		const { status, output } = repo.check(["--reach"], { TMPDIR: outerTmp });
+		assert.equal(status, 0, output);
+		assert.doesNotMatch(output, /rm:/, "the check says nothing about the folder it could not remove");
+		assert.doesNotMatch(output, /Directory not empty|Operation not permitted/, "no part of rm's refusal reaches the output");
+		assert.match(closingLines(output).at(-1) ?? "", /check: processor time: [0-9.]+s/, "the closing report is the last thing the check prints");
+	} finally {
+		spawnSync("chflags", ["nouchg", locked]);
+		rmSync(holder, { recursive: true, force: true });
+	}
 });
 
 void test("an option scripts/check does not know is refused before anything runs", () => {

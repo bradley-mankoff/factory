@@ -13,11 +13,12 @@ Programs are found as install finds them; the job runs the door through
 FACTORY_ROOT, as install's jobs name theirs. Every program runs through
 run_bounded, and an answer that never arrived is missing, never empty
 (docs/conventions/running-other-tools.md). The time limits are the ones a
-person meets; a test may shorten the launchctl, Tailscale-status, start and
-close waits through FACTORY_DOOR_LAUNCHCTL_TIMEOUT_SECONDS,
+person meets; a test may set the launchctl, Tailscale-status, start, close
+and loopback-answer waits through FACTORY_DOOR_LAUNCHCTL_TIMEOUT_SECONDS,
 FACTORY_DOOR_TAILSCALE_STATUS_TIMEOUT_SECONDS,
-FACTORY_DOOR_START_TIMEOUT_SECONDS and FACTORY_DOOR_CLOSE_TIMEOUT_SECONDS,
-as reads.py takes its deadlines from the environment.
+FACTORY_DOOR_START_TIMEOUT_SECONDS, FACTORY_DOOR_CLOSE_TIMEOUT_SECONDS and
+FACTORY_DOOR_LOOPBACK_TIMEOUT_SECONDS, as reads.py takes its deadlines from
+the environment.
 """
 import json
 import os
@@ -416,7 +417,7 @@ def _port_taken(local_port):
 def _responds(local_port):
     """Whether anything answers HTTP on the loopback port, whoever it is."""
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{local_port}/.well-known/oauth-authorization-server", timeout=2) as reply:
+        with urllib.request.urlopen(f"http://127.0.0.1:{local_port}/.well-known/oauth-authorization-server", timeout=_deadline_seconds_from_env("FACTORY_DOOR_LOOPBACK_TIMEOUT_SECONDS", 2)) as reply:
             reply.read(1)
         return True
     except urllib.error.HTTPError:
@@ -431,7 +432,7 @@ def _answers_as_door(local_port):
     Any other holder answers something else and must never be published.
     """
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{local_port}/.well-known/oauth-authorization-server", timeout=2) as reply:
+        with urllib.request.urlopen(f"http://127.0.0.1:{local_port}/.well-known/oauth-authorization-server", timeout=_deadline_seconds_from_env("FACTORY_DOOR_LOOPBACK_TIMEOUT_SECONDS", 2)) as reply:
             body = reply.read(65536)
     except (OSError, urllib.error.HTTPError, urllib.error.URLError):
         return False

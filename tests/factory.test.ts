@@ -428,7 +428,10 @@ def comments_on(bead):
 
 
 if project.get("childSleepSeconds"):
-    subprocess.Popen(["sleep", str(project["childSleepSeconds"])])
+    child = subprocess.Popen(["sleep", str(project["childSleepSeconds"])])
+    if os.environ.get("BD_CHILD_PID_FILE"):
+        with open(os.environ["BD_CHILD_PID_FILE"], "w") as named:
+            named.write(str(child.pid))
 if project.get("sleepSeconds"):
     if os.environ.get("BD_PID_FILE"):
         with open(os.environ["BD_PID_FILE"], "w") as named:
@@ -3052,11 +3055,17 @@ void test("factory asks --gates --json over every project prints the gates it di
 });
 
 void test("factory asks --project against a bd whose child holds its output ends close to its one-read limit, not when the child ends", () => {
-	// The stand-in bd spawns a child that inherits its stdout and stderr and sleeps six
-	// seconds, then sleeps itself: killing the bd at the one-second limit leaves the
+	// The stand-in bd spawns a child that inherits its stdout and stderr and sleeps forty
+	// seconds, then sleeps itself: killing the bd at the five-second limit leaves the
 	// child holding the output pipes, and waiting for those pipes to close would end
-	// the command at six seconds, not at its limit (fac-as77.141.8).
+	// the command at forty seconds, not at its limit (fac-as77.141.8). The twenty seconds
+	// allowed here leave a busy Mac fifteen seconds past the five-second limit — long
+	// enough, too, for the stand-in itself to start and write its call down before the
+	// limit — and the child ends twenty seconds after that allowance, so a busy Mac
+	// cannot blur the two ends (fac-as77.225.2). The stand-in writes the child's pid
+	// down, and the finally ends it, so no child outlives the test.
 	const mac = makeMac();
+	const childPidFile = join(mac.dir, "bd-child.pid");
 
 	try {
 		const calc = mac.project("calc");
@@ -3067,20 +3076,28 @@ void test("factory asks --project against a bd whose child holds its output ends
 				comments: { "fac-1": [{ text: askComment("decision", "fac-1", "Should the total round up?", "2026-11-18 09:05") }] },
 				labels: { "fac-1": ["waiting-on-human"] },
 				sleepSeconds: 30,
-				childSleepSeconds: 6,
+				childSleepSeconds: 40,
 			},
 		});
-		mac.setEnv({ FACTORY_ASKS_READ_TIMEOUT_SECONDS: "1", FACTORY_ASKS_PROJECT_TIMEOUT_SECONDS: "30" });
+		mac.setEnv({ FACTORY_ASKS_READ_TIMEOUT_SECONDS: "5", FACTORY_ASKS_PROJECT_TIMEOUT_SECONDS: "30", BD_CHILD_PID_FILE: childPidFile });
 
 		const started = Date.now();
-		const result = mac.run(["asks", "--json", "--project", calc], undefined, { timeout: 20_000 });
+		const result = mac.run(["asks", "--json", "--project", calc], undefined, { timeout: 60_000 });
 		const elapsed = Date.now() - started;
 
-		assert.ok(elapsed < 4000, `the command ends close to its one-read limit, not when the child holding bd's output ends (${elapsed}ms)`);
+		assert.ok(elapsed < 20_000, `the command ends close to its one-read limit, not when the child holding bd's output ends (${elapsed}ms)`);
 		assert.notEqual(result.status, 0, "a read cut off at the limit is a failure, never read as nothing waiting");
 		assert.match(result.stderr, /calc/, "the project whose read was cut off is named on standard error");
 		assert.equal(mac.calls().length, 1, "the project's remaining reads are not started after one is cut off");
 	} finally {
+		if (existsSync(childPidFile)) {
+			const childPid = Number(readFileSync(childPidFile, "utf8").trim());
+
+			if (Number.isInteger(childPid) && childPid > 0) {
+				try {process.kill(childPid, "SIGTERM");} catch {/*the child has already ended*/}
+			}
+		}
+
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });
@@ -3353,7 +3370,19 @@ void test("SIGTERM landing while a read is being spawned still ends that read an
 			"def slow_popen(*args, **kwargs):",
 			"    time.sleep(1)",
 			"    process = real_popen(*args, **kwargs)",
-			"    time.sleep(0.5)  # let the spawned bd write its pid before it is registered and ended",
+			"    # Wait for the spawned bd to write its pid, up to a generous limit, rather than",
+			"    # sleeping a fixed half second for it: on a busy Mac the bd could be ended",
+			"    # before it has written, and the test would judge a read it never saw.",
+			"    pid_file = os.environ.get(\"BD_PID_FILE\", \"\")",
+			"    pid_deadline = time.monotonic() + 15",
+			"    while pid_file and time.monotonic() < pid_deadline:",
+			"        try:",
+			"            with open(pid_file) as named:",
+			"                if named.read().strip():",
+			"                    break",
+			"        except OSError:",
+			"            pass",
+			"        time.sleep(0.02)",
 			"    return process",
 			"",
 			"",
@@ -3377,26 +3406,23 @@ void test("SIGTERM landing while a read is being spawned still ends that read an
 		child.stdout?.on("data", (chunk) => { stdout += String(chunk); });
 		child.stderr?.on("data", (chunk) => { stderr += String(chunk); });
 
+		// Twenty-five seconds: the driver's one-second spawn delay and its fifteen-second
+		// wait for the pid, plus Python starting and the read being ended, fit inside it
+		// on a busy Mac; a driver whose read is never ended is still killed well before
+		// the stand-in's thirty-second sleep would end the read by itself.
 		const status = await new Promise<number | null>((resolve) => {
-			const giveUp = setTimeout(() => { child.kill("SIGKILL"); }, 20_000);
+			const giveUp = setTimeout(() => { child.kill("SIGKILL"); }, 25_000);
 
 			child.on("close", (code) => { clearTimeout(giveUp); resolve(code); });
 			child.on("error", () => { clearTimeout(giveUp); resolve(null); });
 		});
 
-		// The driver could only have spawned the bd after the signal arrived, so its
-		// pid lands shortly before the driver ends; a short poll, not the long one the
-		// sleeping-bd waits above use, is all that is left to find it.
-		let pid = 0;
-
-		for (let waited = 0; waited < 3000 && pid === 0; waited += 20) {
-			if (existsSync(pidFile)) { pid = Number(readFileSync(pidFile, "utf8").trim()); }
-			else { await new Promise((resolve) => { setTimeout(resolve, 20); }); }
-		}
-
-		assert.ok(Number.isInteger(pid) && pid > 0, "the bd read was spawned after the signal landed, so it wrote its pid");
-
 		assert.equal(status, 143, `the driver ends with 128 plus SIGTERM's number (stdout: ${stdout} stderr: ${stderr})`);
+
+		// The driver waits for the pid itself before it returns the spawned read to be
+		// registered and ended, so the number is written by the time the driver ends;
+		// wait for it here too, up to the same generous limit, rather than a short poll.
+		const pid = await waitForSleepingBdPid(pidFile);
 		assert.ok(await waitForPidGone(pid, 2000), "the bd read spawned into the arriving signal is gone within two seconds");
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
