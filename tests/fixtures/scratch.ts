@@ -69,7 +69,7 @@ const staleDirectMs = 6 * 3_600_000;
  * carries (EPERM) is still running, with a parent that is not this check's to take. Node's
  * process.kill failure is an error carrying the reason as its code, and only EPERM counts
  * as still running here; an error with no code is simply not EPERM. */
-const alive = (target: number): boolean => {
+export const alive = (target: number): boolean => {
 	try {
 		process.kill(target, 0);
 

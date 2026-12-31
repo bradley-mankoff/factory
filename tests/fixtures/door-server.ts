@@ -21,7 +21,8 @@ import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after } from "node:test";
-import { scratchDir } from "./scratch.ts";
+import { doorKitEnv } from "./door-kit.ts";
+import type { DoorKitEnv } from "./door-kit.ts";
 import { promised } from "./factory-home.ts";
 import type { Home, Json } from "./factory-home.ts";
 
@@ -32,8 +33,8 @@ const DOOR_CLIENT_SECRET = "door-client-secret";
 
 const root = join(import.meta.dirname, "..", "..");
 
-/** One uv cache for every door a test file starts, so the first start fetches FastMCP once and the rest reuse it. */
-const uvHome = scratchDir("door-uv-");
+/** The one proved copy of the door's kept packages for every door a test file starts, taken on the first door so importing this file alone downloads nothing. */
+let kitEnv: DoorKitEnv | undefined;
 
 /** One landed item waiting to reach where it goes, as factory live lists it. The waited fields are
  * the only ones two readings taken moments apart can differ in, so a comparison leaves them out. */
@@ -150,8 +151,7 @@ const userOf = (login: string): { id: number; login: string } =>
  */
 export const doorEnv = (mac: Home, githubPort: number, doorPort: number, overrides: Record<string, string> = {}): NodeJS.ProcessEnv => ({
 	...mac.env,
-	UV_CACHE_DIR: join(uvHome, "cache"),
-	UV_PYTHON_INSTALL_DIR: join(uvHome, "python"),
+	...(kitEnv ??= doorKitEnv()),
 	FACTORY_DOOR_GITHUB_CLIENT_ID: DOOR_CLIENT_ID,
 	FACTORY_DOOR_GITHUB_CLIENT_SECRET: DOOR_CLIENT_SECRET,
 	FACTORY_DOOR_ALLOWED_GITHUB_LOGIN: DOOR_ALLOWED_LOGIN,
