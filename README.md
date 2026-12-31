@@ -60,7 +60,7 @@ Paste one command into the Mac's terminal:
 curl -fsSL https://raw.githubusercontent.com/bradley-mankoff/factory/main/scripts/install-command | sh
 ```
 
-It says what it will install, asks one yes, and installs the core: Archon, Beads, the GitHub command line tool, herdr, and the Factory with its own pi. It keeps no folder to look after. It then opens the Factory's own pi with the setup guide, where you sign in to a model if the Factory's pi has none yet and pi guides only the choices that are yours: the GitHub account, the models, the folder new projects go in, the add-ons and the phone. Running the command again after a closed terminal carries on and finishes. Nothing it installs adds to your own pi or changes its version: the Factory keeps its own pinned copy under `~/.local/share/factory/pi/`.
+It says what it will install, prints a short summary of [what the Factory runs, contacts and records](PRIVACY.md) and then that page's address — read that page in your browser before you say yes — asks one yes, and installs the core: Archon, Beads, the GitHub command line tool, herdr, and the Factory with its own pi. It keeps no folder to look after. It then opens the Factory's own pi with the setup guide, where you sign in to a model if the Factory's pi has none yet and pi guides only the choices that are yours: the GitHub account, the models, the folder new projects go in, the add-ons and the phone. Running the command again after a closed terminal carries on and finishes. Nothing it installs adds to your own pi or changes its version: the Factory keeps its own pinned copy under `~/.local/share/factory/pi/`.
 
 ### What happens next, and how long it takes
 

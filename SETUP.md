@@ -153,6 +153,8 @@ reads it.
 
 ## 5. Add-ons
 
+Before asking them to change any tick, point them to [what the Factory runs, contacts and records](PRIVACY.md): it lists every login job, server, scheduled contact and record, and which of them can be turned off.
+
 Say: "The Factory has a few add-ons of its own, and there are two vetted packages that work
 well with it but are not part of it. The Factory's add-ons are ticked except Archon's web
 page; the vetted packages are not."

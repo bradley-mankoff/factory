@@ -22,6 +22,9 @@ import { once } from "./fixtures/once.ts";
 /** The one-command installer the person pipes into sh. */
 const command = join(repoRoot, "scripts", "install-command");
 
+/** The public address of the page that tells a newcomer what the Factory runs, contacts and records (fac-as77.218.3). */
+const privacyPageUrl = "https://github.com/bradley-mankoff/factory/blob/main/PRIVACY.md";
+
 /** The Factory root on the stand-in Mac, which the installer fills. */
 const factoryRoot = (mac: Mac): string => join(mac.home, ".local", "share", "factory");
 
@@ -153,6 +156,34 @@ const answerFile = (mac: Mac, answer: string): NodeJS.ProcessEnv => {
 	return { ...mac.env, FACTORY_TTY: tty };
 };
 
+/** The short summary printed between the install list and the one question: the lines after the list's last line, through the page's address, which is its last line. */
+const summaryLines = (output: string): Array<string> => {
+	const lines = output.split("\n");
+	const listEnd = lines.findIndex((line) => line.includes("plus the pinned Archon"));
+	assert.ok(listEnd >= 0, "the listing ends with the pinned Archon line");
+	const urlAt = lines.findIndex((line, index) => index > listEnd && line.includes(privacyPageUrl));
+	assert.ok(urlAt > listEnd, "the page's address is printed after the list");
+
+	return lines.slice(listEnd + 1, urlAt + 1);
+};
+
+/** The summary a stranger is made to see before the yes (fac-as77.218.3, after Run 0ba9f041), checked only mechanically, as AGENTS.md requires: no test compares wording, so what its lines say is judged by reading the output beside the page. It stands after the list without running on as more list items, holds the Bead's five points as five bullet lines between its heading and the address, is at most eight lines of at most 80 characters with its address included, and the address comes last and once. */
+const assertSummary = (output: string): void => {
+	const block = summaryLines(output);
+	const text = block.join("\n");
+
+	assert.ok(block.length <= 8, `the summary with its address is at most eight lines, got ${block.length}: ${text}`);
+	assert.ok(!block.at(0)?.startsWith("- "), `the summary does not run on as more items in the install list; its first line is: ${block.at(0)}`);
+	assert.equal(block.filter((line) => line.startsWith("- ")).length, 5, `the summary holds five bullet lines for the Bead's five points: ${text}`);
+
+	for (const line of block) {
+		assert.ok(line.length <= 80, `every summary line fits an 80-column terminal, got ${line.length} characters: ${line}`);
+	}
+
+	assert.ok(block.at(-1)?.includes(privacyPageUrl), "the page's address comes on the summary's last line");
+	assert.equal(output.split(privacyPageUrl).length - 1, 1, "the page's address is printed once");
+};
+
 void test("on a blank Mac, it lists what it will install and asks one question on the terminal, and a no changes nothing", () => {
 	onMac(makeMac({ blank: true }), (mac) => {
 		const release = releaseArchive();
@@ -170,6 +201,12 @@ void test("on a blank Mac, it lists what it will install and asks one question o
 		assert.match(output, /Archon/, "the listing names the pinned Archon the Factory brings");
 		assert.match(output, /Factory's own pi/, "the listing names the Factory's own pi");
 		assert.match(output, /Claude bridge/, "the listing names the Claude bridge the Factory brings");
+		assert.equal(output.split(privacyPageUrl).length - 1, 1, "the listing prints the page's public address once");
+		assert.ok(
+			output.indexOf(privacyPageUrl) > output.indexOf("Factory's own pi") && output.indexOf(privacyPageUrl) < output.indexOf("Install all of this?"),
+			"the page's address stands after the list and before the one question",
+		);
+		assertSummary(output);
 		assert.equal(output.split("Install all of this?").length - 1, 1, "the person is asked exactly one question");
 		assert.match(output, /Nothing was installed/, "a no is answered plainly");
 		assert.equal(logOf(mac.logs.brew), "", "Homebrew installed nothing on a no");
@@ -344,6 +381,8 @@ void test("a second run after a run stopped part way carries on and completes th
 
 void test("the flag answers the one question, so an unattended run installs with no terminal", () => {
 	assert.equal(secondRun().output.includes("Install all of this?"), false, "an unattended run asks nothing");
+	assert.equal(secondRun().output.split(privacyPageUrl).length - 1, 1, "an unattended run prints the page's public address too, once");
+	assertSummary(secondRun().output);
 });
 
 void test("the one-command installer passes --claude through to install", () => {
