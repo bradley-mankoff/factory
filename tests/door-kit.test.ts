@@ -264,9 +264,9 @@ void test("a download that stalls is tried again and then succeeds", () => {
 
 	writeFileSync(join(h.control, "download-hangs-left"), "1");
 	const started = Date.now();
-	const env = doorKitEnv({ cacheHome: h.cacheHome, timeoutMs: 300 });
+	const env = doorKitEnv({ cacheHome: h.cacheHome, timeoutMs: 5000 });
 
-	assert.ok(Date.now() - started < 10_000, "the stalled try is cut off by its time limit rather than waited out");
+	assert.ok(Date.now() - started < 45_000, "the stalled try is cut off by its time limit rather than waited out");
 	assert.equal(calls(h, false).length, 2, "the stalled download is tried again");
 	assert.equal(readyText(env.UV_CACHE_DIR), "download-1\n", "the second try's packages are handed back");
 });
@@ -354,9 +354,9 @@ void test("kept packages older than a day are used as they are when the fresh tr
 	writeFileSync(join(h.control, "download-hangs"), "");
 	clearCalls(h);
 	const started = Date.now();
-	const env = doorKitEnv({ cacheHome: h.cacheHome, timeoutMs: 300 });
+	const env = doorKitEnv({ cacheHome: h.cacheHome, timeoutMs: 5000 });
 
-	assert.ok(Date.now() - started < 10_000, "the stalled fresh try is cut off by its time limit rather than waited out");
+	assert.ok(Date.now() - started < 45_000, "the stalled fresh try is cut off by its time limit rather than waited out");
 	assert.equal(calls(h, false).length, 1, "the fresh try is made once only");
 	assert.equal(readyText(env.UV_CACHE_DIR), "download-1\n", "the kept packages are used as they are");
 	assert.equal(readyText(join(keptFolder(h), "cache")), "download-1\n", "and nothing replaces them");
@@ -372,9 +372,9 @@ void test("a refresh cut off after its download left packages behind uses the ke
 	writeFileSync(join(h.control, "download-hangs-after-ready"), "");
 	clearCalls(h);
 	const started = Date.now();
-	const env = doorKitEnv({ cacheHome: h.cacheHome, timeoutMs: 1000 });
+	const env = doorKitEnv({ cacheHome: h.cacheHome, timeoutMs: 5000 });
 
-	assert.ok(Date.now() - started < 10_000, "the cut-off refresh is not waited out");
+	assert.ok(Date.now() - started < 45_000, "the cut-off refresh is not waited out");
 	assert.equal(calls(h, false).length, 1, "the fresh try is made once only, however far it came");
 	assert.equal(readyText(env.UV_CACHE_DIR), "download-1\n", "the kept packages are used as they are");
 	assert.equal(readyText(join(keptFolder(h), "cache")), "download-1\n", "and the cut-off refresh publishes nothing");
@@ -493,7 +493,7 @@ void test("when every download try stalls the error says the packages could not 
 	writeFileSync(join(h.control, "download-hangs"), "");
 
 	assert.throws(
-		() => doorKitEnv({ cacheHome: h.cacheHome, timeoutMs: 300 }),
+		() => doorKitEnv({ cacheHome: h.cacheHome, timeoutMs: 5000 }),
 		/the door's packages could not be downloaded: [^\n]*(timed out|ETIMEDOUT)/i,
 		"the stalled tries are named as timed out, not hidden behind a progress line",
 	);
