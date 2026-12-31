@@ -103,6 +103,8 @@ export type Mac = {
 		// Each `gh` call, so a test reads the browser sign-in, the setup-git and the
 		// account read that a connected Mac got.
 		gh: string;
+		// Each `bd` call, so a test reads whether install switched Beads' usage counts off.
+		bd: string;
 		// Each `uv tool install` install asks for, so a test sees whether it ensured code-review-graph.
 		uv: string;
 		// Each `provider add pi` the Archon stand-in was asked for, so a test sees a retry.
@@ -360,6 +362,7 @@ const logsIn = (dir: string): Mac["logs"] => ({
 	npm: join(dir, "npm.log"),
 	brew: join(dir, "brew.log"),
 	gh: join(dir, "gh.log"),
+	bd: join(dir, "bd.log"),
 	// Swift and codesign, which the Factory installs no app with; a test reads these to
 	// prove install builds and signs nothing.
 	swift: join(dir, "swift.log"),
@@ -872,6 +875,11 @@ case "$1 $2" in
 			;;
 		esac
 		;;
+	"config set")
+		# A test that sets GH_FAIL_TELEMETRY stands in for a gh whose telemetry switch
+		# refuses, as a broken config write does (fac-as77.218.2); every other call succeeds.
+		[ "\${GH_FAIL_TELEMETRY-}" = 1 ] && case "$*" in *"telemetry disabled"*) echo "gh: could not set telemetry" >&2; exit 1 ;; esac
+		;;
 esac
 exit 0`,
 	);
@@ -1127,6 +1135,7 @@ exit 0`;
 		NPM_LOG: logs.npm,
 		BREW_LOG: logs.brew,
 		GH_LOG: logs.gh,
+		BD_CALLS_LOG: logs.bd,
 		GH_SIGNED_IN: ghState,
 		GH_STANDIN: ghStandin,
 		GH_ACCOUNT: "4242 test-newcomer Test Newcomer",
