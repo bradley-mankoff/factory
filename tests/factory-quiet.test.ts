@@ -132,6 +132,8 @@ type Machine = {
 	bdPidFile: string;
 	/** The file the stand-in bd appends each sleeping comments read's pid to, one per line. */
 	bdCommentsPidFile: string;
+	/** The file the stand-in bd writes its sleeping child's pid to, for the child that holds a cut-off read's output. */
+	bdChildPidFile: string;
 	/**
 	 * Runs one quiet turn through bin/factory loaded as a module, its clock advancing
 	 * `stepSeconds` on each stand-in read, so the read budget runs out mid-turn
@@ -235,6 +237,7 @@ function makeMachine(): Machine {
 	const bdLog = path.join(root, "bd.log");
 	const bdPidFile = path.join(root, "bd.pid");
 	const bdCommentsPidFile = path.join(root, "bd-comments.pid");
+	const bdChildPidFile = path.join(root, "bd-child.pid");
 	const archonLog = path.join(root, "archon.log");
 	const bdStatus = path.join(root, "bd.status");
 	const runGetStatus = path.join(root, "run-get.status");
@@ -315,7 +318,7 @@ fi
 case "$*" in
 	*"--label waiting-on-human"*)
 		[ -n "$QUIET_BD_PID" ] && printf '%s' "$$" > "$QUIET_BD_PID"
-		if [ -n "$QUIET_BD_LIST_CHILD_SLEEP" ]; then sleep "$QUIET_BD_LIST_CHILD_SLEEP" & fi
+		if [ -n "$QUIET_BD_LIST_CHILD_SLEEP" ]; then sleep "$QUIET_BD_LIST_CHILD_SLEEP" & printf '%s' "$!" > "$QUIET_BD_CHILD_PID"; [ -n "$QUIET_BD_LIST_SLEEP" ] && exec sleep "$QUIET_BD_LIST_SLEEP" </dev/null >/dev/null 2>&1; fi
 		[ -n "$QUIET_BD_LIST_SLEEP" ] && sleep "$QUIET_BD_LIST_SLEEP" </dev/null >/dev/null 2>&1
 		cat "$QUIET_ASKS" ;;
 	*comments*)
@@ -384,6 +387,7 @@ esac
 		QUIET_BD_LIST_CHILD_SLEEP: "",
 		QUIET_BD_COMMENTS_SLEEP: "",
 		QUIET_BD_COMMENTS_PID: bdCommentsPidFile,
+		QUIET_BD_CHILD_PID: bdChildPidFile,
 		QUIET_ASKS: asksFile,
 		QUIET_COMMENTS: commentsDir,
 		QUIET_ARCHON_LOG: archonLog,
@@ -530,6 +534,7 @@ print(json.dumps(answer))
 		startRealProcess,
 		bdPidFile,
 		bdCommentsPidFile,
+		bdChildPidFile,
 		runWithClockAdvancingPerRead,
 		orderOpenAsks: (beads) => {
 			openAsks = beads.flatMap((bead) => openAsks.filter((ask) => ask.id === bead));
@@ -1462,23 +1467,41 @@ void test("opening reads past the hard deadline the turn names leave the Ask for
 
 void test("a label read whose child holds its output still ends at the hard deadline the turn names", () => {
 	// The same child-holding stand-in shape as `factory asks`: the label read spawns a
-	// child sleeping six seconds holding its stdout and stderr, then sleeps ten itself.
+	// child sleeping forty seconds holding its stdout and stderr, then sleeps ten itself.
 	// The turn names a three-second hard deadline, so the cut-off opening read ends the
 	// turn close to that deadline, not when the child it left behind ends
-	// (fac-as77.141.8).
+	// (fac-as77.141.8). The twenty seconds allowed here leave a busy Mac seventeen
+	// seconds past the three-second deadline, and the child ends twenty seconds after
+	// that allowance, so a busy Mac cannot blur the two ends (fac-as77.225.2). The
+	// stand-in writes the child's pid down and the finally ends it; in this
+	// child-holding case its own sleep takes the shell's place with exec, so the
+	// deadline's kill ends that process too, and no child outlives the test. A
+	// label sleep with no child keeps sleeping as a child and answering after,
+	// as the slow-label test above needs.
 	const machine = makeMachine();
-	machine.ask("fac-1", { askedBy: "pm-test" });
-	machine.setQuietDeadlines(1, 3);
-	machine.setBdLabelSleepSeconds(10);
-	machine.setBdLabelChildSleepSeconds(6);
 
-	const started = Date.now();
-	const cutOff = machine.runRealProcess();
-	const elapsed = Date.now() - started;
+	try {
+		machine.ask("fac-1", { askedBy: "pm-test" });
+		machine.setQuietDeadlines(1, 3);
+		machine.setBdLabelSleepSeconds(10);
+		machine.setBdLabelChildSleepSeconds(40);
 
-	assert.ok(elapsed < 5000, `the turn ends close to its hard deadline, not when the child holding the read's output ends (${elapsed}ms)`);
-	assert.equal(cutOff.status, 0, "a label read cut off at the named hard deadline sounds for nothing");
-	assert.equal(cutOff.stderr, "", "quiet stays silent");
+		const started = Date.now();
+		const cutOff = machine.runRealProcess();
+		const elapsed = Date.now() - started;
+
+		assert.ok(elapsed < 20_000, `the turn ends close to its hard deadline, not when the child holding the read's output ends (${elapsed}ms)`);
+		assert.equal(cutOff.status, 0, "a label read cut off at the named hard deadline sounds for nothing");
+		assert.equal(cutOff.stderr, "", "quiet stays silent");
+	} finally {
+		if (fs.existsSync(machine.bdChildPidFile)) {
+			const childPid = Number(fs.readFileSync(machine.bdChildPidFile, "utf8").trim());
+
+			if (Number.isInteger(childPid) && childPid > 0) {
+				try {process.kill(childPid, "SIGTERM");} catch {/*the child has already ended*/}
+			}
+		}
+	}
 });
 
 /** Waits until the sleeping stand-in bd has written its pid to `file`, and reads that pid back. */

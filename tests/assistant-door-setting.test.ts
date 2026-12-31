@@ -55,15 +55,15 @@ def save(rows):
         for row in rows:
             handle.write("\t".join(row) + "\n")
 # A slow stop, where a test marks it: a timer this stand-in starts at bootout kills
-# the door and unloads the job 0.75 seconds later, as a door slow to end after SIGTERM
-# lets go in launchd's own time, not when anyone asks again. 0.75 seconds is a
-# little longer than the half-second close wait the tests set below, so the wait for
+# the door and unloads the job 12 seconds later, as a door slow to end after SIGTERM
+# lets go in launchd's own time, not when anyone asks again. 12 seconds is a
+# little longer than the 10-second close wait a person meets, so the wait for
 # the job to go expires first and the wait for the port to close catches it.
 stand_ins = os.environ.get("STAND_INS", home)
 slow_marker = os.path.join(stand_ins, "door-bootout-slow")
 slow_stamp = os.path.join(stand_ins, "door-bootout-at")
 if len(sys.argv) > 1 and sys.argv[1] == "__slow_expire":
-    time.sleep(0.75)
+    time.sleep(12)
     pid, stamp = sys.argv[2], sys.argv[4]
     if pid:
         try:
@@ -129,11 +129,22 @@ if args[0] == "bootout":
 sys.exit(0)
 `;
 
+/** The shell line for a program that hangs, then answers as itself: one process sleeps
+ * for `seconds`, then becomes `realProgram` (exec, never a child), so the answer after
+ * the sleep is the healthy stand-in's own. An empty answer would read the same as no
+ * answer, and a case could then pass with its limit taken away. `afterSleep`, where a
+ * case gives one, is a python statement run just before becoming it: the funnel-status
+ * hang takes its marker away there, so becoming itself does not hang again. */
+const hangsThenBecomes = (realProgram: string, seconds = 60, afterSleep = ""): string =>
+	`exec python3 -c 'import os,sys,time; time.sleep(${seconds});${afterSleep ? ` ${afterSleep};` : ""} os.execv(sys.argv[1], sys.argv[1:])' "${realProgram}" "$@"`;
+
 /** A Tailscale stand-in: logs every call, answers `status --json` as this Mac's does
  * (its DNS name and, while the funnel-allowed marker stands, the funnel capability),
  * and keeps the ports it was told to publish in a state file a test can compare.
  * As the real program does: `funnel status --json` answers {} where nothing is
- * configured (a marker a test stands), hangs where a test marks it not answering,
+ * configured (a marker a test stands), hangs a minute, then answers, where a test
+ * marks it not answering (so a missing answer is told from a late healthy one only
+ * by the wait that cuts it off, never by empty output),
  * and `funnel --https=8443 off` is refused before the config is looked at where
  * Funnel is not allowed, and ends "handler does not exist" where nothing is published. */
 const tailscaleStandIn = `#!/bin/sh
@@ -145,7 +156,7 @@ status)
 	printf '{"Self":{"DNSName":"${PUBLIC_HOST}.","Capabilities":[%s]}}\\n' "$caps" ;;
 funnel)
 	if [ "$2" = status ]; then
-		if [ -e "$STAND_INS/funnel-status-hangs" ]; then sleep 1; fi
+		if [ -e "$STAND_INS/funnel-status-hangs" ]; then ${hangsThenBecomes("$0", 60, 'os.path.exists(os.path.join(os.environ["STAND_INS"],"funnel-status-hangs")) and os.unlink(os.path.join(os.environ["STAND_INS"],"funnel-status-hangs"))')}; fi
 		if [ -e "$STAND_INS/funnel-status-empty" ]; then printf '{}\\n'; exit 0; fi
 		tcp=''; web=''; allow=''
 		if grep -q '^serve 443 ' "$state" 2>/dev/null || grep -q '^funnel 443 ' "$state" 2>/dev/null; then
@@ -282,19 +293,19 @@ const doorMac = ({ secret = true, funnel = true }: { secret?: boolean; funnel?: 
 		standIns,
 		tailscale,
 		launchctl,
-		// Shorter time limits, so a program that does not answer is cut off in half
-		// a second here rather than the 15 a person waits, and the door that never
-		// answers is waited for 3 seconds rather than 30. The stand-ins sleep 1
-		// second, a little longer than the half, so they are still cut off by the
-		// limit; the slow stand-in lets go at 0.75, after the half-second wait for
-		// the job and inside the wait for the port to close that follows it.
+		// No time limit is shortened here: the waits are the ones a person meets
+		// (15 for launchctl and for Tailscale, 30 to start and 10 to close, as
+		// control.py defaults them), so a healthy program that is slow only
+		// because this Mac is busy cannot read as a broken door. A case where a
+		// program hangs or never starts shortens only the limit that case
+		// meets, in that case. The loopback answer wait a person meets is
+		// 2 seconds; here it is 15, which costs nothing where nothing listens
+		// (the try is refused at once) or the door answers, and stops a slow
+		// answer on a busy Mac being read as no door.
 		env: {
 			FACTORY_TAILSCALE: tailscale,
 			FACTORY_LAUNCHCTL: launchctl,
-			FACTORY_DOOR_LAUNCHCTL_TIMEOUT_SECONDS: "0.5",
-			FACTORY_DOOR_TAILSCALE_STATUS_TIMEOUT_SECONDS: "0.5",
-			FACTORY_DOOR_START_TIMEOUT_SECONDS: "3",
-			FACTORY_DOOR_CLOSE_TIMEOUT_SECONDS: "0.5",
+			FACTORY_DOOR_LOOPBACK_TIMEOUT_SECONDS: "15",
 			UV_CACHE_DIR: doorUv.UV_CACHE_DIR,
 			UV_PYTHON_INSTALL_DIR: doorUv.UV_PYTHON_INSTALL_DIR,
 			UV_OFFLINE: doorUv.UV_OFFLINE,
@@ -477,9 +488,12 @@ void test("closing it when launchctl does not answer takes the port off the inte
 	try {
 		await openedViaSettings(door);
 		program(join(door.standIns, "launchctl-real"), launchctlStandIn);
-		program(door.launchctl, `#!/bin/sh\nif [ "$1" = print ]; then sleep 1; fi\nexec "${join(door.standIns, "launchctl-real")}" "$@"\n`);
+		program(door.launchctl, `#!/bin/sh\nif [ "$1" = print ]; then ${hangsThenBecomes(join(door.standIns, "launchctl-real"))}; fi\nexec "${join(door.standIns, "launchctl-real")}" "$@"\n`);
 
-		const refused = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "no"], { env: door.env });
+		// print hangs, so its limit is shortened for this closing only; bootout is
+		// the healthy call on the same limit, and 6 seconds leaves it room on a
+		// busy Mac.
+		const refused = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "no"], { env: { ...door.env, FACTORY_DOOR_LAUNCHCTL_TIMEOUT_SECONDS: "6" } });
 		const said = `${refused.stdout}\n${refused.stderr}`;
 
 		assert.notEqual(refused.status, 0, "the closing ends non-zero where launchctl never answered");
@@ -506,12 +520,23 @@ void test("closing it when the bootout is cut off after stopping the job still c
 	try {
 		await openedViaSettings(door);
 		program(join(door.standIns, "launchctl-real"), launchctlStandIn);
-		program(door.launchctl, `#!/bin/sh\n"${join(door.standIns, "launchctl-real")}" "$@"\ncode=$?\nif [ "$1" = bootout ]; then sleep 1; fi\nexit $code\n`);
+		// The hang is 120 seconds, far past the 6-second limit below, so a busy
+		// Mac cannot blur a cut-off bootout with one whose sleep merely ran
+		// out: taking the limit away would hold the closing for the full hang,
+		// and the elapsed assertion below would fail there instead of passing.
+		const bootoutHangSeconds = 120;
 
-		const closed = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "no"], { env: door.env });
+		program(door.launchctl, `#!/bin/sh\n"${join(door.standIns, "launchctl-real")}" "$@"\ncode=$?\nif [ "$1" = bootout ]; then ${hangsThenBecomes(join(door.standIns, "launchctl-real"), bootoutHangSeconds)}; fi\nexit $code\n`);
+
+		// bootout hangs after the real one stopped the job; print is the healthy
+		// call on the same limit, so it likewise stays at 6 seconds here.
+		const started = Date.now();
+		const closed = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "no"], { env: { ...door.env, FACTORY_DOOR_LAUNCHCTL_TIMEOUT_SECONDS: "6" } });
+		const elapsed = Date.now() - started;
 		const said = `${closed.stdout}\n${closed.stderr}`;
 
 		assert.equal(closed.status, 0, closed.stderr || closed.stdout);
+		assert.ok(elapsed < bootoutHangSeconds * 500, `the closing ended at its launchctl limit, well before the hanging bootout's ${bootoutHangSeconds} seconds could end (${Math.round(elapsed / 1000)}s), not when the sleep ran out and the real answer followed`);
 		assert.match(said, /door is closed/i, "the job was gone, the port closed and 8443 off at the final reading, so the cut-off bootout answer is not read as still loaded");
 		assert.ok(await notAnswering(door.port), "checked directly after the command returned: nothing answers on the loopback port");
 		assert.equal(existsSync(doorPlist(door.mac.home)), false, "and the job file was taken away");
@@ -531,7 +556,9 @@ void test("closing it when launchctl will not let the job go names the loaded jo
 		program(join(door.standIns, "launchctl-real"), launchctlStandIn);
 		program(door.launchctl, `#!/bin/sh\nif [ "$1" = bootout ]; then exit 0; fi\nexec "${join(door.standIns, "launchctl-real")}" "$@"\n`);
 
-		const refused = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "no"], { env: door.env });
+		// The job never goes and the server never stops, so the close waits are
+		// the limits this closing meets; they alone are shortened, to 3 seconds.
+		const refused = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "no"], { env: { ...door.env, FACTORY_DOOR_CLOSE_TIMEOUT_SECONDS: "3" } });
 		const said = `${refused.stdout}\n${refused.stderr}`;
 
 		assert.notEqual(refused.status, 0, "the closing ends non-zero where the job would not go");
@@ -564,7 +591,9 @@ void test("closing it when the job is unloaded but this door still answers names
 		program(join(door.standIns, "launchctl-real"), launchctlStandIn);
 		program(door.launchctl, `#!/bin/sh\nif [ "$1" = bootout ]; then grep -v '^factory.assistant-door' "$HOME/.launchctl-loaded" > "$HOME/.launchctl-loaded.tmp" || true; mv "$HOME/.launchctl-loaded.tmp" "$HOME/.launchctl-loaded"; exit 0; fi\nexec "${join(door.standIns, "launchctl-real")}" "$@"\n`);
 
-		const refused = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "no"], { env: door.env });
+		// The door keeps answering, so the wait for the port to close is the limit
+		// this closing meets; it alone is shortened, to 3 seconds.
+		const refused = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "no"], { env: { ...door.env, FACTORY_DOOR_CLOSE_TIMEOUT_SECONDS: "3" } });
 		const said = `${refused.stdout}\n${refused.stderr}`;
 
 		assert.notEqual(refused.status, 0, "the closing ends non-zero where this door still answers with no job loaded");
@@ -790,7 +819,9 @@ void test("closing it when Tailscale does not answer still stops the server and 
 		await openedViaSettings(door);
 		writeFileSync(join(door.standIns, "funnel-status-hangs"), "");
 
-		const refused = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "no"], { env: door.env });
+		// Funnel status is the only Tailscale call this closing makes, and it
+		// hangs, so its limit alone is shortened, to 2 seconds, for this closing.
+		const refused = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "no"], { env: { ...door.env, FACTORY_DOOR_TAILSCALE_STATUS_TIMEOUT_SECONDS: "2" } });
 		const said = `${refused.stdout}\n${refused.stderr}`;
 
 		assert.notEqual(refused.status, 0, "the closing ends non-zero where the port could not be checked");
@@ -872,7 +903,10 @@ void test("reopening it where another program took the port after the old door s
 		writeFileSync(entry, `${readFileSync(entry, "utf8")}# corrected\n`);
 		chmodSync(entry, 0o600);
 
-		const refused = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "yes"], { env: door.env });
+		// The other program keeps answering, so the wait for the port to close
+		// inside the closing is the limit this reopening meets; it alone is
+		// shortened, to 3 seconds.
+		const refused = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "yes"], { env: { ...door.env, FACTORY_DOOR_CLOSE_TIMEOUT_SECONDS: "3" } });
 		const said = `${refused.stdout}\n${refused.stderr}`;
 
 		assert.notEqual(refused.status, 0, "the reopening is refused");
@@ -890,11 +924,11 @@ void test("opening it walked through every failing step leaves nothing public an
 	const agentsDir = join(door.mac.home, "Library", "LaunchAgents");
 	let other: ReturnType<typeof spawn> | undefined;
 
-	const attempt = () => door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "yes"], { env: door.env });
+	const attempt = (env: NodeJS.ProcessEnv = door.env) => door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "yes"], { env });
 	const public8443 = () => /^funnel 8443 /m.test(logOf(join(door.standIns, "tailscale-state")));
 
-	const checkClosed = async (step: string, pattern: RegExp, foreign = false): Promise<string> => {
-		const refused = attempt();
+	const checkClosed = async (step: string, pattern: RegExp, foreign = false, env: NodeJS.ProcessEnv = door.env): Promise<string> => {
+		const refused = attempt(env);
 		const said = `${refused.stdout}\n${refused.stderr}`;
 
 		assert.notEqual(refused.status, 0, `${step}: the opening is refused`);
@@ -931,7 +965,9 @@ void test("opening it walked through every failing step leaves nothing public an
 
 		// Step 4: the job loads but nothing answers as this door on its port.
 		program(door.launchctl, `#!/bin/sh\nprintf '%s\\n' "$*" >> "$STAND_INS/launchctl.log"\nif [ "$1" = bootstrap ]; then printf 'factory.assistant-door\\t%s\\t\\n' "$3" >> "$HOME/.launchctl-loaded"; exit 0; fi\nexec "${join(door.standIns, "launchctl-real")}" "$@"\n`);
-		await checkClosed("step 4, the door never answers", /did not start answering as this door/);
+		// The door never starts, so the start wait is the limit this step meets;
+		// it alone is shortened, to 5 seconds, for this attempt.
+		await checkClosed("step 4, the door never answers", /did not start answering as this door/, false, { ...door.env, FACTORY_DOOR_START_TIMEOUT_SECONDS: "5" });
 		program(door.launchctl, launchctlStandIn);
 
 		// Step 5: Tailscale refuses to publish the port.
@@ -950,8 +986,10 @@ void test("opening it walked through every failing step leaves nothing public an
 
 		writeFileSync(entry, `${readFileSync(entry, "utf8")}# corrected\n`);
 		chmodSync(entry, 0o600);
-		program(door.launchctl, `#!/bin/sh\nif [ "$1" = print ]; then sleep 1; fi\nexec "${join(door.standIns, "launchctl-real")}" "$@"\n`);
-		const saidPrint = await checkClosed("step 6, launchctl does not answer print while reopening", /did not answer/);
+		program(door.launchctl, `#!/bin/sh\nif [ "$1" = print ]; then ${hangsThenBecomes(join(door.standIns, "launchctl-real"))}; fi\nexec "${join(door.standIns, "launchctl-real")}" "$@"\n`);
+		// print hangs, so its limit is shortened for this attempt only; bootout
+		// is the healthy call on the same limit, so it stays at 6 seconds.
+		const saidPrint = await checkClosed("step 6, launchctl does not answer print while reopening", /did not answer/, false, { ...door.env, FACTORY_DOOR_LAUNCHCTL_TIMEOUT_SECONDS: "6" });
 
 		assert.match(saidPrint, /setting was not changed/, "step 6: the refusal says the setting stands as it was, yes, though the closing shut the door — the page still showing yes is then true, not a claim about the door");
 		program(door.launchctl, launchctlStandIn);
@@ -980,7 +1018,9 @@ void test("opening it walked through every failing step leaves nothing public an
 		writeFileSync(entry, `${readFileSync(entry, "utf8")}# corrected once more\n`);
 		chmodSync(entry, 0o600);
 		program(door.launchctl, `#!/bin/sh\nif [ "$1" = bootout ]; then exit 0; fi\nexec "${join(door.standIns, "launchctl-real")}" "$@"\n`);
-		const stuck = attempt();
+		// The job never goes and the server never stops, so the close waits are
+		// the limits this attempt meets; they alone are shortened, to 3 seconds.
+		const stuck = attempt({ ...door.env, FACTORY_DOOR_CLOSE_TIMEOUT_SECONDS: "3" });
 		const saidStuck = `${stuck.stdout}\n${stuck.stderr}`;
 
 		assert.notEqual(stuck.status, 0, "step 8: the reopening is refused where its closing first left the job standing");
@@ -1010,6 +1050,9 @@ void test("an install whose Profile says no with the door's job file standing re
 	try {
 		writeFileSync(doorPlist(mac.home), "<plist>standing from a refused closing</plist>\n");
 		mac.env.FACTORY_DOOR_LOCAL_PORT = String(port);
+		// As in doorMac(): a loopback answer slow only because this Mac is busy
+		// is not read as no door.
+		mac.env.FACTORY_DOOR_LOOPBACK_TIMEOUT_SECONDS = "15";
 
 		const result = mac.install();
 
@@ -1084,14 +1127,18 @@ void test("opening it when Tailscale and launchctl do not answer says whether th
 		mkdirSync(dirname(doorPlist(door.mac.home)), { recursive: true });
 		writeFileSync(doorPlist(door.mac.home), "<plist>standing from a refused closing</plist>\n");
 		program(join(door.standIns, "tailscale-real"), tailscaleStandIn);
-		program(door.tailscale, "#!/bin/sh\nsleep 2\n");
+		// Hangs a minute, then answers as the real stand-in does: one process, read
+		// as missing only where a wait cuts it off.
+		program(door.tailscale, `#!/bin/sh\n${hangsThenBecomes(join(door.standIns, "tailscale-real"))}\n`);
 		program(join(door.standIns, "launchctl-real"), launchctlStandIn);
 		program(door.launchctl, `#!/bin/sh
-if [ "$1" = print ]; then sleep 2; fi
+if [ "$1" = print ]; then ${hangsThenBecomes(join(door.standIns, "launchctl-real"))}; fi
 exec "${join(door.standIns, "launchctl-real")}" "$@"
 `);
 
-		const refused = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "yes"], { env: door.env });
+		// Every call to either program hangs in this attempt, so both limits
+		// alone are shortened, to 2 seconds, for it.
+		const refused = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "yes"], { env: { ...door.env, FACTORY_DOOR_LAUNCHCTL_TIMEOUT_SECONDS: "2", FACTORY_DOOR_TAILSCALE_STATUS_TIMEOUT_SECONDS: "2" } });
 		const said = `${refused.stdout}\n${refused.stderr}`;
 
 		assert.notEqual(refused.status, 0, "the opening is refused");
@@ -1104,7 +1151,9 @@ exec "${join(door.standIns, "launchctl-real")}" "$@"
 
 		program(door.launchctl, launchctlStandIn);
 
-		const refusedAgain = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "yes"], { env: door.env });
+		// Tailscale still hangs on every call; launchctl is healthy again and
+		// keeps the full wait.
+		const refusedAgain = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "yes"], { env: { ...door.env, FACTORY_DOOR_TAILSCALE_STATUS_TIMEOUT_SECONDS: "2" } });
 		const saidAgain = `${refusedAgain.stdout}\n${refusedAgain.stderr}`;
 
 		assert.match(saidAgain, /The door is closed\./, "once launchctl answers that no job is loaded and no server answers, a silent Tailscale still leaves the door truly said closed");
@@ -1122,11 +1171,13 @@ void test("opening it when only launchctl does not answer, with port 8443 known 
 	try {
 		program(join(door.standIns, "launchctl-real"), launchctlStandIn);
 		program(door.launchctl, `#!/bin/sh
-if [ "$1" = print ]; then sleep 2; fi
+if [ "$1" = print ]; then ${hangsThenBecomes(join(door.standIns, "launchctl-real"))}; fi
 exec "${join(door.standIns, "launchctl-real")}" "$@"
 `);
 
-		const refused = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "yes"], { env: door.env });
+		// print is the only launchctl call this attempt makes, and it hangs, so
+		// its limit alone is shortened, to 2 seconds, for this attempt.
+		const refused = door.mac.run("factory", ["settings", "ASSISTANT_DOOR", "yes"], { env: { ...door.env, FACTORY_DOOR_LAUNCHCTL_TIMEOUT_SECONDS: "2" } });
 		const said = `${refused.stdout}\n${refused.stderr}`;
 
 		assert.notEqual(refused.status, 0, "the opening is refused at the missing entry");
@@ -1261,6 +1312,7 @@ esac
 exit 0
 `);
 		mac.env.FACTORY_DOOR_LOCAL_PORT = String(port);
+		mac.env.FACTORY_DOOR_LOOPBACK_TIMEOUT_SECONDS = "15";
 		mac.env.UV_CACHE_DIR = doorUv.UV_CACHE_DIR;
 		mac.env.UV_PYTHON_INSTALL_DIR = doorUv.UV_PYTHON_INSTALL_DIR;
 		mac.env.UV_OFFLINE = doorUv.UV_OFFLINE;
@@ -1335,15 +1387,13 @@ exit 0
 
 		writeEntry();
 		mac.env.FACTORY_DOOR_LOCAL_PORT = String(port);
+		mac.env.FACTORY_DOOR_LOOPBACK_TIMEOUT_SECONDS = "15";
 		mac.env.UV_CACHE_DIR = doorUv.UV_CACHE_DIR;
 		mac.env.UV_PYTHON_INSTALL_DIR = doorUv.UV_PYTHON_INSTALL_DIR;
 		mac.env.UV_OFFLINE = doorUv.UV_OFFLINE;
-		mac.env.FACTORY_DOOR_TAILSCALE_STATUS_TIMEOUT_SECONDS = "0.5";
-		mac.env.FACTORY_DOOR_LAUNCHCTL_TIMEOUT_SECONDS = "0.5";
-		mac.env.FACTORY_DOOR_START_TIMEOUT_SECONDS = "10";
 
 		const hangingTailscale = `#!/bin/sh
-if [ "$1" = status ]; then sleep 2; fi
+if [ "$1" = status ]; then ${hangsThenBecomes(tailscalePath + "-real")}; fi
 exec "${tailscalePath}-real" "$@"
 `;
 
@@ -1351,8 +1401,18 @@ exec "${tailscalePath}-real" "$@"
 			{
 				name: "Tailscale does not answer",
 				refused: /did not name this Mac/,
-				breakIt: (): void => { program(tailscalePath, hangingTailscale); },
-				fix: (): void => { program(tailscalePath, tailscaleStandIn); },
+				// Only the installs of this check hang on Tailscale status, so only
+				// they shorten its limit, to 6 seconds (funnel status in the standing
+				// reading is healthy on the same limit there). Every other install
+				// on this Mac keeps a person's 15 seconds.
+				breakIt: (): void => {
+					program(tailscalePath, hangingTailscale);
+					mac.env.FACTORY_DOOR_TAILSCALE_STATUS_TIMEOUT_SECONDS = "6";
+				},
+				fix: (): void => {
+					program(tailscalePath, tailscaleStandIn);
+					delete mac.env.FACTORY_DOOR_TAILSCALE_STATUS_TIMEOUT_SECONDS;
+				},
 			},
 			{
 				name: "Funnel is not allowed",
