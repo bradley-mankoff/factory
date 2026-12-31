@@ -34,8 +34,15 @@ down" for "nothing is building".
                           A request a cut-off look marked as being started is settled first: when
                           its Run exists this says so and names it, and the pane that asked is told
                           the Run's id as a look would tell it, and when Archon cannot say
-                          whether it exists the request stays. With none waiting it ends nonzero,
-                          and names each Run going for the Bead with the command that stops it,
+                          whether it exists the request stays. A waiting resume or supersede holding
+                          no Bead is looked up by waiting_bead below, which says which Bead the
+                          start is for out of the Run it continues, as factory build --stop asks
+                          here too. When Archon cannot say whose such a start is, it is named and
+                          stays in the queue, the starts that can be named are still taken back,
+                          and the command ends nonzero, so no caller reports the queue clear of a
+                          Bead while a resume that might be its still waits. With none waiting
+                          it ends nonzero, and names each Run going for the Bead with the
+                          command that stops it,
                           because it never stops one itself
 """
 import functools
@@ -65,8 +72,9 @@ RECENT_LIMIT = 100
 # a running one whose owner is unreachable may only be slow to answer, and a pending one
 # whose process died has no owner at all. After ten minutes neither is taken as building.
 DEAD_OLD_SECONDS = 600.0
-# How long one listing may take when `factory unqueue` asks which Runs are going, so that an Archon
-# that hangs does not hold the command for ever.
+# How long one question to Archon may take in `factory unqueue`, so that an Archon that hangs does
+# not hold the command for ever: one listing of which Runs are going, the lookup waiting_bead makes
+# for each resume that holds no Bead of its own, and whether a marked start has begun.
 UNQUEUE_ASK_SECONDS = 60.0
 
 
@@ -412,6 +420,30 @@ def asked_of(archon, run, timeout):
     return {"bead": pane_and_bead(message)[1], "message": message, "workflow": str(row.get("workflow_name") or "")}
 
 
+def waiting_bead(request, archon, timeout, known=None):
+    """Which Bead a waiting start is for, the one reader of that fact for factory_core/building.py
+    and for `factory unqueue` below: the Bead the request holds, or for a resume or supersede that
+    holds none yet the Bead of the Run it continues, asked of Archon within `timeout` seconds.
+
+    "" where the start names no Bead and continues no Run, or names a Run whose message names
+    none. None is its own answer for Archon could not say whose the start is, distinct from both:
+    no caller may read it as another Bead's, as no Bead's, or as a start that may be ignored.
+    `known`, where a caller scanning many starts hands one in, holds each Run's answer across the
+    scan, so a Run continued twice is asked of Archon once."""
+    bead = request.get("bead") or ""
+    if bead:
+        return bead
+    run = request.get("resumes") or request.get("supersedes") or ""
+    if not run:
+        return ""
+    if known is None:
+        known = {}
+    if run not in known:
+        asked = asked_of(archon, run, timeout) if archon else None
+        known[run] = asked["bead"] if asked else None
+    return known[run]
+
+
 def _started_after(archon, workflow, since, timeout):
     """The id of a Run of this Workflow that began at or after `since`, "" when there is none, or
     None when the Archon named cannot say within `timeout` seconds. Archon stamps a start to the
@@ -592,27 +624,47 @@ def unqueue(argv):
     # taken out from under it. A marked request a cut-off look left behind holds no lock, so it is
     # settled here under it, as a look settles it, before anything is deleted.
     with start_requests.locked():
-        archon, begun, taken = find_archon(), [], []
-        for each in [one for one in start_requests.waiting() if one["bead"] == bead]:
+        archon, begun, taken, unknown, unsettled = find_archon(), [], [], [], []
+        # A resume queued while Archon could not say its Bead holds "" until a look fills it in;
+        # waiting_bead asks Archon now, so unqueue by that Bead finds it, as factory build --stop
+        # does. Every waiting start is read first, so a resume Archon cannot name is collected to
+        # be named below even beside a marked start that cannot be settled, and is never passed
+        # over as another Bead's.
+        known, matching = {}, []
+        for each in start_requests.waiting():
+            waiting_for = waiting_bead(each, archon, UNQUEUE_ASK_SECONDS, known)
+            if waiting_for is None:
+                unknown.append(each)
+            elif waiting_for == bead:
+                matching.append(each)
+        for each in matching:
             run_id = started_from_mark(archon, each, UNQUEUE_ASK_SECONDS) if each.get("starting_at") else ""
             if run_id is None:
-                sys.exit(f"factory: Archon could not be read, so whether the marked start for Bead {bead} has started is not known; it stays in the queue")
-            if run_id:
+                said = f"Archon could not be read, so whether the marked start for Bead {bead} has started is not known; it stays in the queue"
+                if said not in unsettled:
+                    unsettled.append(said)
+            elif run_id:
                 begun.append((each, run_id))
             else:
                 taken.append(each)
         for each in [*taken, *(request for request, _ in begun)]:
             start_requests.remove(each)
-    took = "took out of the queue: " + "; ".join(each["description"] for each in taken)
     if begun:
         # Told here, whoever ran this command, because no later look will find the request.
         for each, run_id in begun:
             tell_pane(each["pane"], begun_notice(each, run_id), "--no-open")
-        said = [f"{each['description']} has started as Run {run_id}; stop it with: archon workflow cancel {run_id}" for each, run_id in begun]
-        sys.exit("factory: " + "; ".join([took, *said] if taken else said))
-    if taken:
+    took = "took out of the queue: " + "; ".join(each["description"] for each in taken) if taken else ""
+    if taken and not begun and not unsettled and not unknown:
         print(took)
         return
+    said = [
+        *([took] if taken else []),
+        *[f"{each['description']} has started as Run {run_id}; stop it with: archon workflow cancel {run_id}" for each, run_id in begun],
+        *unsettled,
+        *[f"{each.get('description') or 'a waiting resume'} could not be told whose it is, so whether a start for Bead {bead} is waiting is not known; it stays in the queue" for each in unknown],
+    ]
+    if said:
+        sys.exit("factory: " + "; ".join(said))
     nothing_waits = f"factory: no start for Bead {bead} is waiting in the queue"
     # Asked once the lock is free, so that a slow Archon holds up no look.
     found = going(timeout=UNQUEUE_ASK_SECONDS)

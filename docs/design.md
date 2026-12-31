@@ -34,7 +34,7 @@ Each fact has one writer and one reader, and everything else asks that reader. T
 | Fact | Kept in | Asked with |
 |---|---|---|
 | Work, Specs, questions and answers | each project's Beads | `bd`, `factory asks` |
-| An Epic's branch, approval and pieces | labels on its Bead | `factory epic <id>` |
+| An Epic's branch, approval, pieces and whether it is being built (`factory build <id>` starts and stops that building) | labels on its Bead | `factory epic <id>` |
 | How a kind of thing is done | convention pages: a project's in its `docs/conventions/`, those all projects share in `~/.agents/skills/conventions/`; an Epic's `pages` field names the ones its work follows | `bin/bead` |
 | What good work is, for the agent that builds and the one that reviews | `prompts/good-work.md` | `bin/node-prompts` |
 | Which ways the Beads of one Epic share | the `## Shared design` part of its Spec | `bin/bead` |

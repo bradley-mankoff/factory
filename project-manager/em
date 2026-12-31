@@ -40,7 +40,7 @@ from dataclasses import replace  # noqa: E402
 from factory_core import managers  # noqa: E402
 from factory_core.epics import LANDING_USED, bead_record, epic_branch_of  # noqa: E402
 from factory_core.landing import resolver_under_way, start_resolver  # noqa: E402
-from factory_core.projects import project_name  # noqa: E402
+from factory_core.projects import epic_worktree, project_name  # noqa: E402
 
 BIN = os.path.join(FACTORY, "bin")
 START_TIMEOUT = float(os.environ.get("FACTORY_EM_START_SECONDS") or 120)
@@ -148,7 +148,7 @@ def worktree_for(repo, epic, bead, asked):
     if not repo.git("remote", "get-url", "origin")[0]:
         stop(f"{repo.name} has no origin remote, so {epic}'s branch could not be pushed for Archon to cut Runs from it")
     fetched = repo.git("fetch", "-q", "origin")[0]
-    folder = os.path.join(os.path.expanduser("~"), ".local", "share", "factory", "epics", repo.name, epic)
+    folder = epic_worktree(repo.main, epic)
     known = epic_branch_of(bead) or ""
     if os.path.exists(os.path.join(folder, ".git")):
         branch = repo.git("branch", "--show-current", at=folder)[1]

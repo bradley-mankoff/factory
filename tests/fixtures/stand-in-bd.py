@@ -25,6 +25,7 @@ contributor routing above does not apply then: the file is the store, wherever t
 Four environment hooks stand in for a bd that refuses one write: BD_FAIL_LABEL (the label whose
 add or removal fails), BD_FAIL_LABEL_PREFIX (every label starting so fails to add or remove),
 BD_FAIL_CLOSE (the Bead whose close fails) and BD_FAIL_COMMENTS (the Bead whose comment add fails).
+BD_FAIL_CLAIM (the Bead whose claim fails, as bd refuses a live claim held by another actor) joins them.
 """
 import fcntl
 import json
@@ -47,7 +48,7 @@ OPTIONS = {
     "label list": ("", "--json"),
     "label add": ("", ""),
     "label remove": ("", ""),
-    "update": ("--status -s --priority -p --parent --add-label --remove-label", ""),
+    "update": ("--status -s --priority -p --parent --add-label --remove-label", "--claim"),
     "close": ("--reason", ""),
 }
 # What `init` commits, beside the .gitignore that keeps the store itself out of git.
@@ -445,6 +446,14 @@ elif verb == "update":
     bead["labels"] = [each for each in labels if each not in given.get("--remove-label", [])]
     if status:
         set_status(bead, status)
+    if "--claim" in given:
+        if os.environ.get("BD_FAIL_CLAIM") == words[0]:
+            sys.stderr.write(f"Error: {words[0]} is claimed by another actor\n")
+            sys.exit(1)
+        set_status(bead, "in_progress")
+        bead["assignee"] = "t"
+        bead["heartbeat_at"] = now()
+        bead["lease_expires_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 300))
     if option("--priority", "-p"):
         bead["priority"] = int(option("--priority", "-p"))
     bead["updated_at"] = now()

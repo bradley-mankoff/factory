@@ -5,7 +5,8 @@ shell and Python. The names of those labels are this module's alone. A shell ste
 
     factory epic <bead or epic id>                    the Epic that holds it, as data
     factory epic <bead or epic id> <field>            one field: id, title, short_name, status, priority,
-                                                      branch, approved (heads, one a line), landed (yes or "")
+                                                      branch, approved (heads, one a line), landed (yes or ""),
+                                                      building (yes or "")
     factory epic --on <branch>                        the ids of the open Epics whose branch this is; exits 1
                                                       for none, and 2 when the Beads could not be read
     factory epic <epic id> approve <head> --on <base> the final review approved this head against this base
@@ -25,6 +26,12 @@ import sys
 
 from factory_core.place import verb_usage
 from factory_core.reads import bd_json, run_bd
+
+
+# The label an Epic carries while `factory build` is building it, put on by that command's start
+# and taken off when it starts the final review or is stopped, so whether an Epic is being built
+# stands on its Bead and nowhere else.
+BUILDING = "building"
 
 
 # The label a landing that happened leaves on the Bead whose approval it used, so one
@@ -397,6 +404,12 @@ def approved_heads(labels):
     return found
 
 
+def is_building(bead):
+    """Whether an Epic's Bead carries the building label. The one reading of that label, for
+    `factory epic`'s field and for factory_core/building.py alike."""
+    return BUILDING in (bead.get("labels") or [])
+
+
 def as_data(bead):
     """An Epic's facts, from its Bead."""
     labels = bead.get("labels") or []
@@ -405,7 +418,7 @@ def as_data(bead):
         "id": bead.get("id", ""), "title": bead.get("title", ""), "short_name": metadata.get("short_name", ""),
         "status": bead.get("status", ""), "priority": bead.get("priority", 2), "branch": epic_branch_of(bead) or "",
         "approved": [{"head": head, "on": sorted(bases)} for head, bases in approved_heads(labels).items()],
-        "landed": "yes" if LANDING_USED in labels else "",
+        "landed": "yes" if LANDING_USED in labels else "", "building": "yes" if is_building(bead) else "",
     }
 
 

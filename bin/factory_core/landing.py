@@ -48,7 +48,7 @@ from typing import NamedTuple
 from factory_core.reads import bd_json, branch_head, find_herdr, git_at, has_branch, is_ancestor, run_bounded
 from factory_core.place import BIN, verb_usage
 from factory_core.projects import (
-    is_root_bead, main_checkout, project_landing_branch, project_name, root_beads,
+    epic_worktree, is_root_bead, main_checkout, project_landing_branch, project_name, root_beads,
 )
 from factory_core.epics import (
     BeadRecordUnreadable, CARRIED_ON_DEVELOP, LANDING_USED, after_landing_children, bead_record,
@@ -705,9 +705,7 @@ def land_epic(epic, onto=None):
         require_target_not_protected(main, onto)
     else:
         require_epic_review_approved(epic, bead, head)
-    worktree = os.path.join(
-        os.path.expanduser("~"), ".local", "share", "factory", "epics", project, epic
-    )
+    worktree = epic_worktree(main, epic)
     if not os.path.exists(os.path.join(worktree, ".git")):
         sys.exit(
             f"factory: approval is recorded, but {epic}'s Epic Manager worktree is gone at "

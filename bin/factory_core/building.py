@@ -1,0 +1,424 @@
+"""The building of an Epic, started and stopped with one command and carried forward one piece at a time.
+
+    factory build <epic id>          mark the Epic as being built, and do the next thing
+    factory build <epic id> --next   do the next thing only while the Epic is so marked
+    factory build <epic id> --stop   take the mark off and take back a waiting start
+
+One call does one thing, read afresh each time: what is ready from `bd ready`, what is going from
+factory_core/runs.py and what waits from factory_core/start_requests.py, the waiting starts read
+before the going Runs as factory_core/runs.py reads pending before running, so a start the Run
+queue begins between the two reads is seen in one or the other and never in neither. It keeps no record of its
+own beyond the `building` label on the Epic (factory_core/epics.py), so a call after a missed ending
+goes on from where the Epic stands. `--next` is the form the Factory's own callers make; nothing
+else starts the next Bead of a marked Epic or its final review by itself.
+
+While a build or the final review of the Epic is going or waiting the call does nothing, so an Epic
+never has two builds at once. Otherwise it takes the first ready piece in the order Beads gives,
+claims it, pushes the Epic's branch and asks Archon for its build from the Epic's own worktree, with
+the Workflow the piece's `workflow:` label names, or `factory-build` where it names none. A ready
+piece labelled `by-hand` is claimed for the Epic's agent instead, that agent is told in one line,
+and the call goes on to the next piece; one that also waits for the landing is left alone until
+then. When nothing blocks the landing (`ready_to_land` in factory_core/epic_ready.py) the call
+starts the final review with the landing branch as its base and takes the mark off.
+
+A per-Epic flock, held from the look at what is going until the start is asked for, makes two calls
+at the same moment hand Archon one start. Stopping takes the mark off and takes back each waiting
+start of the Epic through `factory unqueue`; a build already going runs on.
+
+In a project that is paused or retired nothing starts, and neither does anything when Beads or
+Archon cannot be read: a read that failed is tried at the next call, never guessed at. That holds
+for a waiting resume whose Bead Archon has not yet named, which counts as this Epic's until Archon
+says otherwise. A start Archon refuses, or one Archon never answered, leaves one line for the
+Epic's agent, through bin/tell-pm, which opens a closed Owner; this program opens nobody itself.
+"""
+import contextlib
+import fcntl
+import io
+import os
+import sys
+import time
+
+from factory_core import start_requests
+from factory_core.epic_ready import ready_to_land
+from factory_core.epics import (
+    AFTER_LANDING,
+    BUILDING,
+    BeadRecordUnreadable,
+    bead_record,
+    bead_under_epic,
+    epic_branch_of,
+    epic_of_bead,
+    is_building,
+    label_bead,
+)
+from factory_core.managers import label_for
+from factory_core.place import BIN, FACTORY_ROOT, verb_usage
+from factory_core.projects import ROOT_LABEL, epic_worktree, landing_branch, main_checkout, project_name, project_roadmap
+from factory_core.reads import bd_json, run_bd, run_bounded
+from factory_core.runs import find_archon, going, run_message, tell_pane, waiting_bead
+
+# A piece carrying this label is never given a Run: its steps are for an agent's hand on the live Mac.
+BY_HAND = "by-hand"
+WORKFLOW_PREFIX = "workflow:"
+DEFAULT_WORKFLOW = "factory-build"
+EPIC_REVIEW = "factory-epic-review"
+LOCK_FOLDER = os.path.join(FACTORY_ROOT, "building")
+# The commands this program runs itself for an answer — the push, an Archon start, unqueue, the
+# going and claim reads — carry one of these limits, held while the Epic's lock is held, so a hung
+# one cannot block every later call for the Epic for ever. Reads inside shared helpers it calls
+# (label_bead, the fetch in ready_to_land) keep those helpers' own ways, as everywhere.
+PUSH_SECONDS = 120.0
+START_SECONDS = 120.0
+UNQUEUE_SECONDS = 180.0
+ASK_SECONDS = 60.0
+LOCK_SECONDS = 300.0
+
+
+class _LockTimeout(Exception):
+    """Another call for this Epic held its lock past the limit, so this call did nothing."""
+
+
+@contextlib.contextmanager
+def _locked(epic):
+    """The one lock over this Epic's building, held from the look at what is going until the start is asked for.
+
+    The wait for it is bounded too (FACTORY_BUILD_LOCK_SECONDS, for tests): a call that timed out on
+    it raises _LockTimeout and did nothing, where a plain call says so and ends nonzero.
+    """
+    os.makedirs(LOCK_FOLDER, exist_ok=True)
+    try:
+        wait = float(os.environ.get("FACTORY_BUILD_LOCK_SECONDS") or LOCK_SECONDS)
+    except ValueError:
+        wait = LOCK_SECONDS
+    deadline = time.monotonic() + wait
+    with open(os.path.join(LOCK_FOLDER, f"{epic.replace(os.sep, '-')}.lock"), "a+", encoding="utf8") as handle:
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise _LockTimeout(epic)
+                time.sleep(0.05)
+        yield
+
+
+def _say(say, words):
+    """Prints one line for the person who ran the command, where the call is theirs and not the Factory's own."""
+    if say:
+        print(words)
+
+
+def _owner(repo, epic):
+    """The label of the Epic's Owner, from bin/pm-pane through factory_core/managers.py."""
+    return label_for(repo, epic, "eo")
+
+
+def _tell_owner(repo, epic, line):
+    """Leaves one line for the Epic's Owner through bin/tell-pm, which opens a closed Owner."""
+    tell_pane(_owner(repo, epic), line)
+
+
+def _under(repo, bead, epic):
+    """Whether a Bead sits under an Epic: True or False, or None where Beads could not be read on the way."""
+    if not bead:
+        return False
+    try:
+        return bead_under_epic(repo, bead, epic)
+    except BeadRecordUnreadable:
+        return None
+
+
+def _claim(repo, bead):
+    """Claims a Bead for building, or False where bd refused."""
+    return run_bd("-C", repo, "update", bead, "--claim", timeout=ASK_SECONDS, track=False).returncode == 0
+
+
+def _workflow(labels):
+    """The Workflow a piece's labels name, or the default where they name none."""
+    for label in labels:
+        if isinstance(label, str) and label.startswith(WORKFLOW_PREFIX) and label[len(WORKFLOW_PREFIX) :]:
+            return label[len(WORKFLOW_PREFIX) :]
+    return DEFAULT_WORKFLOW
+
+
+def _asked(archon, arguments, folder, env):
+    """Hands a start to Archon: True where it accepted or queued the start, False with what it refused
+    it in (its last word, where a warning may stand before the refusal), or None with why it could
+    not be told: no answer within the limit is unknown, never a refusal."""
+    try:
+        done = run_bounded([archon, *arguments], cwd=folder, env=env, default_timeout=START_SECONDS)
+    except OSError as failure:
+        return None, str(failure)
+    if done is None:
+        return None, f"Archon did not answer within {START_SECONDS:g} seconds, so whether the start began is not known"
+    if done.returncode == 0:
+        return True, ""
+    said = [line.strip() for line in (done.stderr or done.stdout).splitlines() if line.strip()]
+    return False, said[-1] if said else "Archon refused the start and gave no reason"
+
+
+def _env(repo, epic, branch):
+    """The environment of the Owner's pane, as a start asked for here carries it."""
+    env = dict(os.environ)
+    env.pop("FACTORY_EM_EPIC", None)
+    env["FACTORY_PM_AGENT"] = _owner(repo, epic)
+    env["FACTORY_EO_EPIC"] = epic
+    env["FACTORY_PM_BRANCH"] = branch
+    return env
+
+
+def _start_piece(repo, epic, branch, bead, workflow, say):
+    """Claims one ready piece, pushes the Epic's branch and asks Archon for its build."""
+    if not branch:
+        _say(say, f"factory: {epic} names no Epic branch, so Bead {bead} was not started")
+        return
+    worktree = epic_worktree(repo, epic)
+    if not os.path.isdir(worktree):
+        _say(say, f"factory: {epic}'s worktree is not at {worktree}, so Bead {bead} was not started")
+        return
+    archon = find_archon()
+    if archon is None:
+        _say(say, f"factory: Archon could not be read, so Bead {bead} was not started")
+        return
+    pushed = run_bounded(["git", "-C", worktree, "push", "origin", branch], default_timeout=PUSH_SECONDS)
+    if pushed is None or pushed.returncode != 0:
+        _say(say, f"factory: {branch} could not be pushed from {worktree} within {PUSH_SECONDS:g} seconds, so Bead {bead} was not started" if pushed is None else f"factory: {branch} could not be pushed from {worktree}, so Bead {bead} was not started")
+        return
+    if not _claim(repo, bead):
+        _say(say, f"factory: Bead {bead} could not be claimed, so it was not started")
+        return
+    owner = _owner(repo, epic)
+    accepted, reason = _asked(
+        archon,
+        ["workflow", "run", workflow, "--base", branch, "--detach", run_message(owner, bead)],
+        worktree,
+        _env(repo, epic, branch),
+    )
+    if accepted:
+        _say(say, f"factory: started {workflow} for Bead {bead}")
+    elif accepted is None:
+        line = f"factory build: {reason} for Bead {bead} with {workflow}. Bead {bead} stays claimed"
+        _tell_owner(repo, epic, line)
+        _say(say, line)
+    else:
+        line = f"factory build: Archon refused to start {workflow} for Bead {bead}: {reason}. Bead {bead} stays claimed; set it open again with bd update {bead} --status open"
+        _tell_owner(repo, epic, line)
+        _say(say, line)
+
+
+def _start_review(repo, epic, branch, say):
+    """Starts the final review of an Epic nothing blocks, and takes the building mark off it."""
+    if not branch:
+        _say(say, f"factory: {epic} names no Epic branch, so its final review was not started")
+        return
+    worktree = epic_worktree(repo, epic)
+    if not os.path.isdir(worktree):
+        _say(say, f"factory: {epic}'s worktree is not at {worktree}, so its final review was not started")
+        return
+    archon = find_archon()
+    if archon is None:
+        _say(say, f"factory: Archon could not be read, so the final review of {epic} was not started")
+        return
+    base = landing_branch(repo)
+    accepted, reason = _asked(
+        archon,
+        ["workflow", "run", EPIC_REVIEW, "--from", branch, "--base", base, "--detach", run_message(_owner(repo, epic), epic)],
+        worktree,
+        _env(repo, epic, branch),
+    )
+    if accepted:
+        if not label_bead(repo, epic, BUILDING, "remove"):
+            line = f"factory build: {EPIC_REVIEW} started for Epic {epic} with {base} as its base, but the building mark could not be taken off {epic}"
+            _tell_owner(repo, epic, line)
+            _say(say, line)
+            return
+        _say(say, f"factory: started {EPIC_REVIEW} for Epic {epic} with {base} as its base")
+    elif accepted is None:
+        line = f"factory build: {reason} for the final review of Epic {epic}"
+        _tell_owner(repo, epic, line)
+        _say(say, line)
+    else:
+        line = f"factory build: Archon refused to start {EPIC_REVIEW} for Epic {epic}: {reason}"
+        _tell_owner(repo, epic, line)
+        _say(say, line)
+
+
+def _advance(repo, epic, say):
+    """Does the next thing for a marked Epic, read afresh: nothing while a build or a waiting start
+    of it stands, else the first ready piece, else the final review where nothing blocks the landing."""
+    record = bead_record(repo, epic)
+    if record is None:
+        _say(say, f"factory: {epic}'s Beads could not be read, so nothing was started")
+        return
+    if not is_building(record):
+        return
+    branch = epic_branch_of(record)
+    # The roadmap read says on stderr why it will not pass; this program answers it with its own
+    # one line, or with silence for a call of its own. The landing check's lines are the person's
+    # own evidence and are passed on verbatim below, where the call is theirs.
+    with contextlib.redirect_stderr(io.StringIO()):
+        entry = project_roadmap(repo)
+    state = entry.get("state")
+    if state in ("paused", "retired"):
+        _say(say, f"factory: {entry.get('project') or project_name(repo)} is {state}, so nothing was started for {epic}")
+        return
+    if state != "active":
+        _say(say, f"factory: {entry.get('project') or project_name(repo)}'s Beads could not be read, so nothing was started for {epic}")
+        return
+    # What waits is read before what is going, back to back, so a start the Run queue begins
+    # between the reads is in one list or the other (factory_core/runs.py reads pending before
+    # running for the same reason). The Bead walks below come after both reads.
+    requests, problem = start_requests.waiting_checked()
+    if problem:
+        _say(say, f"factory: {problem}, so nothing was started for {epic}")
+        return
+    found = going(timeout=ASK_SECONDS)
+    if found is None:
+        _say(say, f"factory: Archon could not be read, so nothing was started for {epic}")
+        return
+    waiting_beads, archon = {}, find_archon()
+    for request in requests:
+        bead = waiting_bead(request, archon, ASK_SECONDS, waiting_beads)
+        if bead is None:
+            _say(say, f"factory: a waiting start could not be told whose it is, so nothing was started for {epic}")
+            return
+        under = _under(repo, bead, epic)
+        if under is None:
+            _say(say, f"factory: {epic}'s Beads could not be read, so nothing was started")
+            return
+        if under:
+            _say(say, f"factory: a start for {epic} is waiting, so nothing was started")
+            return
+    for run in found:
+        under = _under(repo, run.bead, epic)
+        if under is None:
+            _say(say, f"factory: {epic}'s Beads could not be read, so nothing was started")
+            return
+        if under:
+            _say(say, f"factory: a build of {epic} is {run.status}, so nothing was started")
+            return
+    ready = bd_json("-C", repo, "ready", "--exclude-type=spike,epic", "--json", "--limit", "0", hard_deadline=time.monotonic() + ASK_SECONDS)
+    if not isinstance(ready, list):
+        _say(say, f"factory: {epic}'s Beads could not be read, so nothing was started")
+        return
+    for row in ready:
+        if not isinstance(row, dict) or not row.get("id"):
+            continue
+        bead = str(row["id"])
+        under = _under(repo, bead, epic)
+        if under is None:
+            _say(say, f"factory: {epic}'s Beads could not be read, so nothing was started")
+            return
+        if not under:
+            continue
+        labels = row.get("labels") or []
+        if BY_HAND in labels:
+            if AFTER_LANDING in labels:
+                continue
+            if _claim(repo, bead):
+                line = f"factory build: Bead {bead} is labelled by-hand, so it is claimed for the Epic's agent and no Run was started for it"
+                _tell_owner(repo, epic, line)
+                _say(say, line)
+            else:
+                _say(say, f"factory: Bead {bead} could not be claimed")
+            continue
+        _start_piece(repo, epic, branch, bead, _workflow(labels), say)
+        return
+    # ready_to_land answers False alike for a child in the way, tips that differ and a read that
+    # never arrived; its own lines say which, so a call the person made hears them as written and
+    # a call of the Factory's own stays silent and tries again at the next look.
+    captured = io.StringIO()
+    with contextlib.redirect_stderr(captured):
+        landed_ready = ready_to_land(repo, epic)
+    if not landed_ready:
+        if say:
+            sys.stderr.write(captured.getvalue() or f"factory: {epic} could not be checked against the landing, so nothing was started\n")
+        return
+    listed = bd_json("-C", repo, "list", "--all", "--json", "--limit", "0", hard_deadline=time.monotonic() + ASK_SECONDS)
+    if not isinstance(listed, list):
+        _say(say, f"factory: {epic}'s Beads could not be read, so its final review was not started")
+        return
+    if not any(isinstance(each, dict) and each.get("parent") == epic for each in listed):
+        _say(say, f"factory: {epic} has no pieces yet, so its final review was not started")
+        return
+    _start_review(repo, epic, branch, say)
+
+
+def _stop(repo, epic):
+    """Takes the building mark off an Epic and takes back each waiting start of it. A build already
+    going runs on: `factory unqueue` never stops one itself.
+
+    Every step is attempted, readable waiting starts included beside a file that could not be read,
+    and what could not be done comes back as failures for the caller to end nonzero on: a stop is
+    never reported done while the mark or a waiting start still stands."""
+    failures = []
+    record = bead_record(repo, epic)
+    if record is None:
+        failures.append(f"{epic}'s Beads could not be read, so its building mark is not known to be off")
+    elif is_building(record) and not label_bead(repo, epic, BUILDING, "remove"):
+        failures.append(f"the building mark could not be taken off {epic}")
+    requests, problem = start_requests.waiting_checked()
+    if problem:
+        failures.append(problem)
+    waiting, resolved, archon = [], {}, find_archon()
+    for request in requests:
+        bead = waiting_bead(request, archon, ASK_SECONDS, resolved)
+        if bead is None:
+            failures.append(f"a waiting start ({request.get('description') or 'a resume'}) could not be told whose it is, so it was not taken back")
+            continue
+        under = _under(repo, bead, epic) if bead else False
+        if under is None:
+            failures.append(f"{bead}'s Beads could not be read, so its waiting start was not taken back")
+        elif under and bead not in waiting:
+            waiting.append(bead)
+    took = []
+    for bead in waiting:
+        done = run_bounded([os.path.join(BIN, "factory"), "unqueue", bead], cwd=repo, default_timeout=UNQUEUE_SECONDS)
+        if done is None:
+            failures.append(f"factory unqueue {bead} did not answer within {UNQUEUE_SECONDS:g} seconds, so its waiting start may still stand")
+        elif done.returncode != 0:
+            said = [line.strip() for line in (done.stderr or done.stdout).splitlines() if line.strip()]
+            failures.append(said[-1] if said else f"factory unqueue {bead} refused, so its waiting start still stands")
+        else:
+            took.append(bead)
+    if not failures:
+        said = f"factory: {epic} is no longer being built"
+        if took:
+            said += f"; took {', '.join(took)} out of the queue"
+        print(said)
+    return failures
+
+
+def build(argv):
+    """`factory build <epic id> [--stop|--next]`: see the top of this module."""
+    stop, nxt = "--stop" in argv, "--next" in argv
+    asked = [word for word in argv if word not in ("--stop", "--next")]
+    if stop and nxt or len(asked) != 1:
+        sys.exit(verb_usage("build"))
+    repo = main_checkout(os.getcwd())
+    held = epic_of_bead(repo, asked[0])
+    if held is None or not held.get("id"):
+        sys.exit(f"factory: no Epic holds {asked[0]}, or its Beads could not be read")
+    epic = str(held["id"])
+    if not stop and ROOT_LABEL in (held.get("labels") or []):
+        if not nxt:
+            sys.exit(f"factory: {epic} is the project's root Bead, not an Epic to build")
+        return
+    if not stop and held.get("status") == "closed":
+        if not nxt:
+            sys.exit(f"factory: {epic} is closed, so it cannot be built")
+        return
+    try:
+        with _locked(epic):
+            if stop:
+                failures = _stop(repo, epic)
+                if failures:
+                    sys.exit(f"factory: {epic} is not fully stopped: {'; '.join(failures)}")
+                return
+            if not nxt and not label_bead(repo, epic, BUILDING):
+                sys.exit(f"factory: the building mark could not be put on {epic}")
+            _advance(repo, epic, say=not nxt)
+    except _LockTimeout:
+        if not nxt:
+            sys.exit(f"factory: another factory build for {epic} is still running, so this call did nothing")

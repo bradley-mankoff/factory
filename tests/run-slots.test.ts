@@ -897,7 +897,7 @@ for (const { what, args } of typedStarts) {
 const recordedRuns = (mac: Home): Array<string> => promised<Array<{ id: string }>>(readFileSync(join(mac.env.STAND_INS ?? "", "runs.json"), "utf8")).map((run) => run.id);
 
 /** The request files on disk now, as the look reads and rewrites them: what a test here needs of one is its mark and its message. */
-const requestsOnDisk = (mac: Home): Array<{ starting_at?: number; message?: string; description?: string }> => readdirSync(join(mac.factory, "run-requests")).filter((name) => name.endsWith(".json")).map((name) => promised<{ starting_at?: number; message?: string; description?: string }>(readFileSync(join(mac.factory, "run-requests", name), "utf8")));
+const requestsOnDisk = (mac: Home): Array<{ starting_at?: number; message?: string; description?: string; bead?: string }> => readdirSync(join(mac.factory, "run-requests")).filter((name) => name.endsWith(".json")).map((name) => promised<{ starting_at?: number; message?: string; description?: string; bead?: string }>(readFileSync(join(mac.factory, "run-requests", name), "utf8")));
 
 void test("two waiting starts with the same Workflow and message in two folders each get their own Run", () => {
 	const mac = withPlaces(2);
@@ -1122,6 +1122,35 @@ void test("factory unqueue of a marked request whose Run never began takes it ou
 
 	look(mac);
 	assert.deepEqual(started(mac), ["appa-1.1"], "and a later look never starts it");
+});
+
+void test("factory unqueue takes back the start it can name beside a resume Archon cannot name, names the resume and ends nonzero", () => {
+	const mac = withPlaces(1);
+	const appa = mac.project("appa", { beads: [piece("appa-1.1", 2, "appa-root")] });
+	const failed = "44444444-4444-4444-4444-444444444444";
+	mac.runs([otherRun(), { id: failed, status: "failed", workflow_name: "factory-build", user_message: "pm-appa · appa-1.1", working_path: appa }]);
+	build(mac, appa, "appa-1.1");
+	// Asked for while Archon cannot say what the failed Run was started with, so the queued resume
+	// names no Bead yet, as bin/run-slots leaves it then.
+	mac.stand("archon-broken-args", "workflow get");
+	ask(mac, ["resume", failed], { folder: appa });
+	const queued = requestsOnDisk(mac);
+	assert.ok(queued.some((each) => each.description === "factory-build Run for Bead appa-1.1"), "an ordinary start waits beside the resume");
+	assert.equal(queued.find((each) => each.description === "resume of Run 44444444")?.bead, "", "the resume waits holding no Bead");
+
+	const result = mac.run("factory", ["unqueue", "appa-1.1"]);
+
+	assert.notEqual(result.status, 0, "the resume Archon cannot name keeps the command from reporting success");
+	assert.match(result.stderr, /took out of the queue: factory-build Run for Bead appa-1\.1/, "the start it can name was taken back");
+	assert.match(result.stderr, /resume of Run 44444444 could not be told whose it is/, "and the resume is named");
+	assert.doesNotMatch(result.stderr, /no start for Bead appa-1\.1 is waiting/, "it never says no start for the Bead waits while the resume might be its");
+	assert.deepEqual(requestsOnDisk(mac).map((each) => each.description), ["resume of Run 44444444"], "only the unnamed resume still waits");
+
+	const again = mac.run("factory", ["unqueue", "appa-1.1"]);
+
+	assert.notEqual(again.status, 0, "a second call ends nonzero too");
+	assert.match(again.stderr, /resume of Run 44444444 could not be told whose it is/, "naming the same resume again");
+	assert.doesNotMatch(again.stderr, /no start for Bead appa-1\.1 is waiting/, "and still never says no start for the Bead waits");
 });
 
 void test("a waiting resume of a Run Archon does not have is refused, and the next request still starts", () => {
