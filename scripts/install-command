@@ -11,8 +11,11 @@
 # person has it. It never clones anything, because a blank Mac's git is only Apple's
 # stub until the developer tools arrive, and there is no node or npm. In order it stops
 # with a plain sentence on anything but macOS, stops when Homebrew is missing with
-# Homebrew's own install line, lists everything it will install that the Mac lacks, asks
-# one yes on the terminal even though the script arrives through a pipe (or takes --yes),
+# Homebrew's own install line, lists everything it will install that the Mac lacks, prints
+# a short summary of the page that says what the Factory runs, contacts and records and
+# then that page's address, after the list and before its one question (with --yes too),
+# and asks one yes on the terminal even
+# though the script arrives through a pipe (or takes --yes),
 # installs the missing tools through Homebrew, then unpacks the newest Factory release
 # into the Factory's own folder and runs its install, which brings the pinned Archon
 # and the Factory's own pi, and the Claude bridge only with --claude, and records the
@@ -121,6 +124,15 @@ main() {
 	else
 		echo "  plus the pinned Archon and the Factory's own pi (the Claude bridge only with --claude)"
 	fi
+
+	echo "Before you say yes:"
+	echo "- Agents run as you: they can read, change and run anything you can,"
+	echo "  and what they read goes to the model provider you choose."
+	echo "- Programs start at every login; some have no off switch."
+	echo "- The Factory's servers answer only on this Mac unless you choose to open them."
+	echo "- This Mac contacts outside services on a schedule."
+	echo "- A record of agents' work stays on this Mac until you delete it."
+	echo "The long page: https://github.com/bradley-mankoff/factory/blob/main/PRIVACY.md"
 
 	if [ "$assume_yes" != 1 ]; then
 		printf 'Install all of this? [y/N] '

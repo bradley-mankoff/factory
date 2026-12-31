@@ -96,6 +96,8 @@ void test("with archon-web named, install writes a login job that runs Archon's 
 			[wrapper(mac), "serve", "--port", webPort],
 			"the job runs Archon's web server through the Factory's archon wrapper at the pinned port",
 		);
+		assert.ok(job.EnvironmentVariables.PATH, "the job carries its PATH");
+		assert.equal(job.EnvironmentVariables.HOST, "127.0.0.1", "the job pins Archon to this Mac alone, beside its PATH");
 		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.archon-web\.plist/, "install loads the job now");
 
 		// Run the job the way launchd would: the wrapper hands Archon the Profile's home.

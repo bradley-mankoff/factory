@@ -664,7 +664,7 @@ projects_step() {
 # Why one add-on is worth ticking, in one line (fac-amz.3).
 addon_reason() {
 	case "$1" in
-	archon-web) echo "starts Archon's web page at login, so a Run's page opens from its Bead" ;;
+	archon-web) echo "starts Archon's web page at login on this Mac alone, so a Run's page opens from its Bead" ;;
 	commands) echo "links the Factory's commands into ~/.local/bin, so a terminal finds them" ;;
 	hub) echo "starts the hub page at login, so what is in motion is always there" ;;
 	login-jobs) echo "starts the herdr server and the Beads board at login, refreshes both model catalogs hourly, and runs the watchdog every 2 minutes" ;;
@@ -695,15 +695,17 @@ set_addon() {
 
 # The two checkbox lists of the guided run (fac-amz.3): the Factory's own add-ons, which
 # are the names PARTS takes except the switches of the usage and memory apps, ticked as this
-# Mac's PARTS has them, or all ticked while it is empty, so a newcomer starts with what the
-# Factory needs; then the vetted packages, only proven to work with it, unticked until this
-# Mac's ADDONS names them. --on and --off change one line each; --yes writes the first list
-# into PARTS, with any name there that this step does not offer, and only the changes to the
-# second into ADDONS, which also holds lines the person wrote and this step must not undo. A
-# PARTS left with no name is saved as `none`, because the shipped Profile's empty PARTS means
-# nobody has chosen.
+# Mac's PARTS has them, or — while it is empty — ticked as the add-ons program answers for a
+# Mac that has not chosen, which leaves Archon's web page unticked, so a newcomer starts with
+# what the Factory needs and no such server; then the vetted packages, only proven to work
+# with it, unticked until this Mac's ADDONS names them. --on and --off change one line each;
+# --yes writes the first list into PARTS, with any name there that this step does not offer,
+# and only the changes to the second into ADDONS, which also holds lines the person wrote
+# and this step must not undo. A PARTS left with no name is saved as `none`, because the
+# shipped Profile's empty PARTS means nobody has chosen.
 addons_step() {
 	factory_parts=$(addons_py parts)
+	default_parts=$(addons_py default-parts)
 	vetted_packages=$(addons_py vetted)
 	# PARTS is read as written, through the add-ons program that reads it through the
 	# settings module, not as resolved: this step edits the list, so it keeps names it
@@ -720,7 +722,7 @@ addons_step() {
 	done
 	parts_saved=$parts_list
 	case "$parts_list" in
-	"") parts_list=$factory_parts ;;
+	"") parts_list=$default_parts ;;
 	[Nn][Oo][Nn][Ee]) parts_list= ;;
 	esac
 	# The program prints its refusal of a bad ADDONS line where its answer would stand.
@@ -735,7 +737,7 @@ addons_step() {
 	for name in $off_list; do
 		set_addon "$name" list_remove
 	done
-	echo "Factory add-ons (all ticked until this Mac has chosen):"
+	echo "Factory add-ons (all ticked except Archon's web page, until this Mac has chosen):"
 	for name in $factory_parts; do
 		mark=' '
 		list_has "$parts_list" "$name" && mark=x
