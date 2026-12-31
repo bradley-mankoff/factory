@@ -50,6 +50,8 @@ type Row = {
 	pull_requests: Array<{ number: number; state: string; base: string; url: string }>;
 	reason: string;
 	fetch: "ok" | "failed";
+	changed_at: number | null;
+	unreadable: Array<string>;
 };
 
 type Mac = {
@@ -71,6 +73,8 @@ type Mac = {
 	breakEpics: () => void;
 	/** Makes the stand-in gh's pull-request list unreadable. */
 	breakPrs: () => void;
+	/** Makes gh answer as it does where no remote points to a known GitHub host. */
+	noGitHubRemote: () => void;
 	/** Records a running Manager working in a folder, under this test's own process. */
 	managerIn: (folder: string) => void;
 	/** Runs bin/worktrees in a folder of the Mac, as a person or Project Manager would. */
@@ -161,6 +165,7 @@ function makeMac(): Mac {
 	const breakRuns = () => writeFileSync(fixture, "not json\n");
 	const breakEpics = () => writeFileSync(epicsFixture, "not json\n");
 	const breakPrs = () => writeFileSync(prFixture, "not json\n");
+	const noGitHubRemote = () => {rmSync(join(bin, "gh"), { force: true }); writeFileSync(join(bin, "gh"), "#!/bin/sh\necho 'none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`' >&2\nexit 1\n", { mode: 0o755 });};
 
 	const managerIn = (folder: string) => {
 		const recorded = spawnSync(join(root, "bin", "record"), ["manager-started", "em-test-app-1", "em", "app-1", "", folder, String(process.pid)], {
@@ -229,7 +234,7 @@ function makeMac(): Mac {
 		return found;
 	};
 
-	return { dir, home, main, git, worktree, runs, prs, epics, breakRuns, breakEpics, breakPrs, managerIn, report, rows, row };
+	return { dir, home, main, git, worktree, runs, prs, epics, breakRuns, breakEpics, breakPrs, noGitHubRemote, managerIn, report, rows, row };
 }
 
 /** Squashes a worktree branch into `target` in the main checkout, then pushes it, the way
@@ -984,6 +989,7 @@ void test("when the Runs could not be read nothing is called finished", () => {
 	const row = mac.row(wt);
 	assert.equal(row.verdict, "REVIEW", "an unreadable list of Runs is never taken for no Runs");
 	assert.match(row.reason, /Runs could not be read/);
+	assert.deepEqual(row.unreadable, ["Runs could not be read"], "and the row says what could not be read, so nobody is told of it");
 	assert.equal(row.command, "");
 });
 
@@ -1000,6 +1006,7 @@ void test("when the open Epics could not be read nothing is called finished", ()
 	const row = mac.row(wt);
 	assert.equal(row.verdict, "REVIEW", "an unreadable list of Epics is never taken for no open Epic");
 	assert.match(row.reason, /Epics could not be read/);
+	assert.deepEqual(row.unreadable, ["Epics could not be read"], "and the row says what could not be read, so nobody is told of it");
 	assert.equal(row.command, "");
 });
 
@@ -1027,7 +1034,26 @@ void test("a pull-request list that could not be read is never taken for no pull
 	row = mac.row(wt);
 	assert.equal(row.verdict, "REVIEW", "an unreadable pull-request list is never taken for no pull requests");
 	assert.match(row.reason, /pull requests could not be read/);
+	assert.deepEqual(row.unreadable, ["pull requests could not be read"], "and the row says what could not be read, so nobody is told of it");
 	assert.equal(row.command, "", "nothing is offered for removal on a destination nobody read");
+});
+
+void test("where gh answers that no remote points to a known GitHub host, the report reads no pull requests and a landed old worktree is finished", () => {
+	const mac = makeMac();
+	const wt = mac.worktree("hand-made-old-1795000000060");
+	writeFileSync(join(wt, "file.txt"), "one\nlanded\n");
+	mac.git(["commit", "-qam", "landed change"], wt);
+	mac.git(["push", "-q", "-u", "origin", "hand-made-old-1795000000060"], wt);
+	squashInto(mac, "main", "hand-made-old-1795000000060");
+	mac.runs([]);
+	mac.noGitHubRemote();
+	ageWorktree(wt, 2 * 24 * 3_600_000);
+
+	const row = mac.row(wt);
+	assert.deepEqual(row.pull_requests, [], "no GitHub remote is an answer of no pull requests, not a failed read");
+	assert.deepEqual(row.unreadable, [], "and nothing else could not be read");
+	assert.equal(row.content, "landed");
+	assert.equal(row.verdict, "DEAD", "a landed worktree there is called finished");
 });
 
 void test("a finished worktree whose path holds a space is removed by its row's command, run as a shell line", () => {
@@ -1065,6 +1091,7 @@ void test("when the Managers could not be read nothing is called finished", () =
 	const row = mac.row(wt);
 	assert.equal(row.verdict, "REVIEW", "an unreadable record is never taken for no Manager working in it");
 	assert.match(row.reason, /Managers could not be read/);
+	assert.deepEqual(row.unreadable, ["Managers could not be read"], "and the row says what could not be read, so nobody is told of it");
 	assert.equal(row.command, "");
 });
 

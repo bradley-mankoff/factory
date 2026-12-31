@@ -45,6 +45,7 @@ export type ArchonRun = {
 	codebase_name?: string;
 	working_path?: string;
 	started_at?: string;
+	adopted_from_run_id?: string;
 	completed_at?: string;
 	last_activity_at?: string;
 	/** What `workflow status --all --json` names this Run's owner as, reachable or unreachable. */

@@ -73,7 +73,22 @@ A paused, retired or below-the-floor project is left out, and so is one whose re
 not be read or whose fetch failed: nothing is removed there. Each removal is one line in
 the watchdog's log (`would have: removed ...` on record, and no news line then), a failed
 removal is one line naming its trouble and stops neither the other removals nor the look,
-and what was removed is one line in the news for each project. A failure in the Managers'
+and what was removed is one line in the news for each project. A worktree whose folder is
+gone counts as removed whatever its command answered; one still standing after its
+command is named to its Manager as finished but not removed, with `git worktree remove`
+as the way to clear it.
+
+What the daily look could not call finished is named to the Manager it belongs to
+(fac-as77.36.4): the Epic Owner while its Epic is open, else the Project Manager, in one
+line for each Manager naming each worktree, what it holds and the rule -- land work that
+is approved and get to work on the rest, and only where its Bead or Epic is already closed
+commit what is uncommitted to its branch so nothing is lost and remove the worktree. It
+is told at the earliest a day after anything last changed in the worktree and at most
+once a week for each, kept in watchdog/worktree-told.json, and a line the message program
+could not leave is not counted as told, so the next daily look tries again. A worktree in
+use, one changed within the day, and one the report could not judge -- pull requests,
+Runs, Epics or Managers unreadable -- are named to nobody, and the person hears nothing
+of any of it. A failure in the Managers'
 part is one line here and never stops the daily part, nor the daily part the look above it
 (the watchdog calls this module after its own look, and catches whatever it raises).
 """
@@ -81,8 +96,10 @@ import datetime
 import hashlib
 import json
 import os
+import shlex
 import time
 
+from factory_core import epics as epics_module
 from factory_core import managers, news
 from factory_core import runs as runs_module
 from factory_core.asks import mac_wide_limits, project_asks
@@ -117,6 +134,13 @@ SEEN_STAMP = os.path.join(FACTORY_ROOT, "watchdog", "tidying-seen.json")
 # two, which is longer than any of its commands takes.
 REPORT_TIMEOUT = 300
 REMOVAL_TIMEOUT = 120
+# How long a worktree may stand after its Manager was told of it before that Manager is told
+# of it again: at most once a week for each worktree (fac-as77.36.4).
+WEEK_FOR = 7 * 24 * 60 * 60
+# When each worktree was last named to its Manager, as {path and branch: epoch}, kept
+# between looks in watchdog/worktree-told.json. A line that could not be left is never
+# noted here, so the next daily look tries it again.
+TOLD_STAMP = os.path.join(FACTORY_ROOT, "watchdog", "worktree-told.json")
 
 
 def _idle_seconds(manager):
@@ -489,11 +513,183 @@ def _remove(command, main):
     return ""
 
 
+def _read_told():
+    """When each worktree was last named to its Manager, as {key: epoch}, kept between looks
+    in `watchdog/worktree-told.json`. A file that cannot be read counts as nothing told, so a
+    Manager may be told again rather than never."""
+    try:
+        with open(TOLD_STAMP, encoding="utf8") as handle:
+            held = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(held, dict):
+        return {}
+    return {
+        str(key): value
+        for key, value in held.items()
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+    }
+
+
+def _write_told(held):
+    """Notes when each named worktree was told of, for the next look to read."""
+    os.makedirs(os.path.dirname(TOLD_STAMP), exist_ok=True)
+    with open(TOLD_STAMP, "w", encoding="utf8") as handle:
+        handle.write(json.dumps(held, sort_keys=True) + "\n")
+
+
+def _told_key(row):
+    """One worktree's key in the told record: its path and its branch, so a new worktree
+    made where an old one stood is not taken for the old one."""
+    return f"{row.get('path') or ''}\t{row.get('branch') or ''}"
+
+
+def _holds(row):
+    """What an unfinished row's worktree holds, in the report's own facts: its uncommitted
+    work, its commits in no destination, its failed build, or else the report's reason."""
+    held = []
+    dirty = row.get("dirty")
+    if isinstance(dirty, int) and not isinstance(dirty, bool) and dirty > 0:
+        held.append("uncommitted work")
+    if row.get("content") == "unlanded":
+        destinations = row.get("destinations") or []
+        held.append(f"commits not in {','.join(destinations) if destinations else 'its destination'}")
+    run = row.get("run") if isinstance(row.get("run"), dict) else None
+    if run is not None and run.get("status") == "failed":
+        held.append(f"a failed build (Run {run.get('id') or 'unknown'})")
+    if held:
+        return " and ".join(held)
+    return str(row.get("reason") or "").strip() or "work that is not finished"
+
+
+def _manager_for(row, main, cache):
+    """Whose a worktree is, as (kind, epic id or None, given up), or None when who it belongs
+    to could not be read. The Run's Bead names it first: the Epic above that Bead, its Epic
+    Owner while that Epic is open and its Project Manager once it is closed; the work is
+    given up where the Bead or that Epic is already closed. With no Bead, the Epics on the
+    row's destinations and branch name it the same way, and a worktree belonging to no Epic
+    is its Project Manager's, not given up. `cache` holds this look's listing of every Epic
+    by branch, read on first need."""
+    run = row.get("run") if isinstance(row.get("run"), dict) else None
+    bead = str(run.get("bead") or "") if run else ""
+    if bead:
+        try:
+            records = list(epics_module.ancestor_records(main, bead))
+        except epics_module.BeadRecordUnreadable:
+            return None
+        own = records[0] if records else {}
+        epic = next((each for each in records if each.get("issue_type") == "epic"), None)
+        given_up = own.get("status") == "closed" or (epic is not None and epic.get("status") == "closed")
+        if epic is not None and epic.get("status") != "closed" and epic.get("id"):
+            return ("eo", str(epic["id"]), given_up)
+        return ("pm", None, given_up)
+    if cache["branches"] is None and not cache["failed"]:
+        try:
+            cache["branches"] = epics_module.epic_branches(main)
+        except epics_module.BeadRecordUnreadable:
+            cache["failed"] = True
+    if cache["failed"]:
+        return None
+    held = []
+    destinations = row.get("destinations") if isinstance(row.get("destinations"), list) else []
+    for branch in [*destinations, row.get("branch")]:
+        if isinstance(branch, str) and branch:
+            held.extend(cache["branches"].get(branch, []))
+    for epic_id, status in held:
+        if status != "closed":
+            return ("eo", epic_id, False)
+    return ("pm", None, bool(held))
+
+
+def _name_worktrees(candidates, repo, main, project, acting, log):
+    """Names each candidate worktree to the Manager who receives the line, one line for each
+    such Manager naming all of theirs that are due: an unfinished REVIEW row (its trouble
+    None) and a finished row still standing after its removal command (its trouble the
+    words of why). Grouping is by that Manager, not by Epic: an Epic that never had an
+    Owner receives nothing there, so its worktrees go to the Project Manager with the
+    Project Manager's own worktrees, in the one line that Manager receives. A worktree
+    told of within the week is left out. A line is counted as told only when the message
+    program left it (`managers.leave_line`'s `left`), so one that could not be left is
+    tried again at the next daily look; on record nothing is left and nothing is counted.
+    A Project Manager is told through report-pm --woken, which this script's own choice
+    to wake them makes no news of: the person hears nothing of it."""
+    told = _read_told()
+    loaded = dict(told)
+    now = time.time()
+    cache = {"branches": None, "failed": False}
+    project_manager = {"label": None}
+
+    def recipient(kind, epic_id):
+        """The (label, to_project_manager) a worktree's line goes to: its Epic Owner's label
+        when `managers.owner_of` finds that Owner on record -- the one rule tell-pm asks --
+        else its Project Manager's."""
+        if kind == "eo" and epic_id:
+            owner = managers.owner_of(main, epic_id)
+            if owner is not None:
+                return owner.label, False
+        if project_manager["label"] is None:
+            project_manager["label"] = managers.label_for(main)
+        return project_manager["label"], True
+
+    groups = {}
+    order = []
+    for row, trouble in candidates:
+        key = _told_key(row)
+        if key in told and 0 <= now - told[key] < WEEK_FOR:
+            continue
+        path = str(row.get("path") or "")
+        resolved = _manager_for(row, main, cache)
+        if resolved is None:
+            log(f"could not read who {path} belongs to, so it was not named")
+            continue
+        kind, epic_id, given_up = resolved
+        if trouble is not None:
+            segment = f"{path} is finished but was not removed ({trouble}): remove it with git worktree remove --force {shlex.quote(path)}"
+        elif given_up:
+            segment = f"{path} holds {_holds(row)}: commit any uncommitted work to its branch and remove the worktree, so nothing is lost"
+        else:
+            segment = f"{path} holds {_holds(row)}: land it where it ought to land if the work is approved, and get to work on it if it is not"
+        label, to_project_manager = recipient(kind, epic_id)
+        if kind == "eo" and to_project_manager:
+            segment = f"For Epic {epic_id}: {segment}"
+        address = label or (f"Epic {epic_id}'s Owner" if kind == "eo" else f"{project}'s Project Manager")
+        if address not in groups:
+            groups[address] = {"to_project_manager": to_project_manager, "epic": epic_id if kind == "eo" and not to_project_manager else None, "held": []}
+            order.append(address)
+        groups[address]["held"].append((row, segment))
+    for address in order:
+        group = groups[address]
+        held = group["held"]
+        line = "Worktrees to settle: " + "; ".join(segment for _row, segment in held)
+        paths = ", ".join(str(each.get("path") or "") for each, _segment in held)
+        if not acting:
+            log(f"would have: told {address} about {paths}")
+            continue
+        if group["to_project_manager"]:
+            result = managers.leave_line("report-pm", "--woken", repo, line, cwd=repo)
+        else:
+            result = managers.leave_line("tell-pm", group["epic"], line, cwd=repo)
+        if result.left:
+            for row, _segment in held:
+                told[_told_key(row)] = time.time()
+            log(f"told {address} about {paths}")
+        else:
+            log(f"could not tell {address} about {paths}: {result.trouble}")
+    kept = {key: value for key, value in told.items() if os.path.isdir(key.split("\t")[0])}
+    if acting and kept != loaded:
+        try:
+            _write_told(kept)
+        except OSError as failure:
+            log(f"could not note when worktrees were named: {failure}")
+
+
 def _daily_project(repo, acting, log, floor):
-    """One project's daily look: judges its worktrees by the report and removes each DEAD
-    row with its command. A project with no worktree past its main checkout, a paused,
+    """One project's daily look: judges its worktrees by the report, removes each DEAD row
+    with its command, and names the rest it could judge to the Managers they belong to
+    (`_name_worktrees`). A project with no worktree past its main checkout, a paused,
     retired or below-the-floor project, and one whose report could not be read or whose
-    fetch failed have nothing removed and no line here beyond a removal's own."""
+    fetch failed have nothing removed, no worktree named, and no line here beyond a
+    removal's own."""
     if not os.path.isdir(repo):
         return
     main = main_checkout(repo)
@@ -530,30 +726,59 @@ def _daily_project(repo, acting, log, floor):
         return
 
     removed = []
+    finished = []
     for row in rows:
         if not isinstance(row, dict) or row.get("verdict") != "DEAD":
             continue
         path = str(row.get("path") or "")
         command = str(row.get("command") or "")
         if not command:
-            log(f"could not remove {path}: its row gave no removal command")
+            trouble = "its row gave no removal command"
+            log(f"could not remove {path}: {trouble}")
+            if path:
+                finished.append((row, trouble))
             continue
         if not acting:
             log(f"would have: removed {path}")
             continue
         trouble = _remove(command, main)
-        # An exit code alone is not a removal: Archon's complete exits 0 with a Not found
-        # line when it holds no environment for the branch, removing nothing. A worktree
-        # still standing after its command is a failed removal, whatever it answered.
-        if not trouble and os.path.exists(path):
-            trouble = "it is still there, so the removal command removed nothing"
-        if trouble:
-            log(f"could not remove {path}: {trouble}")
-        else:
+        # The folder, not the exit code, says whether it was removed: Archon's complete
+        # exits 0 with a Not found line when it holds no environment for the branch,
+        # removing nothing, and an adopted row's git half may remove the path before its
+        # Archon half fails, which is a removal whatever Archon answered.
+        if path and not os.path.exists(path):
             log(f"removed {path}")
             removed.append(path)
+            continue
+        if not trouble:
+            trouble = "it is still there, so the removal command removed nothing"
+        log(f"could not remove {path}: {trouble}")
+        finished.append((row, trouble))
     if removed:
         news.happened(news.REMOVED, project, f"Removed finished worktrees: {', '.join(removed)}")
+
+    # What is named is told at the earliest a day after anything last changed in it, the
+    # finished-but-not-removed rows like the unfinished ones: until then a Manager may
+    # still be at work there, and a removal that failed this morning is told of tomorrow.
+    now = time.time()
+
+    def changed_long_ago(row):
+        changed = row.get("changed_at")
+        return isinstance(changed, (int, float)) and not isinstance(changed, bool) and now - changed >= DAILY_FOR
+
+    candidates = [(row, trouble) for row, trouble in finished if changed_long_ago(row)]
+    # What the daily look could not call finished, and could judge: a REVIEW row nothing
+    # went unreadable on, at least a day after anything last changed in it. A KEEP row is
+    # in use and a row that could not be judged is named to nobody, both by their verdict
+    # and their unreadable alike.
+    for row in rows:
+        if not isinstance(row, dict) or row.get("verdict") != "REVIEW" or row.get("unreadable"):
+            continue
+        if not changed_long_ago(row):
+            continue
+        candidates.append((row, None))
+    if candidates:
+        _name_worktrees(candidates, repo, main, project, acting, log)
 
 
 def _daily_worktrees(acting, log):

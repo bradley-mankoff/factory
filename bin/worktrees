@@ -20,7 +20,10 @@ it (on PATH, then $HOME/.local/bin, /opt/homebrew/bin and /usr/local/bin) so lau
 bare PATH still finds it. With no pull request the destination falls back as before: the
 Run's recorded base, then the branch's upstream, then origin's HEAD, never a hard-coded
 main. A branch used by Runs with several bases is tested against every base they
-recorded when no pull request names one.
+recorded when no pull request names one. Where gh answers that none of the repository's
+remotes point to a known GitHub host, the project has no pull requests to read, and that
+reads as none rather than as a list that could not be read (fac-as77.36.4); gh missing,
+logged out or timing out is still a failed read.
 
 Runs and their recorded bases come from `archon workflow runs --all --json`, the newest
 5000; a Run older than those is not seen, so its worktree falls back to its branch's upstream.
@@ -74,9 +77,10 @@ Verdicts, in the order they are decided:
 The watchdog's daily tidying (bin/factory_core/tidying.py, under TIDYING) removes each DEAD
 row once a day with the command its row gives, and writes one line in the news for each
 project it removed from; in a paused, retired or below-the-floor project, when git could
-not reach GitHub, and when a list could not be read, it removes nothing. The command the
-person himself types to check a worktree still asks him before removing anything
-(project-manager/worktree-check.md).
+not reach GitHub, and when a list could not be read, it removes nothing. It likewise names
+each REVIEW worktree it could judge to the Manager it belongs to, at most once a week
+(fac-as77.36.4). The command the person himself types to check a worktree still asks him
+before removing anything (project-manager/worktree-check.md).
 
 Gate (fac-cnb.3): on a status check the Project Manager may remove a DEAD worktree with
 its row's exact command, and reports what was removed, when no Epic Manager for its Epic
@@ -96,8 +100,15 @@ dead on its own either, because Archon treats it as resumable: the row names
 with proof lets the removal follow.
 
 The --json report carries each row's pull requests (number, state, base and url), its
-reason and whether the fetch succeeded. The text report prints the reason and the pull
-request numbers beside each row, ending with the exact command.
+reason and whether the fetch succeeded. A DEAD or REVIEW row it could judge also carries
+`changed_at`, the last moment anything changed in the worktree (its newest tracked or
+uncommitted file or the folder holding it, whose time a deletion changes, its HEAD
+commit, or when git made it), and `unreadable`, what could not be read when that held it
+from a verdict or from that moment; a Run row names the Bead its Run was started for.
+The daily tidying names a worktree to its Manager once a week from `changed_at` on, and
+names nobody where `unreadable` is not empty (fac-as77.36.4). The
+text report prints the reason and the pull request numbers beside each row, ending
+with the exact command.
 
 The report is mechanical, makes no model call and exits 0 whatever it finds, including
 folders that are gone, a repo with no Archon, a missing gh or a failed fetch.
@@ -121,6 +132,14 @@ try:
 except Exception:
     managers_module = None
     open_epic_branches = None
+try:
+    from factory_core.runs import pane_and_bead
+except Exception:
+    pane_and_bead = None
+try:
+    from factory_core.reads import run_bounded
+except Exception:
+    run_bounded = None
 
 RUN_LIMIT = "5000"
 # A clean worktree older than this, not in use and holding nothing its destination lacks is
@@ -302,6 +321,11 @@ def pull_requests(folder, branch, gh=None):
     except (OSError, subprocess.SubprocessError):
         return None
     if result.returncode != 0:
+        # A project whose remotes point at no known GitHub host has no pull requests to read:
+        # gh answers that in so many words, and it is an answer, where missing gh, being
+        # logged out or timing out stays a failed read (fac-as77.36.4).
+        if "known GitHub host" in (result.stderr or "") + (result.stdout or ""):
+            return []
         return None
     try:
         prs = json.loads(result.stdout or "[]")
@@ -441,17 +465,78 @@ def content_verdict(folder, ref):
 
 
 def status_counts(folder):
-    """The uncommitted entries and the ignored paths, from git's strict porcelain status,
-    which never refreshes the worktree's index on the report's behalf."""
+    """The uncommitted entries, the ignored paths and the uncommitted paths, from git's strict
+    porcelain status, which never refreshes the worktree's index on the report's behalf."""
     common = ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all",
               "--ignore-submodules=none"]
     result = git(folder, *common, "--ignored=matching")
     if result is None or result.returncode != 0:
-        return None, None, []
+        return None, None, [], []
     records = [record for record in result.stdout.split("\0") if record]
     ignored = [record[3:] for record in records if record.startswith("!! ")]
     dirty = [record for record in records if not record.startswith("!! ")]
-    return len(dirty), len(ignored), ignored
+    paths = [record[3:] for record in dirty if len(record) > 3 and record[2] == " "]
+    return len(dirty), len(ignored), ignored, paths
+
+
+def last_changed(folder, dirty_paths):
+    """When anything last changed in this worktree, as epoch seconds, or None when that moment
+    could not be read -- a git answer that never arrived is missing, never no files and no
+    commit: the newest of when git made the worktree, its HEAD commit's time, and the
+    modification times of its tracked and uncommitted files and of the folders holding them,
+    whose times a deletion changes though the deleted path itself is gone. Ignored files are
+    build output, not work changing, so they never count."""
+    if run_bounded is None:
+        return None
+
+    def git_text(*args):
+        try:
+            done = run_bounded(["git", "-C", folder, *args], cwd=folder, default_timeout=60)
+        except OSError:
+            return None
+        if done is None or done.returncode != 0:
+            return None
+        return done.stdout or ""
+
+    moments = []
+    age = worktree_age_seconds(folder)
+    if age is None:
+        return None
+    moments.append(time.time() - age)
+    committed = git_text("log", "-1", "--format=%ct", "HEAD")
+    if committed is None or not committed.strip().isdigit():
+        return None
+    moments.append(int(committed.strip()))
+    listed = git_text("ls-files", "-z")
+    if listed is None:
+        return None
+    names = [name for name in listed.split("\0") if name] + list(dirty_paths or [])
+    folders = {folder}
+    for name in names:
+        folders.add(os.path.dirname(os.path.join(folder, name)) or folder)
+        try:
+            moments.append(os.stat(os.path.join(folder, name)).st_mtime)
+        except OSError:
+            continue
+    for held in folders:
+        # Climb by isdir, not by existence alone: a tracked folder deleted whole leaves
+        # ls-files and git status naming its files, and its deletion changed the nearest
+        # folder above it that isdir can name. A folder behind a parent that may not be
+        # entered is climbed past the same way, while a folder that may not itself be
+        # read is still named when its parent may be entered, as naming and stat-ing it
+        # need entry to its parent, not reading of it. If the folder reached cannot be
+        # stat-ed, the moment is unread.
+        current = held
+        while not os.path.isdir(current):
+            above = os.path.dirname(current)
+            if above == current:
+                return None
+            current = above
+        try:
+            moments.append(os.stat(current).st_mtime)
+        except OSError:
+            return None
+    return max(moments) if moments else None
 
 
 def unpushed_count(folder):
@@ -474,16 +559,18 @@ def row_for(runs_by_path, lane_branches, entry, prs_by_branch, fetch_ok, epics, 
     # newest of the rest.
     chosen = live or (runs[0] if runs else None)
     failed = next((run for run in runs if run.get("status") == "failed"), None)
-    dirty, ignored, ignored_files = status_counts(path)
+    dirty, ignored, ignored_files, dirty_paths = status_counts(path)
     prs = prs_by_branch.get(branch) if branch else []
     prs_unreadable = prs is None
     prs = prs or []
     has_landing = factory_landing(runs)
+    bead = pane_and_bead(str(chosen.get("user_message") or ""))[1] if chosen and pane_and_bead else ""
     row = {"path": path, "branch": branch, "verdict": "REVIEW", "destinations": [],
-           "run": {"id": chosen["id"], "status": chosen.get("status")} if chosen else None,
+           "run": {"id": chosen["id"], "status": chosen.get("status"), "bead": bead} if chosen else None,
            "dirty": dirty, "ignored": ignored, "ignored_files": ignored_files,
            "unpushed": unpushed_count(path), "content": "unknown", "command": "",
-           "pull_requests": prs, "reason": "", "fetch": "ok" if fetch_ok else "failed"}
+           "pull_requests": prs, "reason": "", "fetch": "ok" if fetch_ok else "failed",
+           "changed_at": None, "unreadable": []}
 
     # A lane is where Runs land, so it has no destination of its own and no content to
     # judge: it is decided before any Run or content test.
@@ -574,6 +661,9 @@ def row_for(runs_by_path, lane_branches, entry, prs_by_branch, fetch_ok, epics, 
         unreadable.append("Managers could not be read")
     if prs_unreadable:
         unreadable.append("pull requests could not be read")
+    if dirty is None:
+        unreadable.append("status could not be read")
+    row["unreadable"] = unreadable
 
     proved = bool(prs) or has_landing
     proof_text = ""
@@ -651,11 +741,14 @@ def row_for(runs_by_path, lane_branches, entry, prs_by_branch, fetch_ok, epics, 
         else:
             row["reason"] += "; the daily tidying removes it"
         row["command"] = f"archon workflow abandon {shlex.quote(failed_id)} && {removal}" if failed_id else removal
+        row["changed_at"] = last_changed(path, dirty_paths)
         return row
-    else:
-        row["verdict"] = "REVIEW"
-        row["reason"] = "could not read the worktree's status"
 
+    if row["verdict"] == "REVIEW" and not unreadable:
+        row["changed_at"] = last_changed(path, dirty_paths)
+        if row["changed_at"] is None:
+            unreadable.append("last change could not be read")
+            row["unreadable"] = unreadable
     if failed_id and not row["command"]:
         row["command"] = f"archon workflow abandon {shlex.quote(failed_id)}"
     if not fetch_ok and row["reason"]:

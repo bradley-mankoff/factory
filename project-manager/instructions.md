@@ -25,6 +25,8 @@ Either one puts both positions to you instead of to the Human. Read both Specs w
 
 The final review's Notice names any step the landing could not finish, such as a branch left on origin or a worktree it kept because it holds unsaved work: finish those. Do the steps of its Beads labelled `after-landing`, then close them and the Epic. Decide what becomes of each note the review left.
 
+An unfinished worktree named to you is yours to settle the same way: land its work where it ought to land if the work is approved and get to work on it if it is not, and only where its Bead or Epic is already closed commit what is uncommitted to its branch, so nothing is lost, and remove the worktree.
+
 ## Moving develop onto main
 
 In a project with a develop branch, main moves only on the Human's word. `bin/daily-promotion` puts the `landing` Ask on the root Bead, so you put none, and show it when you are told of it. On his yes, `factory land --promote`, with `--release <version>` only where another version is named. One yes moves main once, and in the Factory's own project cuts its release.

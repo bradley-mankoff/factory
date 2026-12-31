@@ -3,10 +3,10 @@
  * brought back in its pane, a Run nobody heard end is told of, and everything else is left alone.
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -2142,6 +2142,66 @@ void test("a removal that failed is one line in the watchdog's log and stops nei
 	);
 });
 
+/** A project with an origin and no pull requests, as `landedWorktree`'s projects are. */
+const originProject = (mac: Home, beads?: Array<{ id: string; issue_type?: string; status?: string; parent?: string; labels?: Array<string> }>, options: { state?: string; priority?: number } = {}): string => {
+	const folder = mac.project("app", { beads, ...options });
+	mac.origin("app", ["main"]);
+	mac.git(folder, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+	noPullRequests(mac);
+
+	return folder;
+};
+
+/** Ages every file and folder in a worktree to two days ago, by its own modification time, as a checkout two days old would stand. */
+const ageFiles = (wt: string): void => {
+	const then = new Date(Date.now() - 2 * 24 * 3_600_000);
+
+	const ageTree = (folder: string): void => {
+		for (const entry of readdirSync(folder, { withFileTypes: true })) {
+			const path = join(folder, entry.name);
+
+			if (entry.isDirectory()) {ageTree(path);} else {utimesSync(path, then, then);}
+		}
+
+		utimesSync(folder, then, then);
+	};
+
+	ageTree(wt);
+};
+
+/** Adds a linked worktree holding one commit that is in no destination and one uncommitted file, aged two days unless `aged` is false: its commit is dated two days ago and its files are aged with it. */
+const addUnfinishedWorktree = (mac: Home, folder: string, branch: string, wtName: string, aged = true): string => {
+	const wt = join(mac.home, "projects", wtName);
+	mac.git(folder, "worktree", "add", "-q", "-b", branch, wt);
+	writeFileSync(join(wt, "file.txt"), `one\nunfinished on ${branch}\n`);
+	mkdirSync(join(wt, "docs", "old"), { recursive: true });
+	writeFileSync(join(wt, "docs", "old", "a.md"), "tracked in a folder\n");
+	const past = new Date(Date.now() - 2 * 24 * 3_600_000).toISOString();
+	execFileSync("git", ["-C", wt, "add", "-A"], { env: mac.env });
+	execFileSync("git", ["-C", wt, "commit", "-qm", "change"], { env: aged ? { ...mac.env, GIT_AUTHOR_DATE: past, GIT_COMMITTER_DATE: past } : mac.env });
+	mac.git(wt, "push", "-q", "-u", "origin", branch);
+	writeFileSync(join(wt, "notes.txt"), "not committed\n");
+
+	if (aged) {ageFiles(wt);}
+
+	return wt;
+};
+
+/** Records a Manager standing idle in a folder, so a line left for it is left in its Notice file at once. */
+const standingManager = (mac: Home, label: string, role: string, folder: string, epic?: string, branch?: string): void => {
+	const session = join(mac.home, `${label}.jsonl`);
+	const recorded: Parameters<Home["manager"]>[1] = { role, folder, pane: `pane-${label}`, state: "idle", session };
+
+	writeFileSync(session, "{}\n");
+
+	if (epic) {recorded.epic = epic; recorded.branch = branch;}
+
+	mac.manager(label, recorded);
+};
+
+/** Makes the daily worktree look due again, as a day passing does. */
+const dailyAgain = (mac: Home): void => {writeFileSync(join(mac.factory, "watchdog", "daily-worktrees.json"), `${JSON.stringify({ last: Date.now() / 1000 - 2 * 86_400 })}\n`);};
+
 void test("a DEAD row whose Archon holds no environment is not reported removed, though Archon exits 0: the worktree stays, one line says the removal failed, and no news is left", async () => {
 	const mac = factoryHome();
 	mac.profile("WATCHDOG=off\nTIDYING=on\n");
@@ -2158,4 +2218,359 @@ void test("a DEAD row whose Archon holds no environment is not reported removed,
 	assert.ok((failedLines[0] ?? "").includes(wt), "and it names the worktree");
 	assert.equal(lines.some((line) => line.includes(`removed ${wt}`) && !line.includes("could not remove")), false, "no line says it was removed");
 	assert.deepEqual(newsOf(mac).filter((line) => /Removed finished/.test(line.text ?? "")), [], "and no news line says so either");
+});
+
+void test("a worktree with uncommitted work left by a build whose Epic is open is named to its Epic Owner in one look, with what it holds and the rule", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+
+	const folder = originProject(mac, [
+		{ id: "app-1", issue_type: "epic", status: "open", labels: ["epic-branch:app-1-work"] },
+		{ id: "app-1.1", issue_type: "task", status: "in_progress", parent: "app-1" },
+	]);
+
+	mac.git(folder, "branch", "app-1-work", "main");
+	mac.git(folder, "push", "-q", "origin", "app-1-work");
+
+	const wt = addUnfinishedWorktree(mac, folder, "build-1", "build-1");
+	mac.runs([{ id: "run-1", status: "failed", working_path: wt, user_message: "em-app-app-1 · app-1.1", metadata: { dispatch: { base_branch: "app-1-work" } } }]);
+	standingManager(mac, "eo-app-app-1", "eo", folder, "app-1", "app-1-work");
+	standingManager(mac, "pm-app", "pm", folder);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	const told = noticesOf(mac, "eo-app-app-1");
+	assert.equal(told.trim().split("\n").length, 1, "one line for the Epic Owner");
+	assert.match(told, new RegExp(wt), "the line names the worktree");
+	assert.match(told, /uncommitted work/, "and what it holds");
+	assert.match(told, /commits not in app-1-work/, "including its commits not landed");
+	assert.match(told, /a failed build \(Run run-1\)/, "including its failed build");
+	assert.match(told, /land it where it ought to land if the work is approved, and get to work on it if it is not/, "and the rule");
+	assert.equal(noticesOf(mac, "pm-app"), "", "the Project Manager is told nothing while the Epic is open");
+	assert.deepEqual(newsOf(mac), [], "and the person hears nothing of it, in the news either");
+});
+
+void test("a worktree whose Epic is closed is named to the Project Manager, to commit what is uncommitted to its branch and remove it", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+
+	const folder = originProject(mac, [
+		{ id: "app-1", issue_type: "epic", status: "closed", labels: ["epic-branch:app-1-work"] },
+		{ id: "app-1.1", issue_type: "task", status: "closed", parent: "app-1" },
+	]);
+
+	mac.git(folder, "branch", "app-1-work", "main");
+	mac.git(folder, "push", "-q", "origin", "app-1-work");
+
+	const wt = addUnfinishedWorktree(mac, folder, "build-2", "build-2");
+	mac.runs([{ id: "run-2", status: "failed", working_path: wt, user_message: "em-app-app-1 · app-1.1", metadata: { dispatch: { base_branch: "app-1-work" } } }]);
+	standingManager(mac, "eo-app-app-1", "eo", folder, "app-1", "app-1-work");
+	standingManager(mac, "pm-app", "pm", folder);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	const told = noticesOf(mac, "pm-app");
+	assert.equal(told.trim().split("\n").length, 1, "one line for the Project Manager");
+	assert.match(told, new RegExp(wt), "the line names the worktree");
+	assert.match(told, /uncommitted work/, "and what it holds");
+	assert.match(told, /commits not in app-1-work/, "including its commits not landed");
+	assert.match(told, /commit any uncommitted work to its branch and remove the worktree, so nothing is lost/, "and how closed work is given up");
+	assert.equal(noticesOf(mac, "eo-app-app-1"), "", "the closed Epic's Owner is told nothing");
+	assert.deepEqual(newsOf(mac), [], "and the person hears nothing of it, in the news either");
+});
+
+void test("a worktree belonging to no Epic is named to the Project Manager, to land approved work and get to work on the rest", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	const folder = originProject(mac);
+	const wt = addUnfinishedWorktree(mac, folder, "hand-1", "hand-1");
+	standingManager(mac, "pm-app", "pm", folder);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	const told = noticesOf(mac, "pm-app");
+	assert.equal(told.trim().split("\n").length, 1, "one line for the Project Manager");
+	assert.match(told, new RegExp(wt), "the line names the worktree");
+	assert.match(told, /land it where it ought to land if the work is approved, and get to work on it if it is not/, "and the rule");
+	assert.doesNotMatch(told, /commit any uncommitted work/, "work belonging to no closed Bead or Epic is not given up");
+	assert.deepEqual(newsOf(mac), [], "and the person hears nothing of it, in the news either");
+});
+
+void test("a worktree with no Run whose destination is an open Epic's branch is named to its Epic Owner", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+
+	const folder = originProject(mac, [
+		{ id: "app-1", issue_type: "epic", status: "open", labels: ["epic-branch:app-1-work"] },
+	]);
+
+	mac.git(folder, "branch", "app-1-work", "main");
+	mac.git(folder, "push", "-q", "origin", "app-1-work");
+
+	const wt = addUnfinishedWorktree(mac, folder, "build-9", "build-9");
+	rmSync(join(dirname(mac.home), "bin", "gh"), { force: true });
+	putProgram(join(dirname(mac.home), "bin", "gh"), "#!/bin/sh\necho '[{\"number\":9,\"state\":\"OPEN\",\"baseRefName\":\"app-1-work\",\"url\":\"\"}]'\n");
+	standingManager(mac, "eo-app-app-1", "eo", folder, "app-1", "app-1-work");
+	standingManager(mac, "pm-app", "pm", folder);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	const told = noticesOf(mac, "eo-app-app-1");
+	assert.equal(told.trim().split("\n").length, 1, "one line for the Epic Owner");
+	assert.match(told, new RegExp(wt), "the line names the worktree");
+	assert.equal(noticesOf(mac, "pm-app"), "", "the Project Manager is told nothing while the Epic is open");
+});
+
+void test("two unfinished worktrees of one Manager come in one line", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	const folder = originProject(mac);
+	const first = addUnfinishedWorktree(mac, folder, "hand-2", "hand-2");
+	const second = addUnfinishedWorktree(mac, folder, "hand-3", "hand-3");
+	standingManager(mac, "pm-app", "pm", folder);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	const told = noticesOf(mac, "pm-app");
+	assert.equal(told.trim().split("\n").length, 1, "both worktrees in one line");
+	assert.match(told, new RegExp(first), "naming the first");
+	assert.match(told, new RegExp(second), "and the second");
+});
+
+void test("worktrees of two ownerless open Epics and one of no Epic come to their Project Manager in one line", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+
+	const folder = originProject(mac, [
+		{ id: "app-1", issue_type: "epic", status: "open", labels: ["epic-branch:app-1-work"] },
+		{ id: "app-1.1", issue_type: "task", status: "in_progress", parent: "app-1" },
+		{ id: "app-2", issue_type: "epic", status: "open", labels: ["epic-branch:app-2-work"] },
+		{ id: "app-2.1", issue_type: "task", status: "in_progress", parent: "app-2" },
+	]);
+
+	const first = addUnfinishedWorktree(mac, folder, "build-a", "build-a");
+	const second = addUnfinishedWorktree(mac, folder, "build-b", "build-b");
+	const third = addUnfinishedWorktree(mac, folder, "hand-10", "hand-10");
+	mac.runs([
+		{ id: "run-a", status: "failed", working_path: first, user_message: "em-app-app-1 · app-1.1", metadata: { dispatch: { base_branch: "app-1-work" } } },
+		{ id: "run-b", status: "failed", working_path: second, user_message: "em-app-app-2 · app-2.1", metadata: { dispatch: { base_branch: "app-2-work" } } },
+	]);
+	standingManager(mac, "pm-app", "pm", folder);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	const told = noticesOf(mac, "pm-app");
+	assert.equal(told.trim().split("\n").length, 1, "one line for the Manager who receives them all");
+	assert.match(told, /For Epic app-1:/, "naming the first Epic it was for");
+	assert.match(told, /For Epic app-2:/, "and the second");
+	assert.match(told, new RegExp(first), "naming the first worktree");
+	assert.match(told, new RegExp(second), "and the second");
+	assert.match(told, new RegExp(third), "and the one belonging to no Epic");
+	assert.deepEqual(newsOf(mac), [], "and the person hears nothing of it, in the news either");
+});
+
+void test("an unfinished worktree is named once, not the next day, and again after a week when the remembered time is set back", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	const folder = originProject(mac);
+	const wt = addUnfinishedWorktree(mac, folder, "hand-4", "hand-4");
+	standingManager(mac, "pm-app", "pm", folder);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(noticesOf(mac, "pm-app").trim().split("\n").length, 1, "named at the first daily look");
+	assert.equal(reportRuns(mac), 1);
+
+	dailyAgain(mac);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(reportRuns(mac), 2, "the next daily look judges again");
+	assert.equal(noticesOf(mac, "pm-app").trim().split("\n").length, 1, "but names nothing the next day");
+
+	const toldStamp = join(mac.factory, "watchdog", "worktree-told.json");
+	const held = promised<Record<string, number>>(readFileSync(toldStamp, "utf8"));
+	writeFileSync(toldStamp, `${JSON.stringify(Object.fromEntries(Object.entries(held).map(([key]) => [key, Date.now() / 1000 - 8 * 86_400])))}`);
+	dailyAgain(mac);
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(noticesOf(mac, "pm-app").trim().split("\n").length, 2, "named again once more than a week has passed");
+	assert.match(noticesOf(mac, "pm-app").trim().split("\n").at(-1) ?? "", new RegExp(wt));
+});
+
+void test("no line comes for a worktree in which something changed less than a day ago", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	const folder = originProject(mac);
+	const wt = addUnfinishedWorktree(mac, folder, "hand-5", "hand-5", false);
+	standingManager(mac, "pm-app", "pm", folder);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(existsSync(wt), "the worktree stands");
+	assert.equal(noticesOf(mac, "pm-app"), "", "its Manager is still at work on it, so nobody is told");
+});
+
+void test("no line comes for a worktree in which a tracked file was deleted less than a day ago", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	const folder = originProject(mac);
+	const wt = addUnfinishedWorktree(mac, folder, "hand-11", "hand-11");
+	rmSync(join(wt, "file.txt"));
+	standingManager(mac, "pm-app", "pm", folder);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(existsSync(wt), "the worktree stands");
+	assert.equal(noticesOf(mac, "pm-app"), "", "deleting a tracked file is a change there, so its Manager is still at work on it");
+});
+
+void test("a worktree whose tracked folder was deleted two days ago is named to its Manager", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	const folder = originProject(mac);
+	const wt = addUnfinishedWorktree(mac, folder, "hand-12", "hand-12");
+	rmSync(join(wt, "docs", "old"), { recursive: true });
+	ageFiles(wt);
+	standingManager(mac, "pm-app", "pm", folder);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	const told = noticesOf(mac, "pm-app");
+	assert.equal(told.trim().split("\n").length, 1, "one line for the Project Manager");
+	assert.match(told, new RegExp(wt), "naming the worktree whose folder is gone");
+});
+
+void test("no line comes for a worktree whose tracked folder was deleted less than a day ago", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	const folder = originProject(mac);
+	const wt = addUnfinishedWorktree(mac, folder, "hand-13", "hand-13");
+	rmSync(join(wt, "docs", "old"), { recursive: true });
+	standingManager(mac, "pm-app", "pm", folder);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(existsSync(wt), "the worktree stands");
+	assert.equal(noticesOf(mac, "pm-app"), "", "deleting a tracked folder is a change there, so its Manager is still at work on it");
+});
+
+void test("no line comes for a worktree that is in use", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	const folder = originProject(mac);
+	const wt = addUnfinishedWorktree(mac, folder, "hand-6", "hand-6");
+	mac.runs([{ id: "run-live", status: "running", working_path: wt, user_message: "em-app-app-1 · app-1.1", metadata: { dispatch: { base_branch: "main" } } }]);
+	standingManager(mac, "pm-app", "pm", folder);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(existsSync(wt), "the worktree stands");
+	assert.equal(noticesOf(mac, "pm-app"), "", "a going Run holds it, so nobody is told");
+});
+
+void test("no line comes for an unfinished worktree in a paused, retired or below-the-floor project", async () => {
+	for (const [why, profile, options] of [
+		["paused", "WATCHDOG=off\nTIDYING=on\n", { state: "paused" }],
+		["retired", "WATCHDOG=off\nTIDYING=on\n", { state: "retired" }],
+		["below the priority floor", "WATCHDOG=off\nTIDYING=on\nPRIORITY_FLOOR=P1\n", { priority: 4 }],
+	] as const) {
+		const mac = factoryHome();
+		mac.profile(profile);
+		const folder = originProject(mac, undefined, options);
+		const wt = addUnfinishedWorktree(mac, folder, "hand-7", "hand-7");
+		standingManager(mac, "pm-app", "pm", folder);
+
+		assert.equal(mac.run("watchdog").status, 0, why);
+		assert.ok(existsSync(wt), why);
+		assert.equal(noticesOf(mac, "pm-app"), "", why);
+	}
+});
+
+void test("a line that could not be left is not counted as told, and is tried again the next day", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	const folder = originProject(mac);
+	const wt = addUnfinishedWorktree(mac, folder, "hand-8", "hand-8");
+	standingManager(mac, "pm-app", "pm", folder);
+	// While the notices folder is a file, the message program cannot write its line and fails.
+	const noticesPath = join(mac.factory, "notices");
+	writeFileSync(noticesPath, "not a folder\n");
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(existsSync(wt), "the worktree stands");
+	const toldStamp = join(mac.factory, "watchdog", "worktree-told.json");
+	const held = existsSync(toldStamp) ? promised<Record<string, number>>(readFileSync(toldStamp, "utf8")) : {};
+	assert.equal(Object.keys(held).some((key) => key.startsWith(wt)), false, "the failed line is not counted as told");
+
+	rmSync(noticesPath);
+	mkdirSync(noticesPath, { recursive: true });
+	dailyAgain(mac);
+	assert.equal(mac.run("watchdog").status, 0);
+	const told = noticesOf(mac, "pm-app");
+	assert.equal(told.trim().split("\n").length, 1, "tried again the next day, and left then");
+	assert.match(told, new RegExp(wt));
+});
+
+void test("a worktree the report could not judge is named to nobody, one look each for unreadable pull requests, Runs and Epics", async () => {
+	for (const why of ["pull requests", "Runs", "Epics"] as const) {
+		const mac = factoryHome();
+		mac.profile("WATCHDOG=off\nTIDYING=on\n");
+		const folder = originProject(mac);
+		const wt = addUnfinishedWorktree(mac, folder, "hand-9", "hand-9");
+		standingManager(mac, "pm-app", "pm", folder);
+
+		if (why === "pull requests") {
+			rmSync(join(dirname(mac.home), "bin", "gh"), { force: true });
+			putProgram(join(dirname(mac.home), "bin", "gh"), "#!/bin/sh\necho 'gh: authentication required' >&2\nexit 1\n");
+		} else if (why === "Runs") {
+			mac.stand("archon-broken", "");
+		} else {
+			writeFileSync(join(folder, ".beads", "broken"), "");
+		}
+
+		assert.equal(mac.run("watchdog").status, 0, why);
+		assert.ok(existsSync(wt), why);
+		assert.equal(noticesOf(mac, "pm-app"), "", `an unreadable list of ${why} says nothing about the work, so nobody is told`);
+	}
+});
+
+void test("a finished worktree still standing after its removal command is named to its Manager as finished but not removed, with git worktree remove as the way", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	// An aged, clean archon/ worktree whose work was squashed into main, with no Archon
+	// environment: its removal command answers Not found and removes nothing.
+	const folder = originProject(mac);
+	const wt = addUnfinishedWorktree(mac, folder, "archon/task-old-10", "archon-task-old-10");
+	rmSync(join(wt, "notes.txt"));
+	mac.git(folder, "merge", "-q", "--squash", "archon/task-old-10");
+	mac.git(folder, "commit", "-qm", "squash archon/task-old-10");
+	mac.git(folder, "push", "-q", "origin", "main");
+	ageFiles(wt);
+	standingManager(mac, "pm-app", "pm", folder);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(existsSync(wt), "the worktree is still there, so nothing was removed");
+	const told = noticesOf(mac, "pm-app");
+	assert.equal(told.trim().split("\n").length, 1, "one line for the Project Manager");
+	assert.match(told, new RegExp(wt), "naming the worktree");
+	assert.match(told, /finished but was not removed/, "as finished but not removed");
+	assert.match(told, new RegExp(`git worktree remove --force ${wt}`), "with git worktree remove as the way to clear it");
+	assert.deepEqual(newsOf(mac), [], "and the person hears nothing of it, in the news either");
+});
+
+void test("no line comes for a finished worktree whose removal failed today, until a day after anything last changed in it", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	const { folder, wt } = landedWorktree(mac, "archon/task-old-14", "archon-task-old-14");
+	standingManager(mac, "pm-app", "pm", folder);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(existsSync(wt), "the worktree is still there, so nothing was removed");
+	assert.match(watchdogLog(mac), /could not remove/, "its removal was tried today");
+	assert.equal(noticesOf(mac, "pm-app"), "", "but its Manager is told nothing until a day after it last changed");
+});
+
+void test("a finished worktree whose folder is gone counts as removed, whatever its removal command answered", async () => {
+	const mac = factoryHome();
+	mac.profile("WATCHDOG=off\nTIDYING=on\n");
+	const setup = landedWorktree(mac, "factory-build-old-11", "factory-build-old-11", { completed: true });
+	// An adopted Run's row removes the path with git first and closes its record with
+	// Archon after; refusing every complete call fails the command after the path has gone.
+	mac.runs([{ id: "run-old-11", status: "completed", working_path: setup.wt, adopted_from_run_id: "run-old-10", metadata: { dispatch: { base_branch: "main" } } }]);
+	mac.stand("archon-broken-args", "complete --force");
+	standingManager(mac, "pm-app", "pm", setup.folder);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(existsSync(setup.wt), false, "the folder is gone");
+	const lines = watchdogLog(mac).trim().split("\n").filter(Boolean);
+	assert.ok(lines.some((line) => line.includes(`removed ${setup.wt}`)), "the removal is logged as removed");
+	assert.deepEqual(lines.filter((line) => line.includes("could not remove")), [], "and no line says it could not be removed");
+	assert.deepEqual(newsOf(mac).filter((line) => line.project === "app").map((line) => line.text), [`Removed finished worktrees: ${setup.wt}`], "and the news says so");
+	assert.equal(noticesOf(mac, "pm-app"), "", "and its Manager is told nothing");
 });

@@ -321,7 +321,9 @@ def folder_for_label(label, folder):
 def owner_of(repo, epic):
     """The Epic Owner of an Epic as it was last known, running or stopped, or None when this
     Mac has no record of one: a rejected gate goes to the Owner also when it is closed and
-    its Epic is open, and only an Epic that never had an Owner goes elsewhere."""
+    its Epic is open, and only an Epic that never had an Owner goes elsewhere. The one rule
+    bin/tell-pm and the watchdog's tidying ask, so an open Epic's line goes to its Owner when
+    it has one and to its Project Manager when it never had one, in both places alike."""
     label = label_for(repo, epic, "eo")
     return last_known(label) if label else None
 
@@ -507,8 +509,9 @@ def why_it_waits(manager, never_ran=False, allow_in_run=False, woken=False):
     on a new conversation. `never_ran` says the Manager has no record on this Mac.
 
     `woken` says the caller has already chosen to open this Manager -- bin/tell-pm --woken, from
-    bin/report-pm --woken (factory wake) and from factory answer carrying the person's own words
-    about that very project -- so the GM, a paused or retired project and the priority floor do
+    bin/report-pm --woken (factory wake, and the watchdog's daily tidying naming an unfinished
+    worktree) and from factory answer carrying the person's own words about that very project --
+    so the GM, a paused or retired project and the priority floor do
     not hold it, as a project below the floor moves when the Human names it. What no choosing
     can open still waits: an Epic Manager that never ran, a folder that is gone, and a sender
     inside a Run."""

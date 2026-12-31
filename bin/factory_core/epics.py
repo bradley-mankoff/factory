@@ -349,31 +349,37 @@ def epics_carried(main):
     return carried
 
 
-def _open_epics(repo):
-    """Every open Epic in a project, as bd lists them.
-
-    Raises BeadRecordUnreadable when bd could not list them, so that no caller takes an
-    unread list for no Epics.
-    """
-    listed = bd_json("-C", repo, "list", "--type", "epic", "--status", "open,in_progress,blocked,deferred", "--json", "--limit", "0")
+def _epic_branches(repo, arguments):
+    """Every Epic bd lists with `arguments`, by the branch each one's label names, as
+    (id, status) pairs in bd's order. Raises BeadRecordUnreadable when bd could not list
+    them, so that no caller takes an unread list for no Epics."""
+    listed = bd_json("-C", repo, "list", "--type", "epic", *arguments, "--json", "--limit", "0")
     if not isinstance(listed, list):
         raise BeadRecordUnreadable("bd could not list this project's Epics")
-    return listed
+    branches = {}
+    for bead in listed:
+        if not isinstance(bead, dict) or not bead.get("id"):
+            continue
+        branch = epic_branch_of(bead)
+        if branch:
+            branches.setdefault(branch, []).append((str(bead["id"]), str(bead.get("status") or "")))
+    return branches
 
 
 def open_epic_branches(repo):
     """The open Epics by the branch each one's label names, in bd's order.
 
-    Raises BeadRecordUnreadable when bd could not list them, as `_open_epics` does.
+    Raises BeadRecordUnreadable when bd could not list them, as `_epic_branches` does.
     """
-    branches = {}
-    for bead in _open_epics(repo):
-        if not isinstance(bead, dict) or not bead.get("id"):
-            continue
-        branch = epic_branch_of(bead)
-        if branch:
-            branches.setdefault(branch, []).append(str(bead["id"]))
-    return branches
+    held = _epic_branches(repo, ("--status", "open,in_progress,blocked,deferred"))
+    return {branch: [epic for epic, _status in epics] for branch, epics in held.items()}
+
+
+def epic_branches(repo):
+    """Every Epic by the branch each one's label names, open ones and closed ones alike, as
+    (id, status) pairs in bd's order, so a caller can tell an Epic that is closed from one
+    that never stood on a branch. Raises BeadRecordUnreadable when bd could not list them."""
+    return _epic_branches(repo, ("--all",))
 
 
 def open_epics_on(repo, branch):
