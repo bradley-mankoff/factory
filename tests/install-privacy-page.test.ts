@@ -171,6 +171,36 @@ void test("the page names agy's conversation folders and the assistant door's ke
 	assert.ok(recorded.includes("~/.local/share/factory/assistant-messages.jsonl"), "what is recorded names where assistant-door messages are kept");
 });
 
+void test("the short answer at the top names OpenCode Go", () => {
+	const shortest = section(page(), "## The shortest true answer", "## What starts at login");
+	assert.ok(shortest.includes("OpenCode Go"), "the short answer names OpenCode Go");
+});
+
+void test("what leaves this Mac names git ls-remote, sharkdp/fd and BurntSushi/ripgrep", () => {
+	const leaves = section(page(), "## What leaves this Mac, and when", "## What is recorded, and where");
+
+	for (const name of ["git ls-remote", "sharkdp/fd", "BurntSushi/ripgrep"]) {
+		assert.ok(leaves.includes(name), `what leaves this Mac names ${name}`);
+	}
+});
+
+void test("what is recorded names bd-capture.log", () => {
+	const recorded = section(page(), "## What is recorded, and where", "### Whether you are at the Mac");
+	assert.ok(recorded.includes("bd-capture.log"), "what is recorded names bd-capture.log");
+});
+
+void test("~/.gemini/antigravity-cli/settings.json stands in a bullet that names no other path in what install changes outside the Factory's folders", () => {
+	const outside = section(page(), "## What install changes outside the Factory's own folders", "## Turning things off");
+	const bullets = outside.split("\n").filter((line) => line.startsWith("- "));
+	const matching = bullets.filter((line) => line.includes("~/.gemini/antigravity-cli/settings.json"));
+
+	assert.ok(matching.length > 0, "what install changes outside the Factory's folders names ~/.gemini/antigravity-cli/settings.json");
+
+	for (const bullet of matching) {
+		assert.strictEqual(bullet.split("~/").length - 1, 1, "the bullet naming ~/.gemini/antigravity-cli/settings.json names no other path");
+	}
+});
+
 void test("the README's install part and the setup guide's add-ons step link to the page, and the file it leads to exists", () => {
 	page();
 
