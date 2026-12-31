@@ -222,10 +222,12 @@ def land_main_checkout():
     return main_checkout(top.stdout.strip())
 
 
-# What bin/land exits with where the commits do not apply cleanly, and where the check ran
-# on the joined tree and failed.
+# What bin/land exits with where the commits do not apply cleanly, where the check ran
+# on the joined tree and failed, and where a push's destination could not be read back
+# from origin, so whether the work reached the branch could not be checked.
 LAND_CLASH_STATUS = 76
 LAND_CHECK_FAILED_STATUS = 77
+LAND_COULD_NOT_BE_CHECKED_STATUS = 78
 
 
 class Landing(NamedTuple):
@@ -258,9 +260,10 @@ def run_bin_land(worktree, base, arguments, extra=(), title=""):
     left a check's whole output there (`squash-check-output`, which every landing's
     check leaves) keeps that folder standing, at the path the refusal
     names, for the caller to read the failure from (fac-as77.67.2). This returns a
-    Landing: that line — the merged pull request or the squash — and the
-    steps bin/land itself left after the landing (the merged branch left on origin
-    when deleting it was refused, in bin/land's own sentence with git's reason).
+    Landing: that line — the merged pull request or the squash, and on a refusal the
+    refused line bin/land left — and the steps bin/land itself left after the landing
+    (the merged branch left on origin when deleting it was refused, in bin/land's own
+    sentence with git's reason).
     Its output is passed through to this
     command's own, so a caller reads the landing as bin/land told it.
     The note is the wording a Run's Bead record and an
@@ -347,7 +350,12 @@ def run_bin_land(worktree, base, arguments, extra=(), title=""):
                 left_steps.append(sentence[:1].lower() + sentence[1:])
         if done.returncode != 0:
             refused = True
-            return Landing(done.returncode, "", [], landing_artifacts_dir)
+            return Landing(
+                done.returncode,
+                first_line(os.path.join(landing_artifacts_dir, "landing")),
+                [],
+                landing_artifacts_dir,
+            )
         try:
             with open(os.path.join(landing_artifacts_dir, "landing")) as note:
                 return Landing(0, note.read().strip(), left_steps, landing_artifacts_dir)
@@ -770,6 +778,11 @@ def land_epic(epic, onto=None):
                 "its approval unused, and nothing was landed"
             )
             return
+        if landing.status == LAND_COULD_NOT_BE_CHECKED_STATUS:
+            # bin/land could not prove whether its push arrived, and has already said
+            # so in its own sentence above: this command adding that nothing was
+            # landed would say what neither knows (fac-as77.177.2).
+            sys.exit(1)
         sys.exit(f"factory: bin/land refused to land {epic}'s branch {branch} on {target}, so nothing was landed")
     # The landing happened, so every step below runs even when an earlier one fails: a
     # failure is named in the last line as a step left for the Manager that started the review, and never
