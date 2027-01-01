@@ -87,12 +87,11 @@ void test("the Managers' agent settings turn pi's background cache warming off",
 	assert.equal(settings.cacheWarming, "off");
 });
 
-void test("the Run folder's shipped settings carry the 5.6 Claude models' thinking levels and no 5.5 model", () => {
+void test("the Run folder's shipped settings carry exactly the 5.6 Claude models' and DeepSeek's thinking levels and no other model", () => {
 	const settings = settingsOf("pi-agent/settings.json");
 	assert.deepEqual(settings.modelThinkingLevels, {
 		"claude-bridge/claude-opus-5-6": "high",
 		"opencode-go/deepseek-v4.1-flash": "max",
-		"opencode-go/muse-spark-1.3-contributor": "xhigh",
 		"claude-bridge/claude-sonnet-5-6": "high",
 	});
 });
