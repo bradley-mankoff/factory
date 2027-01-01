@@ -223,8 +223,9 @@ def land_main_checkout():
 
 
 # What bin/land exits with where the commits do not apply cleanly, where the check ran
-# on the joined tree and failed, and where a push's destination could not be read back
-# from origin, so whether the work reached the branch could not be checked.
+# on the joined tree and failed, and where either a push's destination could not be
+# read back from origin or a pull request's merge could not be checked at its commit,
+# so whether the work landed could not be checked.
 LAND_CLASH_STATUS = 76
 LAND_CHECK_FAILED_STATUS = 77
 LAND_COULD_NOT_BE_CHECKED_STATUS = 78
@@ -779,9 +780,10 @@ def land_epic(epic, onto=None):
             )
             return
         if landing.status == LAND_COULD_NOT_BE_CHECKED_STATUS:
-            # bin/land could not prove whether its push arrived, and has already said
-            # so in its own sentence above: this command adding that nothing was
-            # landed would say what neither knows (fac-as77.177.2).
+            # bin/land could not prove whether its push arrived or its pull
+            # request merged, and has already said so in its own sentence above:
+            # this command adding that nothing was landed would say what neither
+            # knows (fac-as77.177.2, fac-as77.177.3).
             sys.exit(1)
         sys.exit(f"factory: bin/land refused to land {epic}'s branch {branch} on {target}, so nothing was landed")
     # The landing happened, so every step below runs even when an earlier one fails: a

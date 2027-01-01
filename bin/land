@@ -23,6 +23,13 @@
 #                 to name the worktree's HEAD (GitHub serving the previous head for a
 #                 short while after a force-push)
 #                 and refuses when the two are still apart once the wait passes.
+#                 A merge whose answer was lost after GitHub carried it out is asked
+#                 back: whether that pull request is merged at this commit decides
+#                 it, and where GitHub cannot be asked the refusal says it could not
+#                 be checked (exit 78, below), never that nothing landed
+#                 (fac-as77.177.3). A push of the branch that fails, and a pull
+#                 request that cannot be opened, refuse carrying the reason git or
+#                 gh gave.
 #   squash        squash the Run's commits onto the base branch, run the check again on
 #                 that tree and push the branch — unless this Run already passed that
 #                 tree with that check command, in which case it skips the check and
@@ -147,8 +154,9 @@
 #
 # Three refusals have a status of their own: 76 where the commits do not apply cleanly and
 # 77 where the check ran on the joined tree and failed, for `factory land` to start the
-# resolver by; and 78 where a push's destination could not be read back from origin, for
-# `factory land` to add no sentence claiming nothing landed. Beside a 77 the note
+# resolver by; and 78 where a push's destination could not be read back from origin
+# or a pull request's merge could not be checked at this commit, for `factory land`
+# to add no sentence claiming nothing landed. Beside a 77 the note
 # `failed-check-base` names the base commit that was joined.
 # Whether the two sides pass alone is asked there, after this landing has left its queue,
 # so a Bead's landing that fails its check runs no other (fac-as77.92.3).
@@ -196,6 +204,15 @@ refuse() {
 	note landing "refused to land: $*"
 	exit "$refusal_status"
 }
+# A landing takes away the notes an earlier landing left about how it ended — `landing`,
+# and `landed` where it happened -- as soon as it starts. A gate's hold leaves exactly
+# those notes ("..., which the gate decides"), and a landing that dies without writing
+# its own would leave bin/finish reading that hold as this landing's ending, saying the
+# gate still decides after the Human's yes (fac-as77.177.3). The `held` note stands: a
+# landing that dies is reported as held and not landed, which is that note's work.
+if [ -n "${ARTIFACTS_DIR:-}" ]; then
+	rm -f "$ARTIFACTS_DIR/landing" "$ARTIFACTS_DIR/landed"
+fi
 
 # An empty check command passes every check without running anything: `sh -c ""` exits 0,
 # and the squash re-check below once defaulted an empty FACTORY_CHECK to true. Refuse here,
@@ -324,10 +341,11 @@ refuse_clash() {
 	refusal_status=76
 	refuse "the Run's commits do not apply cleanly to $base"
 }
-# git_failure_reason <git output>: git's own reason for a failed push, in one place, so
-# the squash push and the branch deletion after a pull-request landing cannot drift
-# apart on what that reason is: its last remote: line where origin refused, else its
-# first fatal: or error: line with that prefix taken off, else its last line, with
+# git_failure_reason <output>: a failed command's own reason, in one place, so the
+# squash push, the branch deletion after a pull-request landing and gh's refusal
+# to open a pull request cannot drift apart on what that reason is: its last
+# remote: line where origin refused, else its first fatal: or error: line with
+# that prefix taken off, else its last line (gh's one line lands there), with
 # trailing spaces and one final period taken off so the sentence carrying it ends
 # itself. The fatal: step matters because a push that cannot reach origin ends with
 # git's help text, so its last line names the help text ("and the repository
@@ -860,18 +878,43 @@ pull-request)
 	}
 	refuse_unless_applies_cleanly
 	check_joined_tree
-	git push -q -u --force-with-lease origin HEAD
+	# The push and the opening of the pull request each refuse carrying the reason
+	# git or gh gave, through refuse: left to set -eu they died with no landing
+	# note at all, and a landing after the Human's yes left the gate's hold standing
+	# as its ending (fac-as77.177.3).
+	if ! push_out=$(git push -q -u --force-with-lease origin HEAD 2>&1); then
+		push_reason=$(git_failure_reason "$push_out")
+		if [ -n "$push_reason" ]; then
+			fail "$push_out" "the branch $branch was not pushed to origin: $push_reason"
+		fi
+		fail "$push_out" "the branch $branch was not pushed to origin"
+	fi
 	if [ -z "$url" ]; then
 		if [ -n "$factory_land_alone" ]; then
 			pr_body="Bead $bead, landed by factory land."
 		else
 			pr_body="Bead $bead, built by Archon Run $WORKFLOW_ID."
 		fi
-		if [ -n "$landing_title" ]; then
-			url=$(gh_pr "$origin_name" create --base "$base" --head "$head" --title "$landing_title" --body "$pr_body")
-		else
-			url=$(gh_pr "$origin_name" create --base "$base" --head "$head" --fill-first --body "$pr_body")
+		create_pr() {
+			if [ -n "$landing_title" ]; then
+				gh_pr "$origin_name" create --base "$base" --head "$head" --title "$landing_title" --body "$pr_body"
+			else
+				gh_pr "$origin_name" create --base "$base" --head "$head" --fill-first --body "$pr_body"
+			fi
+		}
+		# The address is gh's standard output alone. Its standard error rides
+		# apart in a file, kept only for the refusal's reason where opening
+		# fails, so a line gh writes there on a successful create — GH_DEBUG's
+		# request lines, as one example — never becomes part of the address
+		# (fac-as77.177.3).
+		create_err_file=$(mktemp)
+		if ! url=$(create_pr 2>"$create_err_file"); then
+			create_out=$(cat "$create_err_file")
+			rm -f "$create_err_file"
+			create_reason=$(git_failure_reason "$create_out")
+			fail "$create_out" "the pull request into $base could not be opened${create_reason:+: $create_reason}"
 		fi
+		rm -f "$create_err_file"
 	fi
 	if [ -n "$hold" ]; then
 		held="the pull request $url into $base"
@@ -932,12 +975,32 @@ pull-request)
 		merge_out=$(gh_pr "$origin_name" merge --squash "$url" 2>&1) || merge_status=$?
 	fi
 	if [ "$merge_status" -ne 0 ]; then
-		# GitHub can still refuse a clash that arrived after the test before the push:
-		# test the join again on the destination's newest tip, and refuse in the same
-		# words when it is the clash GitHub refused, so an Epic landing starts the
-		# resolver here too. Any other refusal carries gh's own output, above its reason.
-		refuse_unless_applies_cleanly
-		fail "$merge_out" "the pull request $url into $base could not be merged, so nothing was landed"
+		# GitHub may have merged the pull request and only its answer be lost, as a
+		# push's answer is lost: ask GitHub whether that pull request is merged at
+		# this commit before saying anything else. Merged there, the landing
+		# happened and goes on below; GitHub cannot be asked, and the refusal says
+		# whether it merged could not be checked and never that nothing landed,
+		# leaving with status 78 as a push whose destination could not be read back
+		# does (fac-as77.177.3); still open, and the refusal stands as it always did.
+		merged_status=0
+		merged_url=$(gh_pr "$origin_name" list --head "$branch" --base "$base" --state merged --json url,headRefOid,isCrossRepository -q "[.[] | select((.isCrossRepository | not) and .headRefOid == \"$worktree_head\" and .url == \"$url\")][0].url // empty" 2>/dev/null) || merged_status=$?
+		if [ "$merged_status" -ne 0 ]; then
+			refusal_status=78
+			refuse "whether the pull request $url was merged into $base at $worktree_head could not be checked"
+		fi
+		if [ -z "$merged_url" ]; then
+			# GitHub refused the merge with the pull request still open. It can
+			# still be a clash that arrived after the test before the push: test
+			# the join again on the destination's newest tip, and refuse in the
+			# same words when it is the clash GitHub refused, so an Epic landing
+			# starts the resolver here too. Any other refusal carries gh's own
+			# output, above its reason.
+			refuse_unless_applies_cleanly
+			fail "$merge_out" "the pull request $url into $base could not be merged, so nothing was landed"
+		fi
+		# Merged at this commit: only the merge's answer was lost, so its output
+		# is not printed as a failure above the landing that happened.
+		merge_out=
 	fi
 	[ -z "$merge_out" ] || printf '%s\n' "$merge_out"
 	note landing "merged pull request $url into $base"

@@ -13,10 +13,11 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { archonAnsweringWorkflowLogs } from "./fixtures/archon-logs.ts";
 import { copyOf } from "./fixtures/copy-template.ts";
 import { shippedProfile, squashProfile } from "./fixtures/install-mac.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
-import { installGitThatLosesThePushAnswer } from "./fixtures/lost-push.ts";
+import { installGitThatLosesThePushAnswer, realGit } from "./fixtures/lost-push.ts";
 
 const root = join(import.meta.dirname, "..");
 
@@ -83,6 +84,16 @@ pr_head() {
 }
 case $command in
 create)
+	# Opening the pull request refused, when a test sets GH_CREATE_FAIL.
+	if [ -n "\${GH_CREATE_FAIL:-}" ]; then
+		echo 'gh: a pull request could not be opened (test refusal)' >&2
+		exit 1
+	fi
+	# A line on standard error beside a successful opening, when a test sets
+	# GH_CREATE_STDERR: a debug line gh writes there as it works.
+	if [ -n "\${GH_CREATE_STDERR:-}" ]; then
+		echo '* Request to https://api.github.com/graphql (test line)' >&2
+	fi
 	if [ -e "$GH_OPEN" ]; then
 		printf 'a pull request for branch "%s" into branch "%s" already exists\\n' "$head" "$base" >&2
 		exit 1
@@ -94,6 +105,12 @@ create)
 	cat "$GH_OPEN"
 	;;
 list)
+	# GitHub cannot be asked after a merge whose answer was lost, when a test sets
+	# GH_MERGE_UNREADABLE: the merged record stands, but reading it fails.
+	if [ -n "\${GH_MERGE_UNREADABLE:-}" ] && [ -f "$GH_LOG.past" ]; then
+		echo 'gh: GitHub could not be read (test refusal)' >&2
+		exit 1
+	fi
 	# Every pull request this branch has had, one line each: its address, base, head commit and state.
 	{
 		cat "$GH_LOG.past" 2>/dev/null
@@ -144,6 +161,11 @@ view)
 	esac
 	;;
 merge)
+	# The merge refused with the pull request still open, when a test sets GH_MERGE_REFUSED.
+	if [ -n "\${GH_MERGE_REFUSED:-}" ]; then
+		echo 'gh: pull request is not mergeable (test refusal)' >&2
+		exit 1
+	fi
 	if grep -qF "$selector " "$GH_LOG.past" 2>/dev/null; then
 		echo "! Pull request $selector was already merged" >&2
 		exit 0
@@ -170,6 +192,12 @@ merge)
 	git -C "$REMOTE" update-ref "refs/heads/$BASE_BRANCH" "$(pr_head)"
 	printf '%s %s %s merged\\n' "$(cat "$GH_OPEN")" "$(cat "$GH_HEAD.base")" "$(pr_head)" >> "$GH_LOG.past"
 	rm -f "$GH_OPEN" "$GH_HEAD" "$GH_HEAD.base"
+	# The merge stood but its answer was lost, when a test sets GH_MERGE_LOSES_ANSWER:
+	# the record above is what GitHub did, and this call reports failure.
+	if [ -n "\${GH_MERGE_LOSES_ANSWER:-}" ]; then
+		echo 'gh: the merge answer was lost (test refusal)' >&2
+		exit 1
+	fi
 	;;
 esac
 exit 0
@@ -513,6 +541,34 @@ const noteIn = (mac: Mac, name: string): string => {
 };
 
 const landingNote = (mac: Mac): string => noteIn(mac, "landing");
+
+/**
+ * bin/finish as a Run's last node runs it, on this Mac's own artifacts folder: the Notice it
+ * prints is what the Manager reads. The stand-in `archon` answers `workflow logs` with no
+ * resume, as a Run that was never resumed has none to name; no node-outcomes file rides along.
+ */
+const noticeOfFinish = (mac: Mac): string => {
+	writeFileSync(join(mac.dir, "bin", "archon"), archonAnsweringWorkflowLogs, { mode: 0o755 });
+	const env: NodeJS.ProcessEnv = { ...mac.env };
+	delete env.NODE_OUTCOMES_FILE;
+	const result = spawnSync(join(root, "bin", "finish"), ["factory-build"], { cwd: mac.run, encoding: "utf8", env });
+
+	return result.stdout;
+};
+
+/** A git stand-in at the edge whose every push is refused with one reason, as a remote refusing a push reports it. */
+const installPushRefusingGit = (mac: Mac): void => {
+	writeFileSync(
+		join(mac.dir, "bin", "git"),
+		`#!/bin/sh
+case " $* " in
+*" push "*) echo 'remote: the test remote refused the push' >&2; exit 1 ;;
+esac
+exec '${realGit}' "$@"
+`,
+		{ mode: 0o755 },
+	);
+};
 
 /**
  * The Run's recheck, as its Workflow node runs it: bin/full-check with the full check as its
@@ -1692,6 +1748,195 @@ void test("under the pull-request landing a clash that arrives while GitHub merg
 		assert.notEqual(ref(mac, "main"), before, "main moved only by the destination work that arrived");
 		assert.equal(fileAt(mac, "main", "squash.txt"), "work that arrived while the merge was running\n", "the Run's work did not merge onto main");
 	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a pull-request merge whose answer was lost ends as landed, with the landed note written", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		const before = ref(mac, "main");
+
+		// The stand-in merges the pull request on the remote, records it merged, and then
+		// reports failure: GitHub carried the merge out and only its answer was lost.
+		const result = mac.land([], { GH_MERGE_LOSES_ANSWER: "1" });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(ghCalls(mac), /^pr merge --squash /m, "the merge was attempted and its answer was lost");
+		assert.notEqual(ref(mac, "main"), before, "main moved: GitHub merged the pull request");
+		assert.equal(fileAt(mac, "main", "squash.txt"), "landed by the Run, refined\n", "the Run's work landed");
+		assert.equal(landingNote(mac), "merged pull request https://github.com/example/calc/pull/7 into main\n");
+		assert.equal(noteIn(mac, "landed"), "yes\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a pull-request merge whose answer was lost, where GitHub then cannot say whether it merged, refuses saying it could not be checked and never that nothing landed", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		const before = ref(mac, "main");
+
+		// The merge stands on GitHub and its answer was lost, and every later reading of
+		// GitHub fails too, as while the connection is still down.
+		const result = mac.land([], { GH_MERGE_LOSES_ANSWER: "1", GH_MERGE_UNREADABLE: "1" });
+
+		assert.equal(result.status, 78, "the refusal leaves with the could-not-be-checked status, as a push whose destination could not be read back does");
+		assert.notEqual(ref(mac, "main"), before, "GitHub did merge it: only the later asking failed");
+		assert.match(`${result.stdout}${result.stderr}`, /could not be checked/, "the refusal says whether the pull request merged could not be checked");
+		assert.doesNotMatch(`${result.stdout}${result.stderr}`, /nothing was landed/, "the refusal never says nothing was landed");
+		assert.match(landingNote(mac), /^refused to land: .*could not be checked/, "the landing note carries the same refusal");
+		assert.doesNotMatch(landingNote(mac), /nothing was landed/, "the landing note never says nothing was landed");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a merge GitHub refuses with the pull request still open still refuses saying nothing was landed", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		const before = ref(mac, "main");
+
+		const result = mac.land([], { GH_MERGE_REFUSED: "1" });
+
+		assert.notEqual(result.status, 0, "the landing is refused");
+		assert.match(result.stderr, /could not be merged, so nothing was landed/, "the refusal keeps the words for a merge GitHub refused");
+		assert.match(landingNote(mac), /^refused to land: the pull request .* could not be merged, so nothing was landed/, "the landing note carries the same refusal");
+		assert.equal(ref(mac, "main"), before, "main does not move");
+		assert.equal(existsSync(join(mac.dir, "gh-open")), true, "the pull request stands open");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a failed push of the Run's branch leaves a landing note refusing to land and carrying git's reason", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		const before = ref(mac, "main");
+		installPushRefusingGit(mac);
+
+		const result = mac.land();
+
+		assert.notEqual(result.status, 0, "the landing is refused where its push failed");
+		assert.match(landingNote(mac), /^refused to land: .*was not pushed to origin: remote: the test remote refused the push/, "the landing note begins refused to land and carries git's reason");
+		assert.equal(ref(mac, "main"), before, "main does not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a pull request that cannot be opened leaves a landing note refusing to land and carrying gh's reason", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		const before = ref(mac, "main");
+
+		const result = mac.land([], { GH_CREATE_FAIL: "1" });
+
+		assert.notEqual(result.status, 0, "the landing is refused where its pull request could not be opened");
+		assert.match(landingNote(mac), /^refused to land: the pull request into main could not be opened: gh: a pull request could not be opened \(test refusal\)/, "the landing note begins refused to land and carries gh's reason");
+		assert.equal(ref(mac, "main"), before, "main does not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a pull request opened while gh writes a line to standard error lands at the address gh printed", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		const before = ref(mac, "main");
+
+		// The stand-in opens the pull request and no call fails, but it writes a debug
+		// line to standard error as it works, as gh does with GH_DEBUG set: the address
+		// is what gh printed on standard output, never that line.
+		const result = mac.land([], { GH_CREATE_STDERR: "1" });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "main"), before, "main moved: the pull request merged");
+		assert.equal(landingNote(mac), "merged pull request https://github.com/example/calc/pull/7 into main\n", "the landing note names the clean address");
+		assert.equal(noteIn(mac, "landed"), "yes\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("after a hold and the Human's yes, a landing whose push fails gives a Notice naming the failure and no longer saying the gate decides", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		const held = mac.land(["--hold"]);
+		assert.equal(held.status, 0, held.stderr || held.stdout);
+		assert.match(landingNote(mac), /which the gate decides/, "the hold's note stands before the gate");
+
+		// The Human has said yes, and this landing's push of the branch is refused.
+		installPushRefusingGit(mac);
+		const landed = mac.land();
+		assert.notEqual(landed.status, 0, "the landing is refused where its push failed");
+		assert.match(landingNote(mac), /^refused to land: .*test remote refused the push/, "the landing note is this landing's refusal, not the hold's");
+
+		const notice = noticeOfFinish(mac);
+		assert.match(notice, /refused to land: .*test remote refused the push/, "the Notice names the failure and its reason");
+		assert.doesNotMatch(notice, /which the gate decides/, "the Notice no longer says the gate decides");
+		assert.doesNotMatch(notice, /opened the pull request/, "the Notice does not report the hold as its ending");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("after a hold, a landing killed before it writes a note gives a Notice that says it did not land", async () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main", staleHeadReads: 1000 });
+	let child: ReturnType<typeof spawn> | undefined;
+
+	try {
+		const held = mac.land(["--hold"]);
+		assert.equal(held.status, 0, held.stderr || held.stdout);
+		assert.match(landingNote(mac), /which the gate decides/, "the hold's note stands before the gate");
+
+		// The Human has said yes. A stale head keeps this landing polling the pull
+		// request's head, a second per read, so a signal has seconds to land in: the
+		// landing is killed there, before it writes any note of its own.
+		writeFileSync(mac.ghStaleHead, `${"0".repeat(40)}\n`);
+		child = spawn(join(root, "bin", "land"), [], { cwd: mac.run, detached: true, env: { ...mac.env, FACTORY_LAND_HEAD_DELAY: "1" } });
+
+		const done = new Promise<number | null>((resolve, reject) => {
+			child?.on("error", reject);
+			child?.on("close", (status) => resolve(status));
+		});
+
+		let polling = false;
+
+		for (let waited = 0; waited < 10_000 && !polling; waited += 25) {
+			polling = ghCalls(mac).includes("pr view");
+			await new Promise((resolve) => { setTimeout(resolve, 25); });
+		}
+
+		assert.equal(polling, true, "the landing is polling the pull request's head");
+		assert.equal(landingNote(mac), "", "the landing took the hold's note away when it started, and has written none of its own");
+
+		process.kill(-child.pid!, "SIGTERM");
+		const settled = await Promise.race([done.then(() => true), new Promise<boolean>((resolve) => { setTimeout(() => resolve(false), 10_000); })]);
+		assert.equal(settled, true, "the killed landing ends");
+		assert.equal(landingNote(mac), "", "the killed landing wrote no note");
+
+		const notice = noticeOfFinish(mac);
+		assert.match(notice, /did not land/, "the Notice says the landing did not land");
+		assert.doesNotMatch(notice, /which the gate decides/, "the Notice never says the gate still decides");
+	} finally {
+		if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+			try {
+				process.kill(-child.pid, "SIGKILL");
+			} catch {
+				// The landing ended between the check above and the kill: nothing is left to kill.
+			}
+
+			await new Promise((resolve) => { child?.once("close", resolve); });
+		}
+
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });

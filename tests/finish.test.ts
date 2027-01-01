@@ -16,6 +16,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utime
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { archonAnsweringWorkflowLogs } from "./fixtures/archon-logs.ts";
 import { putProgram, putStandInBd } from "./fixtures/copy-template.ts";
 import { herdrStandIn, recordManagers, stopManager } from "./fixtures/factory-home.ts";
 import type { Bead } from "./fixtures/factory-home.ts";
@@ -146,7 +147,7 @@ function makeHarness(): Harness {
 
 	// Archon and bd as this Mac has them know no run-123 and no fac-1, so a test that names none asks
 	// these, which know none either.
-	putProgram(join(testBin, "archon"), `#!/bin/sh\n[ "$1 $2" = "workflow logs" ] && cat "$HOME/transcript.jsonl" 2>/dev/null\n`);
+	putProgram(join(testBin, "archon"), archonAnsweringWorkflowLogs);
 	putProgram(join(testBin, "herdr"), herdrStandIn);
 	putStandInBd(testBin);
 
@@ -1676,8 +1677,8 @@ void test("a resumed pass whose demo left neither slideshow nor video names ask-
 
 void test("a resumed pass does not read an earlier pass's landing refusal as its own ending", () => {
 	// The first pass's land refused and left its note; no node clears it. On the resumed
-	// pass land fails without writing a note (a gh merge or git push failure under
-	// set -eu), so the earlier refusal is older than the resume and must not be read
+	// pass land dies without writing a note (it is killed before it reaches one), so
+	// the earlier refusal is older than the resume and must not be read
 	// as this pass's reason: this ending is the plain sentence naming the land node
 	// on the resumed pass (fac-as77.69.1).
 	const h = makeHarness();
