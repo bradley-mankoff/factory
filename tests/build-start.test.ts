@@ -21,11 +21,8 @@ type Start = Answer & {
 
 const epic = (id: string, status: string) => ({ id, status, issue_type: "epic", parent: "app-root", labels: [`epic-branch:${id}-work`] });
 
-/** A Run in Archon's record, started to land on a branch. */
-const landsOn = (id: string, branch: string, adopted?: string) => ({ id, status: "completed", adopted_from_run_id: adopted, metadata: { dispatch: { base_branch: branch } } });
-
 /** Runs a Workflow's first step for a Bead, in a project with two open Epics, a closed one and a Bead under none. */
-const start = (workflow: string, bead: string, options: { base?: string; broken?: boolean; adopts?: string } = {}): Start => {
+const start = (workflow: string, bead: string, options: { base?: string; broken?: boolean; adopts?: string; archonBroken?: boolean } = {}): Start => {
 	const mac = factoryHome();
 
 	const cwd = mac.project("app", {
@@ -37,8 +34,9 @@ const start = (workflow: string, bead: string, options: { base?: string; broken?
 		],
 	});
 
-	// The chain's first Run was started from the Epic's branch; one that adopts records the default branch.
-	mac.runs([landsOn("first", "app-1-work"), landsOn("second", "main", "first"), landsOn("elsewhere", "develop")]);
+	// An Archon that fails every call, for a Run that continues another: the branch
+	// it lands on comes from $BASE_BRANCH alone (fac-as77.177.7).
+	if (options.archonBroken === true) {mac.stand("archon-broken", "");}
 
 	if (options.broken === true) {writeFileSync(join(cwd, ".beads", "broken"), "");}
 
@@ -102,13 +100,13 @@ for (const workflow of ["factory-build", "factory-task"]) {
 		assert.doesNotMatch(refused.stderr, /under an Epic|no open Epic/);
 	});
 
-	void test(`${workflow} judges a Run that adopts another by the branch the chain's first Run lands on`, () => {
-		const started = start(workflow, "app-1.1", { base: "main", adopts: "second" });
+	void test(`${workflow} judges a Run that adopts another by the branch $BASE_BRANCH names, while Archon answers no question about earlier Runs`, () => {
+		const started = start(workflow, "app-1.1", { base: "app-1-work", adopts: "second", archonBroken: true });
 		assert.equal(started.status, 0, started.stderr);
-		assert.match(start(workflow, "app-1.1", { adopts: "elsewhere" }).stderr, toDo("app-1.1"));
+		assert.match(start(workflow, "app-1.1", { base: "develop", adopts: "elsewhere", archonBroken: true }).stderr, toDo("app-1.1"));
 	});
 
 	void test(`${workflow} says so where the landing branch cannot be told`, () => {
-		assert.match(start(workflow, "app-1.1", { adopts: "unknown" }).notice(), /branch .* could not be told/);
+		assert.match(start(workflow, "app-1.1", { base: "", adopts: "second", archonBroken: true }).notice(), /branch .* could not be told/);
 	});
 }

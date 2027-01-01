@@ -2,6 +2,10 @@
  * Opening an Epic's Managers (project-manager/em): where each one starts, the worktree and branch it is
  * given, and what is refused before anything is made. Git is real, with a real origin; herdr and pi
  * are stand-ins, and the launcher between them is the real project-manager/start.
+ * bin/factory_core/landing.py is named here so scripts/reach, which picks a test by the names in
+ * its text, runs this test for a change to the landing module alone: its tests judge
+ * `resolver_under_way` there, whether a resolver for the same clash already under way, running
+ * or waiting for a place, counts, and whether an ordinary resolver, running or waiting, does not.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -58,6 +62,29 @@ const clashingEpic = (): Epic => {
 	settings(folder, "FACTORY_LANDING_BRANCH=base\nFACTORY_LANDING_BRANCH_FOLLOWS=develop\n");
 
 	return made;
+};
+
+/** Adds a second Epic, app-2, to a clashing project's Beads. */
+const addSecondEpic = (made: Epic): void => {
+	const beadsPath = join(made.folder, ".beads", "stand-in.json");
+	const beads = promised<Array<Bead>>(readFileSync(beadsPath, "utf8"));
+	beads.push({ id: "app-2", title: "Second drafts", issue_type: "epic", metadata: { short_name: "second drafts" } });
+	writeFileSync(beadsPath, JSON.stringify(beads));
+};
+
+/** Queues a factory-resolver start for app-1 in the Run queue, as bin/run-slots queues it when no
+ * place is free: with `follows` named it is the landing-follows kind, and empty it is an ordinary
+ * resolver for the approved Epic. No place is free, so Archon is handed no start yet. */
+const queueResolver = (made: Epic, follows: string): void => {
+	const { mac, folder } = made;
+	mac.profile("MAX_RUNS=1\n");
+	mac.runs([{ id: "99999999-9999-9999-9999-999999999999", status: "running", workflow_name: "factory-research", user_message: "pm-other · other-1" }]);
+	const archon = join((mac.env.PATH ?? "").split(":")[0] ?? "", "archon");
+	const args = ["--", archon, "workflow", "run", "factory-resolver", "--from", follows ? "origin/base" : "app-1-drafts-save-by-themselves", "--base", "base", ...(follows ? ["--input", `follows=${follows}`] : []), "--detach", "em-app-app-1 · app-1"];
+	const queued = mac.run("run-slots", args, { cwd: folder, env: { FACTORY_RUN_SPACING_SECONDS: "0" } });
+	assert.equal(queued.status, 0, queued.stderr);
+	assert.match(queued.stderr, /queued for a free Run slot/, "the resolver start waits in the Run queue");
+	assert.deepEqual(resolverStarts(mac), [], "no resolver was handed to Archon while it waits");
 };
 
 /** Writes a project's own settings. */
@@ -372,11 +399,8 @@ void test("a second em while the resolver for the clash runs starts no second re
 
 void test("a second em for another Epic while the resolver runs starts no second resolver either", () => {
 	const made = clashingEpic();
-	const { mac, folder } = made;
-	const beadsPath = join(folder, ".beads", "stand-in.json");
-	const beads = promised<Array<Bead>>(readFileSync(beadsPath, "utf8"));
-	beads.push({ id: "app-2", title: "Second drafts", issue_type: "epic", metadata: { short_name: "second drafts" } });
-	writeFileSync(beadsPath, JSON.stringify(beads));
+	const { mac } = made;
+	addSecondEpic(made);
 
 	assert.equal(made.em().status, 0);
 	const again = made.em(["app-2"]);
@@ -398,6 +422,34 @@ void test("an ordinary resolver for an approved Epic does not count as the landi
 	assert.equal(opened.status, 0, opened.stderr);
 	assert.match(opened.stdout, /started the factory-resolver Workflow on base/, "the landing-follows resolver was started");
 	assert.equal(resolverStarts(mac).length, 1, "one landing-follows resolver was started");
+});
+
+void test("while a landing-follows resolver waits for a place, em for another Epic starts no second resolver", () => {
+	const made = clashingEpic();
+	const { mac } = made;
+	addSecondEpic(made);
+	queueResolver(made, "develop");
+
+	const again = made.em(["app-2"]);
+
+	assert.equal(again.status, 0, again.stderr);
+	assert.match(again.stdout, /^em: a factory-resolver Run is already under way merging develop into base, so app-2 has no Epic branch yet and can be opened once that lands\.\n$/);
+	assert.deepEqual(resolverStarts(mac), [], "no second resolver was started for the other Epic while the first waits");
+	assert.equal(existsSync(made.worktree), false, "no worktree for app-1");
+	assert.equal(existsSync(join(mac.factory, "epics", "app", "app-2")), false, "no worktree for app-2");
+});
+
+void test("a waiting ordinary resolver for an approved Epic does not count as the landing-follows resolver under way", () => {
+	const made = clashingEpic();
+	const { mac } = made;
+	queueResolver(made, "");
+
+	const opened = made.em();
+
+	assert.equal(opened.status, 0, opened.stderr);
+	assert.match(opened.stdout, /started the factory-resolver Workflow on base/, "the landing-follows resolver was started");
+	assert.equal(resolverStarts(mac).length, 1, "one landing-follows resolver was started");
+	assert.match(resolverStarts(mac)[0], /--input follows=develop/, "the resolver started is the landing-follows kind");
 });
 
 void test("the resolver works from the landing branch as origin has it, where no local copy of it stands", () => {

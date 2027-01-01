@@ -4,8 +4,8 @@
  * worktree and origin a bare remote beside it, made-up files, a Profile file for the Mac, a
  * check command, and a stand-in `gh` at the GitHub edge that writes down how it was called;
  * a fork's upstream remote stands beside origin's address the way GitHub has it. An adopting
- * Run's Mac also has a stand-in Archon, which answers `workflow get` with the dispatch base
- * each Run in the chain recorded, the way Archon records it (fac-02k).
+ * Run's Mac also has a stand-in Archon that fails every call, so a landing that asks Archon
+ * about an earlier Run fails here (fac-as77.177.7).
  * Nothing here looks inside bin/land.
  */
 import assert from "node:assert/strict";
@@ -13,9 +13,11 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { archonAnsweringWorkflowLogs } from "./fixtures/archon-logs.ts";
 import { copyOf } from "./fixtures/copy-template.ts";
 import { shippedProfile, squashProfile } from "./fixtures/install-mac.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
+import { installGitThatLosesThePushAnswer, realGit } from "./fixtures/lost-push.ts";
 
 const root = join(import.meta.dirname, "..");
 
@@ -82,6 +84,16 @@ pr_head() {
 }
 case $command in
 create)
+	# Opening the pull request refused, when a test sets GH_CREATE_FAIL.
+	if [ -n "\${GH_CREATE_FAIL:-}" ]; then
+		echo 'gh: a pull request could not be opened (test refusal)' >&2
+		exit 1
+	fi
+	# A line on standard error beside a successful opening, when a test sets
+	# GH_CREATE_STDERR: a debug line gh writes there as it works.
+	if [ -n "\${GH_CREATE_STDERR:-}" ]; then
+		echo '* Request to https://api.github.com/graphql (test line)' >&2
+	fi
 	if [ -e "$GH_OPEN" ]; then
 		printf 'a pull request for branch "%s" into branch "%s" already exists\\n' "$head" "$base" >&2
 		exit 1
@@ -93,6 +105,12 @@ create)
 	cat "$GH_OPEN"
 	;;
 list)
+	# GitHub cannot be asked after a merge whose answer was lost, when a test sets
+	# GH_MERGE_UNREADABLE: the merged record stands, but reading it fails.
+	if [ -n "\${GH_MERGE_UNREADABLE:-}" ] && [ -f "$GH_LOG.past" ]; then
+		echo 'gh: GitHub could not be read (test refusal)' >&2
+		exit 1
+	fi
 	# Every pull request this branch has had, one line each: its address, base, head commit and state.
 	{
 		cat "$GH_LOG.past" 2>/dev/null
@@ -143,6 +161,11 @@ view)
 	esac
 	;;
 merge)
+	# The merge refused with the pull request still open, when a test sets GH_MERGE_REFUSED.
+	if [ -n "\${GH_MERGE_REFUSED:-}" ]; then
+		echo 'gh: pull request is not mergeable (test refusal)' >&2
+		exit 1
+	fi
 	if grep -qF "$selector " "$GH_LOG.past" 2>/dev/null; then
 		echo "! Pull request $selector was already merged" >&2
 		exit 0
@@ -169,6 +192,12 @@ merge)
 	git -C "$REMOTE" update-ref "refs/heads/$BASE_BRANCH" "$(pr_head)"
 	printf '%s %s %s merged\\n' "$(cat "$GH_OPEN")" "$(cat "$GH_HEAD.base")" "$(pr_head)" >> "$GH_LOG.past"
 	rm -f "$GH_OPEN" "$GH_HEAD" "$GH_HEAD.base"
+	# The merge stood but its answer was lost, when a test sets GH_MERGE_LOSES_ANSWER:
+	# the record above is what GitHub did, and this call reports failure.
+	if [ -n "\${GH_MERGE_LOSES_ANSWER:-}" ]; then
+		echo 'gh: the merge answer was lost (test refusal)' >&2
+		exit 1
+	fi
 	;;
 esac
 exit 0
@@ -244,12 +273,11 @@ const makeMac = (options: {
 	// The bare PATH launchd hands a job, which holds no Homebrew folder: what the archon-bar
 	// process had when its Runs failed to land (fac-a0h).
 	barePath?: boolean;
-	// The base Archon resolved for this Run, when it is not the one the worktree was cut
-	// from: an adopting Run gets the project's default, because --adopt refuses --base.
+	// The base Archon resolved for this Run, in $BASE_BRANCH, when it is not the one the
+	// worktree was cut from.
 	baseBranch?: string;
-	// An adopting Run: its artifacts folder and the base its own dispatch recorded, and, when
-	// it continues a chain, the Run it adopted with that Run's base.
-	adopted?: { run: string; base: string; adoptedFrom?: { run: string; base: string } };
+	// An adopting Run: its artifacts folder, in $ADOPTED_RUN_DIR. Its Archon fails every call.
+	adopted?: { run: string };
 	// The project's own landing, as its `.archon/.env` names it in the main checkout:
 	// `factory new` writes squash for a local start and `factory publish` switches it to
 	// pull-request, and bin/land reads it there, over the Mac's Profile (fac-amz.5). A
@@ -295,30 +323,14 @@ const makeMac = (options: {
 	if (adoptedDir) {mkdirSync(adoptedDir, { recursive: true });}
 
 	if (options.adopted) {
-		// Archon's own record of a Run: its dispatch base and the Run it adopted. The command
-		// that reads it is `archon workflow get <id> --json`, the interface the Factory has.
-		const adopted = options.adopted;
-
-		type RunRecord = { run: string; base: string; adoptedFrom: string | null };
-
-		const records: Array<RunRecord> = [
-			{ run: adopted.run, base: adopted.base, adoptedFrom: adopted.adoptedFrom?.run ?? null },
-			...(adopted.adoptedFrom ? [{ run: adopted.adoptedFrom.run, base: adopted.adoptedFrom.base, adoptedFrom: null }] : []),
-		];
-
-		const runRecord = ({ run, base, adoptedFrom }: RunRecord) =>
-			JSON.stringify({ id: run, adopted_from_run_id: adoptedFrom, metadata: { dispatch: { base_branch: base } } });
-
-		const answers = records.map((record) => `${record.run}) printf '%s\\n' '${runRecord(record)}' ;;`).join("\n");
+		// An Archon that fails every call, logging each one it is asked: a landing that asks
+		// it about an earlier Run fails, and the log stays empty where it never asked.
 		writeFileSync(
 			join(bin, "archon"),
 			`#!/bin/sh
 printf '%s\\n' "$*" >> "$ARCHON_LOG"
-[ "$1 $2" = "workflow get" ] || exit 2
-case $3 in
-${answers}
-*) echo "no workflow run $3" >&2; exit 1 ;;
-esac
+echo "archon: every call fails in this test" >&2
+exit 1
 `,
 			{ mode: 0o755 },
 		);
@@ -368,17 +380,14 @@ esac
 		REMOTE: remote,
 	};
 
-	// A Run that adopts another names the earlier Run's artifacts folder in ADOPTED_RUN_DIR, and
-	// a Run's shell carries the folder of the Run that started it. This Mac's Run is the one the
-	// test shaped, which adopts nothing unless it says so (fac-02k).
+	// An adopting Run names the earlier Run's artifacts folder in ADOPTED_RUN_DIR, and
+	// its stand-in Archon logs each call it is asked to $ARCHON_LOG.
 	if (adoptedDir) {
 		env.ADOPTED_RUN_DIR = adoptedDir;
 		env.ARCHON_LOG = archonLog;
-	} else {
-		delete env.ADOPTED_RUN_DIR;
 	}
 
-	// Nor does this Mac's Run inherit a node a Run that started these tests happened to
+	// This Mac's Run does not inherit a node a Run that started these tests happened to
 	// name: a landing node names its own for its squash check, and a test that names
 	// none leaves it unset (fac-as77.73.2).
 	delete env.FULL_CHECK_NODE;
@@ -512,6 +521,34 @@ const noteIn = (mac: Mac, name: string): string => {
 };
 
 const landingNote = (mac: Mac): string => noteIn(mac, "landing");
+
+/**
+ * bin/finish as a Run's last node runs it, on this Mac's own artifacts folder: the Notice it
+ * prints is what the Manager reads. The stand-in `archon` answers `workflow logs` with no
+ * resume, as a Run that was never resumed has none to name; no node-outcomes file rides along.
+ */
+const noticeOfFinish = (mac: Mac): string => {
+	writeFileSync(join(mac.dir, "bin", "archon"), archonAnsweringWorkflowLogs, { mode: 0o755 });
+	const env: NodeJS.ProcessEnv = { ...mac.env };
+	delete env.NODE_OUTCOMES_FILE;
+	const result = spawnSync(join(root, "bin", "finish"), ["factory-build"], { cwd: mac.run, encoding: "utf8", env });
+
+	return result.stdout;
+};
+
+/** A git stand-in at the edge whose every push is refused with one reason, as a remote refusing a push reports it. */
+const installPushRefusingGit = (mac: Mac): void => {
+	writeFileSync(
+		join(mac.dir, "bin", "git"),
+		`#!/bin/sh
+case " $* " in
+*" push "*) echo 'remote: the test remote refused the push' >&2; exit 1 ;;
+esac
+exec '${realGit}' "$@"
+`,
+		{ mode: 0o755 },
+	);
+};
 
 /**
  * The Run's recheck, as its Workflow node runs it: bin/full-check with the full check as its
@@ -1695,6 +1732,195 @@ void test("under the pull-request landing a clash that arrives while GitHub merg
 	}
 });
 
+void test("a pull-request merge whose answer was lost ends as landed, with the landed note written", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		const before = ref(mac, "main");
+
+		// The stand-in merges the pull request on the remote, records it merged, and then
+		// reports failure: GitHub carried the merge out and only its answer was lost.
+		const result = mac.land([], { GH_MERGE_LOSES_ANSWER: "1" });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(ghCalls(mac), /^pr merge --squash /m, "the merge was attempted and its answer was lost");
+		assert.notEqual(ref(mac, "main"), before, "main moved: GitHub merged the pull request");
+		assert.equal(fileAt(mac, "main", "squash.txt"), "landed by the Run, refined\n", "the Run's work landed");
+		assert.equal(landingNote(mac), "merged pull request https://github.com/example/calc/pull/7 into main\n");
+		assert.equal(noteIn(mac, "landed"), "yes\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a pull-request merge whose answer was lost, where GitHub then cannot say whether it merged, refuses saying it could not be checked and never that nothing landed", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		const before = ref(mac, "main");
+
+		// The merge stands on GitHub and its answer was lost, and every later reading of
+		// GitHub fails too, as while the connection is still down.
+		const result = mac.land([], { GH_MERGE_LOSES_ANSWER: "1", GH_MERGE_UNREADABLE: "1" });
+
+		assert.equal(result.status, 78, "the refusal leaves with the could-not-be-checked status, as a push whose destination could not be read back does");
+		assert.notEqual(ref(mac, "main"), before, "GitHub did merge it: only the later asking failed");
+		assert.match(`${result.stdout}${result.stderr}`, /could not be checked/, "the refusal says whether the pull request merged could not be checked");
+		assert.doesNotMatch(`${result.stdout}${result.stderr}`, /nothing was landed/, "the refusal never says nothing was landed");
+		assert.match(landingNote(mac), /^refused to land: .*could not be checked/, "the landing note carries the same refusal");
+		assert.doesNotMatch(landingNote(mac), /nothing was landed/, "the landing note never says nothing was landed");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a merge GitHub refuses with the pull request still open still refuses saying nothing was landed", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		const before = ref(mac, "main");
+
+		const result = mac.land([], { GH_MERGE_REFUSED: "1" });
+
+		assert.notEqual(result.status, 0, "the landing is refused");
+		assert.match(result.stderr, /could not be merged, so nothing was landed/, "the refusal keeps the words for a merge GitHub refused");
+		assert.match(landingNote(mac), /^refused to land: the pull request .* could not be merged, so nothing was landed/, "the landing note carries the same refusal");
+		assert.equal(ref(mac, "main"), before, "main does not move");
+		assert.equal(existsSync(join(mac.dir, "gh-open")), true, "the pull request stands open");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a failed push of the Run's branch leaves a landing note refusing to land and carrying git's reason", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		const before = ref(mac, "main");
+		installPushRefusingGit(mac);
+
+		const result = mac.land();
+
+		assert.notEqual(result.status, 0, "the landing is refused where its push failed");
+		assert.match(landingNote(mac), /^refused to land: .*was not pushed to origin: remote: the test remote refused the push/, "the landing note begins refused to land and carries git's reason");
+		assert.equal(ref(mac, "main"), before, "main does not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a pull request that cannot be opened leaves a landing note refusing to land and carrying gh's reason", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		const before = ref(mac, "main");
+
+		const result = mac.land([], { GH_CREATE_FAIL: "1" });
+
+		assert.notEqual(result.status, 0, "the landing is refused where its pull request could not be opened");
+		assert.match(landingNote(mac), /^refused to land: the pull request into main could not be opened: gh: a pull request could not be opened \(test refusal\)/, "the landing note begins refused to land and carries gh's reason");
+		assert.equal(ref(mac, "main"), before, "main does not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a pull request opened while gh writes a line to standard error lands at the address gh printed", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		const before = ref(mac, "main");
+
+		// The stand-in opens the pull request and no call fails, but it writes a debug
+		// line to standard error as it works, as gh does with GH_DEBUG set: the address
+		// is what gh printed on standard output, never that line.
+		const result = mac.land([], { GH_CREATE_STDERR: "1" });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.notEqual(ref(mac, "main"), before, "main moved: the pull request merged");
+		assert.equal(landingNote(mac), "merged pull request https://github.com/example/calc/pull/7 into main\n", "the landing note names the clean address");
+		assert.equal(noteIn(mac, "landed"), "yes\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("after a hold and the Human's yes, a landing whose push fails gives a Notice naming the failure and no longer saying the gate decides", () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
+
+	try {
+		const held = mac.land(["--hold"]);
+		assert.equal(held.status, 0, held.stderr || held.stdout);
+		assert.match(landingNote(mac), /which the gate decides/, "the hold's note stands before the gate");
+
+		// The Human has said yes, and this landing's push of the branch is refused.
+		installPushRefusingGit(mac);
+		const landed = mac.land();
+		assert.notEqual(landed.status, 0, "the landing is refused where its push failed");
+		assert.match(landingNote(mac), /^refused to land: .*test remote refused the push/, "the landing note is this landing's refusal, not the hold's");
+
+		const notice = noticeOfFinish(mac);
+		assert.match(notice, /refused to land: .*test remote refused the push/, "the Notice names the failure and its reason");
+		assert.doesNotMatch(notice, /which the gate decides/, "the Notice no longer says the gate decides");
+		assert.doesNotMatch(notice, /opened the pull request/, "the Notice does not report the hold as its ending");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("after a hold, a landing killed before it writes a note gives a Notice that says it did not land", async () => {
+	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main", staleHeadReads: 1000 });
+	let child: ReturnType<typeof spawn> | undefined;
+
+	try {
+		const held = mac.land(["--hold"]);
+		assert.equal(held.status, 0, held.stderr || held.stdout);
+		assert.match(landingNote(mac), /which the gate decides/, "the hold's note stands before the gate");
+
+		// The Human has said yes. A stale head keeps this landing polling the pull
+		// request's head, a second per read, so a signal has seconds to land in: the
+		// landing is killed there, before it writes any note of its own.
+		writeFileSync(mac.ghStaleHead, `${"0".repeat(40)}\n`);
+		child = spawn(join(root, "bin", "land"), [], { cwd: mac.run, detached: true, env: { ...mac.env, FACTORY_LAND_HEAD_DELAY: "1" } });
+
+		const done = new Promise<number | null>((resolve, reject) => {
+			child?.on("error", reject);
+			child?.on("close", (status) => resolve(status));
+		});
+
+		let polling = false;
+
+		for (let waited = 0; waited < 10_000 && !polling; waited += 25) {
+			polling = ghCalls(mac).includes("pr view");
+			await new Promise((resolve) => { setTimeout(resolve, 25); });
+		}
+
+		assert.equal(polling, true, "the landing is polling the pull request's head");
+		assert.equal(landingNote(mac), "", "the landing took the hold's note away when it started, and has written none of its own");
+
+		process.kill(-child.pid!, "SIGTERM");
+		const settled = await Promise.race([done.then(() => true), new Promise<boolean>((resolve) => { setTimeout(() => resolve(false), 10_000); })]);
+		assert.equal(settled, true, "the killed landing ends");
+		assert.equal(landingNote(mac), "", "the killed landing wrote no note");
+
+		const notice = noticeOfFinish(mac);
+		assert.match(notice, /did not land/, "the Notice says the landing did not land");
+		assert.doesNotMatch(notice, /which the gate decides/, "the Notice never says the gate still decides");
+	} finally {
+		if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+			try {
+				process.kill(-child.pid, "SIGKILL");
+			} catch {
+				// The landing ended between the check above and the kill: nothing is left to kill.
+			}
+
+			await new Promise((resolve) => { child?.once("close", resolve); });
+		}
+
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("a merged pull request still lands when origin refuses to delete its branch: the landing note stands, one sentence names the branch left on origin, and the checkout standing on the base still fast-forwards", () => {
 	const mac = makeMac({ profile: shippedProfile(), repo: "calc", base: "main" });
 
@@ -1926,17 +2152,16 @@ void test("under the pull-request landing an adopting Run's new commits reach th
 	}
 });
 
-void test("an adopting Run lands on the base its chain chose, not the project's default branch", () => {
-	// Archon refuses --base on an adopting Run, so it records the project's default (main
-	// here) for that Run's own dispatch; the Run it adopts, and the Run the chain started
-	// from, still name the Project Manager's branch. The landing must reach that branch
-	// (fac-02k).
+void test("an adopting Run lands on the branch $BASE_BRANCH names while Archon answers no question about earlier Runs", () => {
+	// Archon gives an adopting Run the branch the Run it continues lands on in
+	// $BASE_BRANCH (fac-as77.177.7). Its stand-in here fails every call, so a landing
+	// that asked Archon about an earlier Run would fail.
 	const mac = makeMac({
 		profile: squashProfile,
 		repo: "myrepo",
 		base: "pm/branch",
-		baseBranch: "main",
-		adopted: { run: "adopting-run", base: "main", adoptedFrom: { run: "origin-run", base: "pm/branch" } },
+		baseBranch: "pm/branch",
+		adopted: { run: "adopting-run" },
 	});
 
 	try {
@@ -1945,26 +2170,27 @@ void test("an adopting Run lands on the base its chain chose, not the project's 
 		const result = mac.land();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		assert.equal(fileAt(mac, "pm/branch", "squash.txt"), "landed by the Run, refined\n", "the Run's work reached the branch its chain chose");
+		assert.equal(fileAt(mac, "pm/branch", "squash.txt"), "landed by the Run, refined\n", "the Run's work reached the branch $BASE_BRANCH names");
 		assert.equal(ref(mac, "main"), before.main, "main never moves");
 		assert.equal(ref(mac, "develop"), before.develop, "develop never moves");
+		assert.equal(existsSync(join(mac.dir, "archon.log")), false, "the landing asked Archon nothing");
 		assert.equal(landingNote(mac), "squashed onto pm/branch and pushed it\n");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });
 
-void test("an adopting Run whose chain names no base is refused, naming the adopted Run, instead of landing on the default branch", () => {
-	// The Profile protects no branch, so a landing on the default branch would go through;
-	// the refusal has to come from the missing base itself, not the Profile.
+void test("a landing with an empty $BASE_BRANCH and no --base is refused, saying how to name the branch", () => {
+	// The Profile protects no branch, so a landing on some default branch would go through;
+	// the refusal has to come from the missing branch itself, not the Profile.
 	const profile = ["LANDING=squash", 'PROTECTED_TARGETS="myrepo"', "ARCHON_HOME=$HOME/factory-local/.archon"].join("\n") + "\n";
 
 	const mac = makeMac({
 		profile,
 		repo: "myrepo",
 		base: "pm/branch",
-		baseBranch: "main",
-		adopted: { run: "adopting-run", base: "" },
+		baseBranch: "",
+		adopted: { run: "adopting-run" },
 	});
 
 	try {
@@ -1972,10 +2198,11 @@ void test("an adopting Run whose chain names no base is refused, naming the adop
 
 		const result = mac.land();
 		assert.notEqual(result.status, 0, "the landing is refused");
-		assert.match(result.stderr, /adopting-run/, "the refusal names the Run it adopted");
+		assert.match(result.stderr, /pass .*--base <branch>|set \$BASE_BRANCH/, "the refusal says how to name the branch");
+		assert.equal(existsSync(join(mac.dir, "archon.log")), false, "the landing asked Archon nothing");
 
 		assert.deepEqual({ main: ref(mac, "main"), branch: ref(mac, "pm/branch") }, before, "no branch moves");
-		assert.match(landingNote(mac), /^refused to land: .*adopting-run/);
+		assert.match(landingNote(mac), /^refused to land: .*--base <branch>/);
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
@@ -2187,7 +2414,6 @@ void test("a landed Run's record on its Bead carries its Archon web UI address a
 			BD_LOG: bdLog,
 		};
 
-		delete env.ADOPTED_RUN_DIR;
 		delete env.FULL_CHECK_NODE;
 
 		const closed = spawnSync(join(root, "bin", "close-bead"), ["fac-1", "factory-build"], { cwd: mac.run, encoding: "utf8", env });
@@ -2455,6 +2681,263 @@ void test("a landing runs no AFTER_LAND command when the project's .archon/.env 
 		assert.doesNotMatch(result.stdout, /Running AFTER_LAND/, "no AFTER_LAND command runs");
 		execFileSync("sleep", ["0.5"]);
 		assert.equal(existsSync(join(mac.main, "shell-after-land.txt")), false, "the shell's AFTER_LAND wrote nothing in the main checkout");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+/** Advances pm/branch on origin, merges it into the Run's branch there, and gives back the merge commit. */
+const mergeCommitInRun = (mac: Mac): string => {
+	const writer = concurrentWriter(mac, "pm/branch");
+	execFileSync("git", ["-C", writer, "config", "user.name", "Factory Test"]);
+	execFileSync("git", ["-C", writer, "config", "user.email", "factory-test@example.invalid"]);
+	writeFileSync(join(writer, "advance.txt"), "the destination moved on\n");
+	execFileSync("git", ["-C", writer, "add", "advance.txt"]);
+	execFileSync("git", ["-C", writer, "commit", "-qm", "Advance pm/branch"]);
+	execFileSync("git", ["-C", writer, "push", "-q", "origin", "pm/branch"]);
+	execFileSync("git", ["-C", mac.run, "fetch", "-q", "origin"]);
+	execFileSync("git", ["-C", mac.run, "merge", "-q", "--no-edit", "origin/pm/branch"]);
+
+	return execFileSync("git", ["-C", mac.run, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+};
+
+void test("a --merge landing whose push arrives and whose answer is lost ends as landed", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		const head = mergeCommitInRun(mac);
+		assert.equal(
+			execFileSync("git", ["-C", mac.run, "rev-list", "--parents", "-n", "1", "HEAD"], { encoding: "utf8" }).trim().split(" ").length,
+			3,
+			"the Run's head is a merge commit",
+		);
+		installGitThatLosesThePushAnswer(mac.dir);
+
+		const result = mac.land(["--merge"], { FACTORY_CHECK: "true" });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.ok(existsSync(join(mac.dir, "pushed")), "the stand-in pushed and then failed, so only the answer was lost");
+		assert.equal(ref(mac, "pm/branch"), head, "the merge commit stands at the destination's tip");
+		assert.equal(fileAt(mac, "pm/branch", "advance.txt"), "the destination moved on\n");
+		assert.equal(fileAt(mac, "pm/branch", "squash.txt"), "landed by the Run, refined\n");
+		assert.equal(landingNote(mac), "merged onto pm/branch and pushed it\n");
+		assert.equal(noteIn(mac, "landed"), "yes\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a --merge landing where origin cannot be read back refuses saying it could not be checked", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		const head = mergeCommitInRun(mac);
+		// The push really lands, then fails; every read-back of the destination
+		// after that fails too, as while the connection is still down.
+		installGitThatLosesThePushAnswer(
+			mac.dir,
+			`if [ -e '${join(mac.dir, "pushed")}' ]; then
+case "$*" in
+*"refs/heads/pm/branch:refs/remotes/origin/pm/branch"*) exit 1 ;;
+esac
+fi`,
+		);
+
+		const result = mac.land(["--merge"], { FACTORY_CHECK: "true" });
+
+		assert.notEqual(result.status, 0, "the merge landing is refused while origin cannot be read back");
+		assert.ok(existsSync(join(mac.dir, "pushed")), "the stand-in pushed and then failed");
+		assert.equal(ref(mac, "pm/branch"), head, "origin did take the push");
+		assert.match(`${result.stdout}${result.stderr}`, /whether the work reached pm\/branch could not be checked/, "the refusal says whether the work reached the branch could not be checked");
+		assert.doesNotMatch(`${result.stdout}${result.stderr}`, /nothing was landed|nothing landed|not pushed/, "the refusal never says nothing landed or was not pushed");
+		assert.match(landingNote(mac), /^refused to land: .*could not be checked/);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("under the squash landing a Run whose work stands on the base under another Bead's commit is still refused as adding nothing", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		// The base already carries what the Run did, but under a landing naming
+		// another Bead (fac-2, where this Run lands fac-1): not this landing's own
+		// earlier landing, so the empty squash refuses as it always did.
+		const main = join(mac.dir, "myrepo");
+		execFileSync("git", ["-C", main, "checkout", "-q", "pm/branch"]);
+		writeFileSync(join(main, "squash.txt"), "landed by the Run, refined\n");
+		execFileSync("git", ["-C", main, "add", "squash.txt"]);
+		execFileSync("git", ["-C", main, "commit", "-qm", "Bead fac-2, landed by Archon Run run-999"]);
+		execFileSync("git", ["-C", main, "push", "-q", "origin", "pm/branch"]);
+		const before = ref(mac, "pm/branch");
+
+		const result = mac.land();
+
+		assert.notEqual(result.status, 0, "an empty squash under another Bead's commit is refused");
+		assert.match(result.stderr, /add nothing to pm\/branch/, "the refusal says the work is already there");
+		assert.equal(ref(mac, "pm/branch"), before, "the destination does not move");
+		assert.match(landingNote(mac), /^refused to land: .*add nothing/);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a squash landing retried after its push's answer was lost and origin could not be read back goes on as landed on its earlier landing", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		// The push really lands, then fails; every read-back of the destination
+		// after that fails too, as while the connection is still down.
+		installGitThatLosesThePushAnswer(
+			mac.dir,
+			`if [ -e '${join(mac.dir, "pushed")}' ]; then
+case "$*" in
+*"refs/heads/pm/branch:refs/remotes/origin/pm/branch"*) exit 1 ;;
+esac
+fi`,
+		);
+
+		const refused = mac.land();
+		assert.notEqual(refused.status, 0, "the landing is refused while origin cannot be read back");
+		assert.match(`${refused.stdout}${refused.stderr}`, /whether the work reached pm\/branch could not be checked/);
+		assert.doesNotMatch(`${refused.stdout}${refused.stderr}`, /nothing was landed|nothing landed|not pushed/);
+		const landed = ref(mac, "pm/branch");
+		assert.equal(subject(mac, "pm/branch"), "Bead fac-1, landed by Archon Run run-123", "the earlier landing naming this Run's Bead stands on the destination");
+
+		// The connection is back: the retry adds nothing, recognises that earlier
+		// landing as its own, and goes on as landed without a second commit.
+		rmSync(join(mac.dir, "bin", "git"), { force: true });
+		const retried = mac.land();
+
+		assert.equal(retried.status, 0, retried.stderr || retried.stdout);
+		assert.equal(ref(mac, "pm/branch"), landed, "the destination does not move again");
+		assert.equal(
+			execFileSync("git", ["-C", mac.remote, "rev-list", "--count", "pm/branch"], { encoding: "utf8" }).trim(),
+			"2",
+			"the destination still holds the one squash commit over its starting commit",
+		);
+		assert.equal(landingNote(mac), "squashed onto pm/branch and pushed it\n");
+		assert.equal(noteIn(mac, "landed"), "yes\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("under the squash landing a landing whose title names no Bead or Epic does not count an identically titled commit on the base as its own earlier landing", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		// The base already carries what the Run did, pushed by somebody else under
+		// the one title every unnamed landing shares. This landing's title names no
+		// Bead or Epic, so that commit is not its own earlier landing, however
+		// identical the subject: the empty squash refuses as it always did.
+		const main = join(mac.dir, "myrepo");
+		execFileSync("git", ["-C", main, "checkout", "-q", "pm/branch"]);
+		writeFileSync(join(main, "squash.txt"), "landed by the Run, refined\n");
+		execFileSync("git", ["-C", main, "add", "squash.txt"]);
+		execFileSync("git", ["-C", main, "commit", "-qm", "landed by an unnamed Run"]);
+		execFileSync("git", ["-C", main, "push", "-q", "origin", "pm/branch"]);
+		const before = ref(mac, "pm/branch");
+
+		const result = mac.land([], { WORKFLOW_ID: null, ARGUMENTS: null });
+
+		assert.notEqual(result.status, 0, "an empty squash whose title names no Bead or Epic is refused");
+		assert.match(result.stderr, /add nothing to pm\/branch/, "the refusal says the work is already there");
+		assert.equal(ref(mac, "pm/branch"), before, "the destination does not move");
+		assert.equal(noteIn(mac, "landed"), "", "no landed note is written");
+		assert.match(landingNote(mac), /^refused to land: .*add nothing/);
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a --merge landing retried after its push's answer was lost and origin could not be read back goes on as landed where its merge commit stands below the tip", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		const head = mergeCommitInRun(mac);
+		// The push really lands, then fails; every read-back of the destination
+		// after that fails too, as while the connection is still down.
+		installGitThatLosesThePushAnswer(
+			mac.dir,
+			`if [ -e '${join(mac.dir, "pushed")}' ]; then
+case "$*" in
+*"refs/heads/pm/branch:refs/remotes/origin/pm/branch"*) exit 1 ;;
+esac
+fi`,
+		);
+
+		const refused = mac.land(["--merge"], { FACTORY_CHECK: "true" });
+		assert.notEqual(refused.status, 0, "the merge landing is refused while origin cannot be read back");
+		assert.match(`${refused.stdout}${refused.stderr}`, /whether the work reached pm\/branch could not be checked/);
+		assert.equal(ref(mac, "pm/branch"), head, "origin did take the push");
+
+		// Another landing stands on top of the merge commit, and the connection is
+		// back: the retry finds its own merge commit below the fetched tip, which
+		// proves the first try landed, and goes on as landed without pushing again
+		// or saying that this landing pushed it.
+		const writer = join(mac.dir, "top-writer");
+		execFileSync("git", ["clone", "-q", mac.remote, writer]);
+		execFileSync("git", ["-C", writer, "config", "user.name", "Factory Test"]);
+		execFileSync("git", ["-C", writer, "config", "user.email", "factory-test@example.invalid"]);
+		execFileSync("git", ["-C", writer, "checkout", "-q", "pm/branch"]);
+		writeFileSync(join(writer, "top.txt"), "another landing on top\n");
+		execFileSync("git", ["-C", writer, "add", "top.txt"]);
+		execFileSync("git", ["-C", writer, "commit", "-qm", "Another landing on top"]);
+		execFileSync("git", ["-C", writer, "push", "-q", "origin", "pm/branch"]);
+		const topped = ref(mac, "pm/branch");
+		rmSync(join(mac.dir, "bin", "git"), { force: true });
+
+		const retried = mac.land(["--merge"], { FACTORY_CHECK: "true" });
+
+		assert.equal(retried.status, 0, retried.stderr || retried.stdout);
+		assert.equal(ref(mac, "pm/branch"), topped, "the destination does not move again");
+		assert.equal(
+			execFileSync("git", ["-C", mac.remote, "merge-base", "--is-ancestor", head, "pm/branch"], { encoding: "utf8" }),
+			"",
+			"the merge commit stands below the tip",
+		);
+		assert.equal(landingNote(mac), "the merge already stands on pm/branch\n", "the note says the merge already stands there and never that this landing pushed it");
+		assert.equal(noteIn(mac, "landed"), "yes\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a --merge landing whose merge commit already stands at the destination's tip ends as landed saying the merge already stands there", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		const head = mergeCommitInRun(mac);
+		// The merge commit reached the destination without this landing ever
+		// pushing it: standing at the tip is proof that it landed already.
+		execFileSync("git", ["-C", mac.run, "push", "-q", "origin", "HEAD:refs/heads/pm/branch"]);
+		assert.equal(ref(mac, "pm/branch"), head, "the merge commit stands at the destination's tip");
+
+		const result = mac.land(["--merge"], { FACTORY_CHECK: "true" });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(ref(mac, "pm/branch"), head, "the destination does not move");
+		assert.equal(landingNote(mac), "the merge already stands on pm/branch\n", "the note says the merge already stands there and never that this landing pushed it");
+		assert.equal(noteIn(mac, "landed"), "yes\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a --merge landing that pushes its merge commit says it did", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		const head = mergeCommitInRun(mac);
+		assert.notEqual(ref(mac, "pm/branch"), head, "the merge commit does not stand on the destination yet");
+
+		const result = mac.land(["--merge"], { FACTORY_CHECK: "true" });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(ref(mac, "pm/branch"), head, "this landing pushed the merge commit to the destination's tip");
+		assert.equal(landingNote(mac), "merged onto pm/branch and pushed it\n");
+		assert.equal(noteIn(mac, "landed"), "yes\n");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

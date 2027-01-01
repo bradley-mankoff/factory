@@ -6,7 +6,9 @@
  * through `bin/full-check`, on the shared Mac in tests/fixtures/land-mac.ts. The landing
  * Ask is put in with the real `factory ask` and answered with the real `factory answer`,
  * so a test reads the gate back through the same state those commands wrote. Nothing here
- * looks inside bin/factory.
+ * looks inside bin/factory. bin/factory_core/landing.py is named here so scripts/reach,
+ * which picks a test by the names in its text, runs this test for a change to the landing
+ * module alone.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -16,6 +18,7 @@ import { test } from "node:test";
 import { recordManager } from "./fixtures/factory-home.ts";
 import { epic, rootBead, git, ref, fileAt, lastLandingLine, countingCheck, checkRuns, concurrentWriter, makeMac, landedMac, askLanding, namedSavedOutput } from "./fixtures/land-mac.ts";
 import type { Mac } from "./fixtures/land-mac.ts";
+import { installGitThatLosesThePushAnswer } from "./fixtures/lost-push.ts";
 
 void test("factory ask accepts the landing kind for a promotion and labels the root Bead waiting on the Human", () => {
 	const mac = makeMac();
@@ -879,30 +882,6 @@ const logLines = (path: string): Array<string> =>
 const loggedAs = (order: Array<string>, name: string): string =>
 	order.find((line) => line.startsWith(`${name} `))?.slice(name.length + 1) ?? "";
 
-/**
- * A git stand-in at the edge: the promotion's atomic push really pushes, then reports failure, as a
- * connection dropping before git hears the answer does. `afterwards` is shell run before every other
- * call, which then passes through to the real git.
- */
-const installGitThatLosesThePushAnswer = (mac: Mac, afterwards = ""): void => {
-	const realGit = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
-	writeFileSync(
-		join(mac.dir, "bin", "git"),
-		`#!/bin/sh
-case " $* " in
-*" --atomic "*)
-'${realGit}' "$@"
-: > '${join(mac.dir, "pushed")}'
-exit 1
-;;
-esac
-${afterwards}
-exec '${realGit}' "$@"
-`,
-		{ mode: 0o755 },
-	);
-};
-
 /** The environment a promotion under a stand-in release script and peer runs with. */
 type ReleaseEnvironment = Record<string, string>;
 
@@ -1242,7 +1221,7 @@ void test("factory land --promote where origin took the push and its answer was 
 	try {
 		installReleaseScript(mac);
 		tagRelease(mac);
-		installGitThatLosesThePushAnswer(mac);
+		installGitThatLosesThePushAnswer(mac.dir);
 		askLanding(mac, rootBead, "approve", "yes");
 		const before = ref(mac, "main");
 
@@ -1268,7 +1247,7 @@ void test("factory land --promote where the push's answer was lost and origin st
 		installReleaseScript(mac);
 		tagRelease(mac);
 		// The read-back of both branches fails too, as while the connection is still down.
-		installGitThatLosesThePushAnswer(mac, `if [ -e '${join(mac.dir, "pushed")}' ]; then
+		installGitThatLosesThePushAnswer(mac.dir, `if [ -e '${join(mac.dir, "pushed")}' ]; then
 case "$*" in
 *"refs/heads/main:refs/remotes/origin/main"*"refs/heads/develop:refs/remotes/origin/develop"*) exit 1 ;;
 esac

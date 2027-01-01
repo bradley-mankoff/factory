@@ -1,0 +1,13 @@
+fixture:
+  reached: [resolver-target, resolve, checks, review, review-next, review-withheld, git-config, tell-project-manager]
+bead: "fac-9 · Build the Epic work [P2 · OPEN]"
+prompts: '{"resolve": "Settle the clash.", "review_spec": "Review the resolution."}'
+resolver-target: "Epic: fac-9\nEpic branch: fac-9-epic-work\nEpic branch head: 0123abc\nBase branch: develop\nBase commit: 0456def\nThe clash: the two changed the same lines, so the merge stops at conflicts"
+resolve: {outcome: resolved, question: "", summary: "Resolved epic.txt keeping both sides' work."}
+checks: "CHECKS PASSED"
+code-map: "Analyzed 1 changed file(s):\n  - Overall risk score: 0.10"
+review: {approved: true, feedback: "Approved, except for the finding below.", findings: [{class: unmet_criterion, needs_manager: false, text: "The resolution drops the destination's prompt on save, which its Spec asks for."}]}
+review-next: "rework"
+review-withheld: ""
+git-config: "git-config-guard: no guarded shared git config key changed."
+tell-project-manager: ""

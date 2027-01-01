@@ -280,13 +280,16 @@ nodes:
       attention: "$gate-question.output"
       form: approval
 
+  # Assigned without quotes, because Archon already quotes the Human's words into a shell
+  # step, as factory-resolver's opposite step does. Inside a heredoc those quotes would
+  # stay in the note, an empty reason would arrive as two quote marks, and a reason handed
+  # over as $(cat '<file>') would arrive as that command's text.
   - id: rejected
     depends_on: [taste]
     when: "$taste.output.decision == 'reject'"
     bash: |
-      cat >"$ARTIFACTS_DIR/rejected" <<'REASON'
-      $taste.output.text
-      REASON
+      reason=$taste.output.text
+      printf '%s\n' "$reason" >"$ARTIFACTS_DIR/rejected"
 
   # Lands the way this Mac's Profile says, and refuses a branch the Profile protects. A Bead that
   # wants a demo lands only on the Human's yes.

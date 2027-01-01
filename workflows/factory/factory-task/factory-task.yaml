@@ -42,10 +42,28 @@ nodes:
     bash: '"$HOME/.local/share/factory/bin/git-config-guard" restore'
 
   # A Run that changed no file leaves the `no-commits` note, so nothing lands and its ending is an answer.
+  # Its commits are counted against the base branch here and on origin together, whichever of the two
+  # stands: a base that stands only on origin is still the base it was cut from, and a local base behind
+  # origin's does not make a Run cut from origin's look ahead. Where neither can be read, or git fails,
+  # the step fails instead of reporting nothing changed, so no note stands for bin/finish to earn --force.
   - id: checks
     depends_on: [git-config]
     bash: |
-      if [ -z "$(git log --oneline "$BASE_BRANCH..HEAD")" ]; then
+      base_refs=
+      for ref in "refs/heads/$BASE_BRANCH" "refs/remotes/origin/$BASE_BRANCH"; do
+        if git rev-parse --verify -q "$ref" >/dev/null 2>&1; then
+          base_refs="$base_refs $ref"
+        fi
+      done
+      if [ -z "$base_refs" ]; then
+        echo "The checks cannot tell whether the Run made commits: the base branch $BASE_BRANCH cannot be read here or on origin" >&2
+        exit 1
+      fi
+      if ! commits=$(git log --oneline HEAD --not $base_refs); then
+        echo "The checks cannot tell whether the Run made commits: git could not list the commits past the base branch $BASE_BRANCH" >&2
+        exit 1
+      fi
+      if [ -z "$commits" ]; then
         touch "$ARTIFACTS_DIR/no-commits"; echo "CHECKS SKIPPED: the Run made no commits"
       else
         "$HOME/.local/share/factory/bin/run-check" task

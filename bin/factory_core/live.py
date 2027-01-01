@@ -98,21 +98,27 @@ FACTORY_PROJECT = "factory"
 PEER_TIMEOUT_SECONDS = 5
 
 
-def fetch_origin(repo):
-    """Fetches origin, branches and tags, for one repo, or False when origin cannot be read.
-
-    Nothing may prompt: ssh reads /dev/tty rather than stdin, so it is asked in BatchMode,
-    which refuses a passphrase or an unknown host without trusting that host for the person.
-    BatchMode is added to the repo's own core.sshCommand where it has one, so the key or
-    program the repo chose still serves. The tags are not forced: git's own tag following
-    takes new ones, and a tag moved on origin neither fails the fetch nor moves the
-    person's tag.
-    """
+def origin_read_env(repo):
+    """The environment origin is read under, so nothing may prompt: ssh reads /dev/tty
+    rather than stdin, so it is asked in BatchMode, which refuses a passphrase or an
+    unknown host without trusting that host for the person. BatchMode is added to the
+    repo's own core.sshCommand where it has one, so the key or program the repo chose
+    still serves. fetch_origin and bin/daily-promotion's direct question to origin
+    run under it."""
     status, configured = git_at(repo, "config", "--get", "core.sshCommand")
     ssh = configured if status == 0 and configured else (os.environ.get("GIT_SSH_COMMAND") or "ssh")
     if "BatchMode" not in ssh:
         ssh += " -o BatchMode=yes"
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="false", GIT_SSH_COMMAND=ssh)
+    return dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="false", GIT_SSH_COMMAND=ssh)
+
+
+def fetch_origin(repo):
+    """Fetches origin, branches and tags, for one repo, or False when origin cannot be read.
+
+    The fetch runs under origin_read_env. The tags are not forced: git's own tag following
+    takes new ones, and a tag moved on origin neither fails the fetch nor moves the
+    person's tag.
+    """
     try:
         done = subprocess.run(
             ["git", "-C", repo, "fetch", "--quiet", "origin"],
@@ -120,7 +126,7 @@ def fetch_origin(repo):
             capture_output=True,
             text=True,
             timeout=FETCH_TIMEOUT_SECONDS,
-            env=env,
+            env=origin_read_env(repo),
         )
     except (OSError, subprocess.TimeoutExpired):
         return False

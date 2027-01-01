@@ -114,24 +114,54 @@ def require_landing_approved(repo, bead):
     sys.exit(f"factory: {bead}'s landing Ask could not be read, so nothing was landed.")
 
 
+def _protected_target_answer(*args):
+    """(yes, warning, reason) for one bin/protected-target ask, under one time limit.
+
+    yes is True or False where it answered, with warning holding any settings warning
+    bin/protected-target put on stderr beside its answer ("" where it said none), and
+    None where it could not — no answer within the limit included — with reason then
+    saying why."""
+    try:
+        done = run_bounded([os.path.join(BIN, "protected-target"), *args], default_timeout=30)
+    except OSError as failure:
+        return None, "", str(failure)
+    if done is None:
+        return None, "", "bin/protected-target did not answer within 30 seconds"
+    if done.returncode == 0:
+        return True, done.stderr.strip(), ""
+    if done.returncode == 1:
+        return False, done.stderr.strip(), ""
+    return None, "", done.stderr.strip()
+
+
 def protected_for(project, branch):
     """Whether the Profile's PROTECTED_TARGETS protects branch for project: (protected, reason).
 
     protected is True or False when bin/protected-target, the one owner of that rule, could
     read the Profile, and None when it could not, with reason saying why. Callers make
-    their own one sentence of it, so land and develop share the rule, not the words.
+    their own one sentence of it, so land and develop share the rule, not the words. A
+    settings warning beside an answer is not handed back here: callers proceed on the
+    answer, as landings have, on a last good value or the default.
     """
-    try:
-        done = subprocess.run(
-            [os.path.join(BIN, "protected-target"), project, branch], capture_output=True, text=True
-        )
-    except OSError as failure:
-        return None, str(failure)
-    if done.returncode == 0:
-        return True, ""
-    if done.returncode == 1:
-        return False, ""
-    return None, done.stderr.strip()
+    protected, _warning, reason = _protected_target_answer(project, branch)
+    return protected, reason
+
+
+def named_in_protected_targets(project):
+    """Whether the Profile's PROTECTED_TARGETS names project at all: (named, reason).
+
+    named is True or False when bin/protected-target --named, the one owner of that rule,
+    could read the Profile, and None when it could not, with reason saying why: a bare
+    entry names its repo, as does one naming branches it protects, and a repo with no
+    entry is not named. An answer carrying a settings warning counts as could not be
+    read here — the value beside a warning is a last good one or a default, never
+    taken as the answer, so a caller names its project as skipped instead of acting
+    on it in silence. Callers make their own one sentence of it, as protected_for.
+    """
+    named, warning, reason = _protected_target_answer("--named", project)
+    if warning:
+        return None, warning
+    return named, reason
 
 
 def require_target_not_protected(repo, onto):
@@ -228,10 +258,13 @@ def land_main_checkout():
     return main_checkout(top.stdout.strip())
 
 
-# What bin/land exits with where the commits do not apply cleanly, and where the check ran
-# on the joined tree and failed.
+# What bin/land exits with where the commits do not apply cleanly, where the check ran
+# on the joined tree and failed, and where either a push's destination could not be
+# read back from origin or a pull request's merge could not be checked at its commit,
+# so whether the work landed could not be checked.
 LAND_CLASH_STATUS = 76
 LAND_CHECK_FAILED_STATUS = 77
+LAND_COULD_NOT_BE_CHECKED_STATUS = 78
 
 
 class Landing(NamedTuple):
@@ -264,9 +297,12 @@ def run_bin_land(worktree, base, arguments, extra=(), title=""):
     left a check's whole output there (`squash-check-output`, which every landing's
     check leaves) keeps that folder standing, at the path the refusal
     names, for the caller to read the failure from (fac-as77.67.2). This returns a
-    Landing: that line — the merged pull request or the squash — and the
-    steps bin/land itself left after the landing (the merged branch left on origin
-    when deleting it was refused, in bin/land's own sentence with git's reason).
+    Landing: that line — the merged pull request or the squash — with an empty note
+    where bin/land refused, since nothing reads a refused landing's line off this
+    result (a refusal that could not be checked is told apart by its status 78) —
+    and the steps bin/land itself left after the landing
+    (the merged branch left on origin when deleting it was refused, in bin/land's own
+    sentence with git's reason).
     Its output is passed through to this
     command's own, so a caller reads the landing as bin/land told it.
     The note is the wording a Run's Bead record and an
@@ -288,7 +324,6 @@ def run_bin_land(worktree, base, arguments, extra=(), title=""):
 
     env = dict(os.environ)
     env.pop("WORKFLOW_ID", None)
-    env.pop("ADOPTED_RUN_DIR", None)
     env["ARGUMENTS"] = arguments
     caller_artifacts = env.get("ARTIFACTS_DIR", "")
     if caller_artifacts:
@@ -776,6 +811,12 @@ def land_epic(epic, onto=None):
                 "its approval unused, and nothing was landed"
             )
             return
+        if landing.status == LAND_COULD_NOT_BE_CHECKED_STATUS:
+            # bin/land could not prove whether its push arrived or its pull
+            # request merged, and has already said so in its own sentence above:
+            # this command adding that nothing was landed would say what neither
+            # knows (fac-as77.177.2, fac-as77.177.3).
+            sys.exit(1)
         sys.exit(f"factory: bin/land refused to land {epic}'s branch {branch} on {target}, so nothing was landed")
     # The landing happened, so every step below runs even when an earlier one fails: a
     # failure is named in the last line as a step left for the Manager that started the review, and never

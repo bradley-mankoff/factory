@@ -296,6 +296,9 @@ if [ -f "$durations" ]; then
 fi
 times > "$factory_check_tmp/times"
 # One sum in seconds, the shell's own user and system times and its children's beside them,
-# so the closing line can be read against an allowance given in processor seconds.
-awk 'function secs(field) {at = index(field, "m"); return substr(field, 1, at - 1) * 60 + substr(field, at + 1, length(field) - at - 1)} NR==1 {total = secs($1) + secs($2)} NR==2 {printf "check: processor time: %.3fs\n", total + secs($1) + secs($2)}' "$factory_check_tmp/times"
+# so the closing line can be read against an allowance given in processor seconds. LC_ALL=C
+# and reading a comma as the decimal point it is: in a language whose decimals take a comma an
+# awk without them drops everything after the point in a time written with one and prints the
+# sum with a comma, so the same times summed two ways.
+LC_ALL=C awk 'function secs(field) {gsub(/,/, ".", field); at = index(field, "m"); return substr(field, 1, at - 1) * 60 + substr(field, at + 1, length(field) - at - 1)} NR==1 {total = secs($1) + secs($2)} NR==2 {printf "check: processor time: %.3fs\n", total + secs($1) + secs($2)}' "$factory_check_tmp/times"
 exit "$status"

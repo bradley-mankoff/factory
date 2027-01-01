@@ -280,7 +280,7 @@ void test("bin/review-findings knows the six kinds, and one it does not know fai
 });
 
 void test("each review's answer may hold exactly the six kinds bin/review-findings knows (fac-as77.193.1)", () => {
-	for (const workflow of ["factory-build", "factory-epic-review"]) {
+	for (const workflow of ["factory-build", "factory-epic-review", "factory-resolver"]) {
 		const allowed = /class: \{type: string, enum: \[([^\]]+)\]\}/.exec(readFileSync(join(root, "workflows", "factory", workflow, `${workflow}.yaml`), "utf8"));
 		assert.deepEqual(allowed?.[1]?.split(", "), kinds, `${workflow}'s review may give each of them`);
 	}

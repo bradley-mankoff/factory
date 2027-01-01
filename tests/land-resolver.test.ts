@@ -9,7 +9,9 @@
  * through `bin/land` — its merge branch lands the landing-follows kind. The seam is
  * that command on the shared Mac in tests/fixtures/land-mac.ts, and below it the
  * Workflow's shell nodes read out of factory-resolver.yaml and run as Archon runs
- * them. Nothing here looks inside bin/factory.
+ * them. Nothing here looks inside bin/factory. bin/factory_core/landing.py is named here
+ * so scripts/reach, which picks a test by the names in its text, runs this test for a
+ * change to the landing module alone.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -319,9 +321,70 @@ const runResolverNode = (
 
 	if (!options.env?.INPUTS_FOLLOWS) {delete env.INPUTS_FOLLOWS;}
 
-	delete env.ADOPTED_RUN_DIR;
-
 	return spawnSync("bash", ["-c", body], { cwd: worktree, encoding: "utf8", env });
+};
+
+/** One finding as the review node answers with it, in a class bin/review-findings reads. */
+type ReviewFinding = { class: string; needs_manager: boolean; text: string };
+
+/**
+ * Runs factory-resolver's settling of the review as Archon gates it: review-next reads
+ * the review's approved word and its findings through bin/review-findings, and its
+ * answer chooses which shell node follows — review-notes on a done answer,
+ * review-withheld otherwise. The conditions themselves are judged by archon workflow
+ * test on the Workflow's fixtures; here the steps run as Archon runs them.
+ */
+const settleReview = (
+	mac: Mac,
+	worktree: string,
+	artifacts: string,
+	review: { approved: boolean; feedback: string; findings: Array<ReviewFinding> },
+	options: { env?: Record<string, string> } = {},
+): string => {
+	const findings = JSON.stringify(review.findings);
+
+	const next = runResolverNode(mac, worktree, artifacts, "review-next", {
+		env: options.env,
+		splice: { "$review.output.findings": findings, "$review.output.approved": String(review.approved) },
+	});
+
+	assert.equal(next.status, 0, next.stderr);
+	const answer = next.stdout.trim();
+
+	if (answer === "done") {
+		const notes = runResolverNode(mac, worktree, artifacts, "review-notes", { env: options.env, splice: { "$review.output.findings": findings } });
+		assert.equal(notes.status, 0, notes.stderr);
+	} else {
+		const withheld = runResolverNode(mac, worktree, artifacts, "review-withheld", {
+			env: options.env,
+			splice: { "$review.output.findings": findings, "$review.output.feedback": review.feedback },
+		});
+
+		assert.equal(withheld.status, 0, withheld.stderr);
+	}
+
+	return answer;
+};
+
+/** bin/finish on this Run's artifacts, as the tell-project-manager node runs it. */
+const runResolverFinish = (mac: Mac, worktree: string, artifacts: string): void => {
+	const finished = spawnSync(join(root, "bin", "finish"), ["factory-resolver"], {
+		cwd: worktree,
+		encoding: "utf8",
+		env: {
+			...process.env,
+			HOME: mac.home,
+			PATH: `${join(mac.dir, "bin")}:${process.env.PATH ?? ""}`,
+			BD_STATE: join(mac.dir, "beads.json"),
+			HERDR_LOG: join(mac.dir, "herdr.log"),
+			ARCHON_LOG: join(mac.dir, "archon.log"),
+			ARTIFACTS_DIR: artifacts,
+			WORKFLOW_ID: "resolver-run-1",
+			ARGUMENTS: `pm-repo · ${epic}`,
+		},
+	});
+
+	assert.equal(finished.status, 0, finished.stderr);
 };
 
 /**
@@ -735,7 +798,7 @@ void test("a resolver in a repo with no origin refuses at its target, before any
 	}
 });
 
-void test("a resolution review that withholds leaves its findings on the Epic and moves no branch", () => {
+void test("a resolution review that withholds puts every finding on the Epic with its class and moves no branch", () => {
 	const mac = makeMac();
 
 	try {
@@ -752,15 +815,23 @@ void test("a resolution review that withholds leaves its findings on the Epic an
 
 		const feedback = "The resolution drops the destination's prompt on save, which its Spec asks for.";
 
-		const result = runResolverNode(mac, worktree, artifacts, "review-withheld", {
-			splice: { "$review.output.feedback": feedback },
-		});
+		const findings: Array<ReviewFinding> = [
+			{ class: "unmet_criterion", needs_manager: false, text: "The resolution drops the destination's prompt on save." },
+			{ class: "note", needs_manager: false, text: "The merged file keeps a spare line nobody asked for." },
+		];
 
-		assert.equal(result.status, 0, result.stderr);
+		const answer = settleReview(mac, worktree, artifacts, { approved: false, feedback, findings });
+		assert.equal(answer, "rework", "a refusal settles through bin/review-findings next, not the review's word alone");
+
 		const comments = mac.comments(epic);
 		assert.equal(comments.length, 1, "the withheld findings stand on the Epic");
 		assert.match(comments[0], /Resolution review withheld approval/, "the comment names the withheld resolution review");
 		assert.ok(comments[0].includes(feedback), "the comment holds the review's feedback exactly as worded, apostrophe and all");
+
+		for (const finding of findings) {
+			assert.ok(comments[0].includes(`- ${finding.class} (needs_manager=${finding.needs_manager}): ${finding.text}`), `the comment holds the ${finding.class} finding with its class`);
+		}
+
 		assert.match(readFileSync(join(artifacts, "resolver-ending"), "utf8"), /withheld approval/, "the ending note bin/finish reports");
 		assert.equal(ref(mac, epicBranch), epicBranchBefore, "the Epic branch did not move");
 		assert.equal(ref(mac, "develop"), developBefore, "the destination did not move");
@@ -958,6 +1029,183 @@ void test("a landing-follows settlement that leaves the landing branch's files a
 		git(mac.repo, "fetch", "-q", "origin", "base", "develop");
 		assert.equal(spawnSync("git", ["-C", mac.repo, "merge-base", "--is-ancestor", "origin/develop", "origin/base"]).status, 0, "the followed branch stands merged into the landing branch, so em opens the Epic");
 		assert.match(readFileSync(join(artifacts, "landing"), "utf8"), /Epic fac-9 can be opened/, "the landing note bin/finish reports says the Epic can be opened");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("an approved resolution review's small thing and note go on the Epic as one comment before the landing, the Epic lands, and bin/finish's Notice names 2 notes on the Epic", () => {
+	const mac = makeMac();
+
+	try {
+		clashOnDevelop(mac);
+		mac.approveEpicReview(undefined, "develop");
+
+		const { artifacts, worktree } = startResolverRun(mac);
+
+		assert.equal(runResolverNode(mac, worktree, artifacts, "resolver-target").status, 0);
+		stubResolveMerge(worktree);
+		assert.equal(runResolverNode(mac, worktree, artifacts, "checks").status, 0);
+
+		const findings: Array<ReviewFinding> = [
+			{ class: "small", needs_manager: false, text: "epic.txt:1 names the old setting." },
+			{ class: "note", needs_manager: false, text: "The destination may want the merged prompt wording settled in its own Bead." },
+		];
+
+		const answer = settleReview(mac, worktree, artifacts, { approved: true, feedback: "The resolution keeps both sides' behaviour.", findings });
+		assert.equal(answer, "done", "small things and notes do not withhold approval");
+		assert.equal(readFileSync(join(artifacts, "spec-notes"), "utf8"), "2\n", "the count bin/finish names stands before the landing");
+
+		for (const node of ["approve-epic", "land-epic"]) {
+			const doneNode = runResolverNode(mac, worktree, artifacts, node);
+			assert.equal(doneNode.status, 0, `${node}: ${doneNode.stderr}`);
+		}
+
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n" + "another Epic's work on develop\n", "develop carries the resolution although nobody mended the small thing in this Run");
+		const notes = mac.comments(epic).filter((comment) => comment.includes("Resolution review notes"));
+		assert.equal(notes.length, 1, "one comment on the Epic holds what the approval noticed");
+
+		for (const finding of findings) {
+			assert.ok(notes[0].includes(`- ${finding.class} (needs_manager=${finding.needs_manager}): ${finding.text}`), `the comment holds the ${finding.class} finding's text`);
+		}
+
+		runResolverFinish(mac, worktree, artifacts);
+		assert.match(mac.notice("pm-repo"), /left 2 notes on Bead fac-9/, "the Notice names how many notes the approval left, and on which Bead");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("an approved resolution review with an empty findings list lands and leaves no notes comment on the Epic", () => {
+	const mac = makeMac();
+
+	try {
+		clashOnDevelop(mac);
+		mac.approveEpicReview(undefined, "develop");
+
+		const { artifacts, worktree } = startResolverRun(mac);
+
+		assert.equal(runResolverNode(mac, worktree, artifacts, "resolver-target").status, 0);
+		stubResolveMerge(worktree);
+		assert.equal(runResolverNode(mac, worktree, artifacts, "checks").status, 0);
+
+		const answer = settleReview(mac, worktree, artifacts, { approved: true, feedback: "The resolution keeps both sides' behaviour.", findings: [] });
+		assert.equal(answer, "done");
+		assert.equal(existsSync(join(artifacts, "spec-notes")), false, "nothing noticed leaves bin/finish no count to name");
+
+		for (const node of ["approve-epic", "land-epic"]) {
+			const doneNode = runResolverNode(mac, worktree, artifacts, node);
+			assert.equal(doneNode.status, 0, `${node}: ${doneNode.stderr}`);
+		}
+
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n" + "another Epic's work on develop\n", "develop carries the resolution");
+		assert.equal(mac.comments(epic).filter((comment) => comment.includes("Resolution review notes")).length, 0, "no notes comment stands on the Epic");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("an approval that lists an unmet criterion is a refusal: it lands nothing, moves no branch and puts that finding on the Epic", () => {
+	const mac = makeMac();
+
+	try {
+		clashOnDevelop(mac);
+		mac.approveEpicReview(undefined, "develop");
+		const oldHead = git(mac.epicWorktree, "rev-parse", "HEAD");
+		const developBefore = ref(mac, "develop");
+		const epicBranchBefore = ref(mac, epicBranch);
+
+		const { artifacts, worktree } = startResolverRun(mac);
+
+		assert.equal(runResolverNode(mac, worktree, artifacts, "resolver-target").status, 0);
+		stubResolveMerge(worktree);
+		assert.equal(runResolverNode(mac, worktree, artifacts, "checks").status, 0);
+
+		const findings: Array<ReviewFinding> = [
+			{ class: "unmet_criterion", needs_manager: false, text: "The resolution drops the destination's prompt on save, which its Spec asks for." },
+		];
+
+		const answer = settleReview(mac, worktree, artifacts, { approved: true, feedback: "Approved, except for the finding below.", findings });
+		assert.notEqual(answer, "done", "an approval listing a finding that withholds approval is a refusal, as in the other reviews");
+
+		const withheld = mac.comments(epic).filter((comment) => comment.includes("Resolution review withheld approval"));
+		assert.equal(withheld.length, 1, "the refusal's findings go on the Epic");
+		assert.ok(withheld[0].includes("- unmet_criterion (needs_manager=false): The resolution drops the destination's prompt on save, which its Spec asks for."), "the comment holds the unmet criterion with its class");
+		assert.match(readFileSync(join(artifacts, "resolver-ending"), "utf8"), /withheld approval/, "the ending note bin/finish reports");
+		assert.equal(ref(mac, epicBranch), epicBranchBefore, "the Epic branch did not move");
+		assert.equal(ref(mac, "develop"), developBefore, "the destination did not move");
+		assert.ok(mac.bead(epic).labels.includes(`epic-review-approved:${oldHead}`), "the approval still names the old head");
+		assert.ok(!mac.bead(epic).labels.includes("landing-used"), "the approval was not spent");
+		assert.equal(mac.bead(epic).status, "open", "the Epic stays open");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("for a landing branch and the branch it follows, an approved review's small thing and note go on the waiting Epic as one comment, the merge lands, and bin/finish's Notice names 2 notes on that Bead", () => {
+	const mac = makeMac();
+
+	try {
+		const { artifacts, worktree, env } = startLandingFollowsRun(mac);
+
+		assert.equal(runResolverNode(mac, worktree, artifacts, "resolver-target", { env }).status, 0);
+		stubResolveFollowsMerge(worktree);
+		assert.equal(runResolverNode(mac, worktree, artifacts, "checks", { env }).status, 0);
+
+		const findings: Array<ReviewFinding> = [
+			{ class: "small", needs_manager: false, text: "clash.txt:1 keeps the old heading." },
+			{ class: "note", needs_manager: false, text: "The followed branch may want its heading settled in its own Bead." },
+		];
+
+		const answer = settleReview(mac, worktree, artifacts, { approved: true, feedback: "The resolution keeps both sides' behaviour.", findings }, { env });
+		assert.equal(answer, "done", "small things and notes do not withhold approval");
+
+		for (const node of ["approve-epic", "land-epic"]) {
+			const doneNode = runResolverNode(mac, worktree, artifacts, node, { env });
+			assert.equal(doneNode.status, 0, `${node}: ${doneNode.stderr}`);
+		}
+
+		assert.equal(fileAt(mac, "base", "clash.txt"), "the landing branch's work\n" + "the followed branch's work\n", "the landing branch carries the settlement");
+		const notes = mac.comments(epic).filter((comment) => comment.includes("Resolution review notes"));
+		assert.equal(notes.length, 1, "one comment on the waiting Epic holds what the approval noticed");
+
+		for (const finding of findings) {
+			assert.ok(notes[0].includes(`- ${finding.class} (needs_manager=${finding.needs_manager}): ${finding.text}`), `the comment holds the ${finding.class} finding's text`);
+		}
+
+		runResolverFinish(mac, worktree, artifacts);
+		assert.match(mac.notice("pm-repo"), /left 2 notes on Bead fac-9/, "the Notice names how many notes the approval left, and on which Bead");
+		assert.match(mac.notice("pm-repo"), /Epic fac-9 can be opened/, "the Notice still says the Epic can be opened");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("for a landing branch and the branch it follows, an approval that lists an unmet criterion lands nothing, moves no branch and puts that finding on the waiting Epic", () => {
+	const mac = makeMac();
+
+	try {
+		const { artifacts, worktree, env } = startLandingFollowsRun(mac);
+		const baseBefore = ref(mac, "base");
+		const developBefore = ref(mac, "develop");
+
+		assert.equal(runResolverNode(mac, worktree, artifacts, "resolver-target", { env }).status, 0);
+		stubResolveFollowsMerge(worktree);
+		assert.equal(runResolverNode(mac, worktree, artifacts, "checks", { env }).status, 0);
+
+		const findings: Array<ReviewFinding> = [
+			{ class: "unmet_criterion", needs_manager: false, text: "The settlement drops the landing branch's heading, which its work asks for." },
+		];
+
+		const answer = settleReview(mac, worktree, artifacts, { approved: true, feedback: "Approved, except for the finding below.", findings }, { env });
+		assert.notEqual(answer, "done", "an approval listing a finding that withholds approval is a refusal here too");
+
+		const withheld = mac.comments(epic).filter((comment) => comment.includes("Resolution review withheld approval"));
+		assert.equal(withheld.length, 1, "the refusal's findings go on the waiting Epic");
+		assert.ok(withheld[0].includes("- unmet_criterion (needs_manager=false): The settlement drops the landing branch's heading, which its work asks for."), "the comment holds the unmet criterion with its class");
+		assert.equal(ref(mac, "base"), baseBefore, "the landing branch did not move");
+		assert.equal(ref(mac, "develop"), developBefore, "the followed branch did not move");
+		assert.equal(mac.bead(epic).status, "open", "the Epic stays open to be opened");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
