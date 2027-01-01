@@ -32,7 +32,7 @@ nodes:
   # inside the Bead sends its findings to the work agent in the next round of this same Run,
   # instead of ending the Run and paying for a fresh start; at most three rounds run. The loop
   # ends when the review approved, or when a finding that withholds approval has needs_manager
-  # true, because that finding would change what the Bead asks and is the Epic Owner's to
+  # true, because that finding would change what the Bead asks and is the Epic Manager's to
   # decide. Running out of rounds approves nothing: the loop completes with the last review's
   # refusal standing, and the steps after it treat the Run as withheld. The work agent keeps
   # its session between rounds, so it does not read the Bead and the code again; the reviewer
@@ -136,7 +136,7 @@ nodes:
       findings=$rounds.output.findings
       printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" small
 
-  # The rest an approved spec review noticed goes on the Bead, for the Epic Owner to decide on.
+  # The rest an approved spec review noticed goes on the Bead, for the Epic Manager to decide on.
   - id: spec-notes
     depends_on: [rounds]
     when: "$rounds.output.approved == true"
@@ -200,7 +200,7 @@ nodes:
     when: "$rounds.output.approved == true"
     bash: '"$HOME/.local/share/factory/bin/run-check" recheck'
 
-  # The Epic Owner puts the `demo` label on a Bead a person judges by looking at it. Labels that
+  # The Epic Manager puts the `demo` label on a Bead a person judges by looking at it. Labels that
   # cannot be read end the Run here, because taking that for "no" would land the work without his yes.
   - id: wants-demo
     depends_on: [recheck]

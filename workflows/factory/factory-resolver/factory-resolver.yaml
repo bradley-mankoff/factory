@@ -218,7 +218,7 @@ nodes:
 
       No other review follows yours, so hold the resolution against the convention
       pages and the shared design too. This answer has no list of findings: put every
-      finding into `feedback`, each with its class, because that is all the Epic Owner
+      finding into `feedback`, each with its class, because that is all the Epic Manager
       gets to read.
 
       The two sides and their heads are:

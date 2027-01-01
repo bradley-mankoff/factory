@@ -4,7 +4,7 @@ You say what a project should do, in a few plain sentences. The Factory asks you
 
 ## What sets this Factory apart
 
-1. **Several ways in, for different ways of working.** You can work on one project over time or on many at once, and choose how close to stay at each moment. Open the status page, on the Mac or the phone, to see what is going and answer what waits on you. Talk to the GM to work across projects, to a Project Manager to work on one project, or to an Epic Owner to shape one piece of work.
+1. **Several ways in, for different ways of working.** You can work on one project over time or on many at once, and choose how close to stay at each moment. Open the status page, on the Mac or the phone, to see what is going and answer what waits on you. Talk to the GM to work across projects, to a Project Manager to work on one project, or to an Epic Manager to shape one piece of work.
 2. **It is customizable.** Each Mac's Profile says how its Factory behaves, each kind of agent runs on its own list of models, and you can add Workflows of your own beside the core ones. An update never overwrites your choices.
 3. **It scales with intelligence.** The judgment lives in models, not in fixed scripts, so agents pick or write the Workflow that fits the work. A better model gives a better plan, a better review and a better result.
 4. **It is lean, and the same everywhere.** It stands on tools that already exist (pi, Archon, Beads and herdr) with a small core of its own. Every project has the same shape: a Project Manager, Beads for the work, and Runs that build, check and review each Bead before it lands.
@@ -29,15 +29,15 @@ flowchart TD
         Human["You"]
         GM["GM: all projects"]
         PM["Project Manager: one project"]
-        EO["Epic Owner: plans one Epic, starts its builds"]
+        EM["Epic Manager: plans one Epic, has its Beads built"]
         Run["Run: builds, checks and reviews one Bead"]
         Human --> GM
         Human --> PM
         GM -->|"your idea, in your words"| PM
-        PM -->|"opens an Epic"| EO
-        EO -->|"questions, a Spec to approve"| Human
-        EO -->|"starts one for each Bead"| Run
-        Run -->|"says how it ended"| EO
+        PM -->|"opens an Epic"| EM
+        EM -->|"questions, a Spec to approve"| Human
+        EM -->|"has one built for each Bead"| Run
+        Run -->|"says how it ended"| EM
         Run -->|"a demo to judge"| Human
     end
 ```

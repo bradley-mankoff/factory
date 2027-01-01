@@ -6,10 +6,10 @@ What each word means, in two or three sentences. Every file in this repo uses th
 
 - **Human**: the person who owns every project and decides what matters. The Factory asks him only what he alone can answer.
 - **Agent**: a model session with its own instructions, tools and lifetime. The agent in a step of a Run is named by its work: the work agent, the spec review agent, the demo agent, the Scout.
-- **Manager**: an agent the Human can talk to, in a herdr pane of its own: the GM, a Project Manager or an Epic Owner.
+- **Manager**: an agent the Human can talk to, in a herdr pane of its own: the GM, a Project Manager or an Epic Manager.
 - **GM**: the agent over all of a Mac's Project Managers. It keeps the Human's roadmap, takes an Idea to the right project and catches him up when he asks.
 - **Project Manager**: the agent that leads one project. It takes each new Idea to an Epic, answers other projects, and moves develop onto main on the Human's word.
-- **Epic Owner**: the agent that plans one Epic and answers for it, from the grilling to the landing. It has the Epic built by the program (`factory build <epic id>`) and decides what needs a decision when a build does not land.
+- **Epic Manager**: the agent that plans one Epic and answers for it, from the grilling to the landing. It has the Epic built by the program (`factory build <epic id>`) and decides what needs a decision when a build does not land.
 - **Scout**: an agent that looks something up and hands back a short answer and a findings file.
 - **Council**: the GM settling one question with two or more Project Managers, so the Human decides once. Each of them is a **member**, and writes one reply.
 
@@ -24,7 +24,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Map**: an Epic for an Idea too big for one Spec. Each of its Beads settles one question, and each Spec it settles becomes an Epic.
 - **Bead**: one piece of work in Beads (`bd`): a thin slice that can be shown working by itself and fits in one fresh session. It names the Beads it waits for.
 - **Root Bead**: the Epic labelled `project-root` that stands for a whole project. It carries the project's priority, due date and state, and its description says what the project owns.
-- **Decided without asking**: the title of a comment on an Epic that lists what its Owner settled alone, so that the Human can object.
+- **Decided without asking**: the title of a comment on an Epic that lists what its Epic Manager settled alone, so that the Human can object.
 - **Decision**: a question only the Human can answer.
 - **Ask**: one thing that waits on the Human: a grilling round, a Spec to review, a Decision, a Human gate, or moving develop onto main. A Bead holds one open Ask at a time. An Ask is open until he answers, and done when the Manager that owns it has acted on the answer.
 - **Notice**: one dated line that reaches a Manager as a message of its own. It says what was true when it was written. It starts an idle Manager's turn, and reaches a busy one when its turn ends, or before its next step when the sender chose `--now`; sent with `--later` it starts no turn and opens no closed Manager, and waits in the Notice file until the next line without `--later`, or the Human's prompt, brings it in together with that line, in the order sent.

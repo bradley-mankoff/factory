@@ -1,6 +1,6 @@
 ---
 name: grilling
-description: Interview the Human about an Idea in rounds of numbered questions, each with a recommended answer, until you share one understanding. Use before to-spec, when an Epic Owner receives an Idea, or when asked to grill an Idea, plan or design.
+description: Interview the Human about an Idea in rounds of numbered questions, each with a recommended answer, until you share one understanding. Use before to-spec, when an Epic Manager receives an Idea, or when asked to grill an Idea, plan or design.
 license: MIT. Adapted from Matt Pocock's grilling and grill-with-docs skills, copyright 2026 Matt Pocock; full text in LICENSE.txt beside this file.
 ---
 
