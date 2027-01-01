@@ -203,15 +203,22 @@ def bd_folder(command):
     return command[2] if command[:2] == ["bd", "-C"] and os.path.isdir(command[2]) else None
 
 
-def _spawn(command, cwd, env=None, stdin=None):
+# How long a command ended for its process group may run on after SIGTERM before SIGKILL:
+# two seconds, so a program asked to stop has time to end what it started itself (fac-as77.230.15).
+GROUP_TERM_GRACE_SECONDS = 2.0
+
+
+def _spawn(command, cwd, env=None, stdin=None, process_group=False):
     """Starts one read or write with its output captured as text, under `env` where one is given.
 
-    With `stdin` given the command's standard input is a pipe for run_bounded to feed; without it the command inherits its caller's, as every read before did.
+    With `stdin` given the command's standard input is a pipe for run_bounded to feed; without it the command inherits its caller's, as every read before did. With `process_group`,
+    the command leads a process group of its own, so ending it at the limit can ask the
+    whole group to stop and then kill it, children included.
     """
-    return subprocess.Popen(command, cwd=cwd or bd_folder(command), stdin=subprocess.PIPE if stdin is not None else None, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+    return subprocess.Popen(command, cwd=cwd or bd_folder(command), stdin=subprocess.PIPE if stdin is not None else None, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, start_new_session=process_group)
 
 
-def _launch_read(command, cwd, env=None, stdin=None):
+def _launch_read(command, cwd, env=None, stdin=None, process_group=False):
     """Starts one bounded read and registers it, as one step a stop signal cannot break into.
 
     Checking the stopping flag, spawning the read and registering it happen
@@ -233,7 +240,7 @@ def _launch_read(command, cwd, env=None, stdin=None):
     with _RUNNING_READS_LOCK:
         process = None
         if not _STOPPING.is_set():
-            process = _spawn(command, cwd, env, stdin)
+            process = _spawn(command, cwd, env, stdin, process_group)
             _RUNNING_READS.add(process)
     if _STOPPING.is_set():
         _finish_stop()
@@ -339,7 +346,59 @@ def stop_reads_when_signalled():
         pass
 
 
-def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, limits=None, track=True, env=None, input=None):
+def _group_alive(group):
+    """Whether any process still stands in the group `group` leads."""
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def _end_process_group(process):
+    """Ends a whole process group: SIGTERM to the group first, SIGKILL after the grace.
+
+    The program gets its two seconds to end what it started itself (its own pi, say);
+    a group still standing then is killed whole, so no child outlives the timed-out
+    command. The leader is reaped before the group is judged empty, so a zombie leader
+    does not count as a survivor.
+    """
+    try:
+        group = os.getpgid(process.pid)
+    except OSError:
+        group = process.pid
+    try:
+        os.killpg(group, signal.SIGTERM)
+    except OSError:
+        try:
+            process.terminate()
+        except (OSError, ValueError):
+            pass
+    grace_ends = time.monotonic() + GROUP_TERM_GRACE_SECONDS
+    while time.monotonic() < grace_ends:
+        if process.poll() is not None and not _group_alive(group):
+            return
+        time.sleep(0.01)
+    if process.poll() is None or _group_alive(group):
+        try:
+            os.killpg(group, signal.SIGKILL)
+        except OSError:
+            try:
+                process.kill()
+            except (OSError, ValueError):
+                pass
+    try:
+        process.wait(timeout=GROUP_TERM_GRACE_SECONDS)
+    except Exception:
+        pass
+    killed_ends = time.monotonic() + GROUP_TERM_GRACE_SECONDS
+    while _group_alive(group) and time.monotonic() < killed_ends:
+        time.sleep(0.01)
+
+
+def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, limits=None, track=True, env=None, input=None, process_group=False):
     """Runs one external read, cut off at a hard deadline, or None when it does not answer.
 
     The one timeout plumbing every bounded read shares — a bd read, an Archon read, a
@@ -361,6 +420,10 @@ def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, lim
     command it ran. Given `input`, that text is fed to the command's standard input,
     the one way a command whose work arrives there — bin/review-findings reads the
     findings it answers from — can be run through this same plumbing instead of a second.
+    With `process_group`, the command runs as the leader of its own process group and a
+    cut-off command is ended whole: SIGTERM to the group, so the program can end what it
+    started, and SIGKILL to the group after GROUP_TERM_GRACE_SECONDS, so nothing it
+    started runs on behind it (fac-as77.230.15).
     """
     if limits is not None:
         timeout = limits.timeout()
@@ -372,20 +435,23 @@ def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, lim
             return None
     else:
         timeout = default_timeout
-    process = _launch_read(command, cwd, env, input) if track else _spawn(command, cwd, env, input)
+    process = _launch_read(command, cwd, env, input, process_group) if track else _spawn(command, cwd, env, input, process_group)
     try:
         stdout, stderr = process.communicate(input=input, timeout=timeout)
     except subprocess.TimeoutExpired:
         if limits is not None:
             limits.note_cutoff()
-        process.kill()
-        # Wait for the killed process itself, then close its pipes: waiting on the
-        # pipes (a second communicate) would wait until every holder of them closes
-        # them, including a child the killed read left behind still sleeping.
-        try:
-            process.wait()
-        except Exception:
-            pass
+        if process_group:
+            _end_process_group(process)
+        else:
+            process.kill()
+            # Wait for the killed process itself, then close its pipes: waiting on the
+            # pipes (a second communicate) would wait until every holder of them closes
+            # them, including a child the killed read left behind still sleeping.
+            try:
+                process.wait()
+            except Exception:
+                pass
         for pipe in (process.stdin, process.stdout, process.stderr):
             if pipe is None:
                 continue

@@ -202,7 +202,7 @@ def expand_source(source):
     return source
 
 
-def _resolve_local(path, base_dir):
+def resolve_local(path, base_dir):
     """A local source as the absolute path it names: `~/` and `$HOME/` filled in, and a
     relative path read against `base_dir` (the folder it was recorded from), or left as
     written when there is no base to read it against."""
@@ -350,7 +350,7 @@ def _identity(reading, base_dir=None):
         return _name_parts(reading.name)
     if reading.kind == "git":
         return reading.name, None
-    path = _resolve_local(reading.name, base_dir)
+    path = resolve_local(reading.name, base_dir)
     if os.path.isdir(path):
         try:
             with open(os.path.join(path, "package.json"), encoding="utf-8") as handle:
@@ -546,7 +546,7 @@ def _person_loads(person_dir):
     things = {}
     for source in [source for source in sources if isinstance(source, str)] + _person_extensions(person_dir):
         reading = read_source(source)
-        shown = _resolve_local(reading.name, person_dir) if reading.kind == "local" else source.strip()
+        shown = resolve_local(reading.name, person_dir) if reading.kind == "local" else source.strip()
         kind = _kind_on_disk(shown) if reading.kind == "local" else "package"
         if kind:
             last, scope = _identity(reading, person_dir)
@@ -601,7 +601,7 @@ def carry_over(profile, person_dir):
             # An old line's relative path was read from install's folder, so it is
             # carried as the absolute path it named there: ADDONS paths must not
             # be relative (see parse_addons).
-            source = _resolve_local(word, os.getcwd()) if reading.kind == "local" else word
+            source = resolve_local(word, os.getcwd()) if reading.kind == "local" else word
             kind = _kind_on_disk(source)
             if kind is None or (not from_packages and kind != "extension"):
                 notes.append(f"note: {key} names {source}, which this Mac does not have, so it was not carried into ADDONS")

@@ -4,7 +4,9 @@
 It reads one JSON object on standard input — parts, background and keep — records what it was
 given as one JSON line in plain-received.jsonl under STAND_INS (when that names a folder), and
 prints one JSON object: parts with the same names, reason and tokens, and the model that read
-the message. Its plain version prefixes each part with "Plain words: ", keeping every quoted
+the message. The line it records adds the pi its PATH resolves and the PI_CODING_AGENT_DIR it
+ran under, so a test can judge the environment the caller gave it. Its plain version prefixes
+each part with "Plain words: ", keeping every quoted
 passage inside it, and counts 17 tokens in and 9 out. Three files under STAND_INS change its
 ending, as the bad endings it stands in for: plain-hang sleeps thirty seconds, plain-refuse
 answers exit 3 with the originals, and plain-empty answers exit 4 with the originals, as a
@@ -12,6 +14,7 @@ model that gave nothing does.
 """
 import json
 import os
+import shutil
 import sys
 import time
 
@@ -19,7 +22,7 @@ request = json.load(sys.stdin)
 stand_ins = os.environ.get("STAND_INS", "")
 if stand_ins:
     with open(os.path.join(stand_ins, "plain-received.jsonl"), "a", encoding="utf8") as received:
-        received.write(json.dumps(request) + "\n")
+        received.write(json.dumps({**request, "pi": shutil.which("pi"), "agent_dir": os.environ.get("PI_CODING_AGENT_DIR")}) + "\n")
 
 parts = request.get("parts") or {}
 if stand_ins and os.path.exists(os.path.join(stand_ins, "plain-hang")):
