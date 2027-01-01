@@ -125,6 +125,21 @@ def listed_folder_for(label):
     return managers.checkout_for_label([each for each in listed_repos() if os.path.isdir(each)], label)
 
 
+def canonical_label(label, recorded=None):
+    """The em label of an Epic agent named by its pre-rename eo label: named exactly from the
+    recorded Manager's folder and Epic where it has them, and by the swapped prefix where it
+    has none. Any other label is itself. A line for the renamed agent belongs in the file it
+    will read at its next start, which is the em one; a Manager still running under the eo
+    label is the one caller that keeps its own file (see resolve)."""
+    if not label.startswith("eo-"):
+        return label
+    if recorded is not None and recorded.epic:
+        named = managers.label_for(main_checkout(recorded.folder), recorded.epic, "em")
+        if named:
+            return named
+    return "em-" + label[len("eo-"):]
+
+
 def project_manager(folder, labelled=None):
     """The label of a folder's Project Manager, its record or what is known of one never run, and
     whether it never ran. `labelled(label)`, when given, is called once the label is worked out
@@ -188,7 +203,7 @@ def main(argv):
             if not epic or not epic.get("id"):
                 sys.exit(f"tell-pm: {address} names no Epic of this project and no Manager, so nothing was left.")
             epic_id = str(epic["id"])
-            owner = managers.label_for(repo, epic_id, "eo")
+            owner = managers.label_for(repo, epic_id, "em")
             fallback = None
             if epic.get("status") == "closed":
                 fallback = f"Epic {epic_id} is closed"
@@ -208,7 +223,10 @@ def main(argv):
                         write_line(owner, line, now, later)
                     return unreadable(ManagersRecordUnreadable(owner, str(failure)))
                 if target is not None:
-                    label = owner
+                    # A Manager still running under its pre-rename label reads that file, so
+                    # its line goes there; a stopped one is brought back under the em label
+                    # and reads the em file, where its line is written instead.
+                    label = target.label if target.running else (owner or canonical_label(target.label, target))
                     write_line(label, line, now, later)
                     never_ran = False
                 else:
@@ -223,12 +241,25 @@ def main(argv):
 
         label = address
         if known:
-            # The name is given, so the file is known before the record is read at all.
-            write_line(label, line, now, later)
-            try:
-                target = recorded(label)
-            except ManagersRecordUnreadable as failure:
-                return unreadable(failure)
+            if label.startswith("eo-"):
+                # A Run started before the rename names the pane it started from by the old
+                # label. Its line belongs in the renamed agent's file unless that agent still
+                # runs under the old label, which the record (asked across the rename) says.
+                try:
+                    target = recorded(label)
+                except ManagersRecordUnreadable as failure:
+                    written = canonical_label(label)
+                    write_line(written, line, now, later)
+                    return unreadable(ManagersRecordUnreadable(written, failure.reason))
+                label = target.label if target is not None and target.running else canonical_label(label, target)
+                write_line(label, line, now, later)
+            else:
+                # The name is given, so the file is known before the record is read at all.
+                write_line(label, line, now, later)
+                try:
+                    target = recorded(label)
+                except ManagersRecordUnreadable as failure:
+                    return unreadable(failure)
             never_ran = False
             if target is None and "--open-new" in options:
                 target, never_ran = managers.never_run(label, "pm", managers.folder_for_label(label, os.getcwd())), True
@@ -245,6 +276,7 @@ def main(argv):
             return unreadable(ManagersRecordUnreadable(label, str(failure)))
         never_ran, unread = False, None
         if target is None and "--open-new" in options:
+            label = canonical_label(label, target)
             write_line(label, line, now, later)
             target, never_ran = managers.never_run(label, "pm", managers.folder_for_label(label, os.getcwd())), True
         elif target is None:
@@ -261,6 +293,7 @@ def main(argv):
             # stands in is not this Manager's project folder, and with no listed folder at
             # all the line is left unread, with the reason told, so silence never reads as
             # "it was read".
+            label = canonical_label(label, target)
             write_line(label, line, now, later)
             folder = listed_folder_for(label)
             if folder is None and managers.checkout_for_label(listed_repos(), label) is not None:
@@ -270,6 +303,7 @@ def main(argv):
             else:
                 unread = f"{label} has no record on this Mac"
         else:
+            label = target.label if target.running else canonical_label(label, target)
             write_line(label, line, now, later)
         return Addressee(label, target, never_ran, None, None, unread)
 

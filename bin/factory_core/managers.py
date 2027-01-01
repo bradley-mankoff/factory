@@ -24,6 +24,7 @@ import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -38,6 +39,12 @@ from factory_core.projects import below_priority_floor, listed_repos, main_check
 from factory_core.reads import _deadline_seconds_from_env, find_herdr, run_bounded, run_command
 
 NOTICES = os.path.join(FACTORY_ROOT, "notices")
+# The role and label prefix install's switch to the new Epic agent name puts the retired
+# agent's records under (fac-as77.189.9, `retire_retired_epic_agent` below): no program
+# looks for either, so after the switch every em row is the renamed agent's own and its
+# conversation is never opened again. The rows keep their process, pane and session file.
+RETIRED_EPIC_ROLE = "retired-em"
+RETIRED_EPIC_LABEL = "retired-"
 RESTART_REQUESTS = os.path.join(FACTORY_ROOT, "restart")
 CLOSE_REQUESTS = os.path.join(FACTORY_ROOT, "close")
 START_LOCKS = os.path.join(FACTORY_ROOT, "start-locks")
@@ -66,7 +73,8 @@ class ManagerStartedNotReady(ManagerNotStarted):
 class Manager:
     """One Manager process, as its launcher and the Manager itself recorded it.
 
-    `role` is the Manager's own kind (gm, pm or eo), from its launcher's row.
+    `role` is the Manager's own kind (gm, pm or em; eo in rows written before the rename,
+    retired-em in the rows install set aside), from its launcher's row.
     `session_role`, with `login`, `model`, `thinking_level` and `last_answer_at`, is
     its conversation's session row: the role that session ran under — its Chain's
     role where it ran on a Chain, the Manager's own role where it ran on a model
@@ -162,30 +170,57 @@ def every():
     return [_manager_from(row, projects) for row in newest.values()]
 
 
-def last_known(label):
-    """How a Manager was last known: its newest record, a running one first, with the newest
-    conversation file that still exists among all its records, or None when it has no record.
+def _epic_agent_labels(label):
+    """The labels naming an Epic's one agent across its rename, the given label first: em-... and
+    eo-... name the same agent before and after it, the second only in records and lines written
+    before the rename. Any other label names only itself."""
+    head, dash, rest = label.partition("-")
+    if head in ("em", "eo") and dash and rest:
+        other = "eo" if head == "em" else "em"
+        return [label, f"{other}-{rest}"]
+    return [label]
+
+
+def _last_known(labels):
+    """How a Manager was last known among `labels`: its newest record, a running one first, with
+    the newest conversation file that still exists among all its records, or None when none
+    of them has a record.
 
     A launcher writes its record before pi opens its conversation, so a Manager that ends in
     those seconds leaves a newest record naming no conversation while an older one still
     stands. Callers ask here and choose no record themselves, so em, bin/tell-pm and
     factory answer bring a Manager back on the same conversation, and command_to_bring_back
     asks here for the conversation, so the watchdog restarting a Manager in its own pane and
-    bin/manager-resume open that same one. Every row of the label
-    is read, pane or no pane -- `every` keeps one row per pane, and a Manager restarted in
-    the pane it died in (the watchdog's way back) writes its empty record there, over the
-    older record this needs. The returned Manager's session_file is that newest existing
-    file, or "" when none of its records names one that still exists."""
-    if not label:
-        return None
+    bin/manager-resume open that same one. Every row of every label is read, pane or no pane
+    -- `every` keeps one row per pane, and a Manager restarted in the pane it died in (the
+    watchdog's way back) writes its empty record there, over the older record this needs.
+    The returned Manager's session_file is that newest existing file, or "" when none of its
+    records names one that still exists.
+
+    Where the labels are an Epic agent's pair across the rename (em-... with eo-...) the
+    newest existing file under either label chooses: the planning agent's eo records and the
+    renamed agent's own em records stand together, and whichever record is newer wins (its
+    own self-restart updates its row in place to an em row holding the current conversation).
+    The retired agent's rows are no candidate: install set them aside under another label
+    and role (`retire_retired_epic_agent`), so no row under these labels is ever theirs."""
     projects = {}
-    known = [_manager_from(row, projects) for row in _manager_rows(label)]
+    known = []
+    for label in dict.fromkeys(labels):
+        if label:
+            known.extend(_manager_from(row, projects) for row in _manager_rows(label))
     if not known:
         return None
     newest = max(known, key=lambda each: (each.running, each.started_at))
     with_files = [each for each in known if each.session_file and os.path.exists(each.session_file)]
     session = max(with_files, key=lambda each: (each.running, each.started_at)).session_file if with_files else ""
     return newest if session == newest.session_file else replace(newest, session_file=session)
+
+
+def last_known(label):
+    """How a Manager was last known: its newest record and chosen conversation (see
+    `_last_known`), or None when it has no record. An Epic agent's label asks across the rename,
+    so em-... and eo-... bring the one agent back on the newest conversation under either."""
+    return _last_known(_epic_agent_labels(label)) if label else None
 
 
 def running():
@@ -204,18 +239,35 @@ def find(label, not_pane="", not_pid=0):
 
 
 def died():
-    """The Managers whose process went without a goodbye and that nothing has brought back."""
+    """The Managers whose process went without a goodbye and that nothing has brought back.
+
+    The two labels of an Epic's agent across the rename are judged as one (`epic_labels`):
+    every way back writes its record under em-..., so a goodbye there settles a death
+    recorded under eo-..., and a process running under either label settles both. Judged
+    label by label, the eo- row would stay died for good -- settled by nothing -- and an
+    agent the person quit under its new name would be brought back again minutes later."""
     everyone = every()
-    up = {manager.label for manager in everyone if manager.running}
+
+    def pair_key(manager):
+        """The one key an Epic agent's two labels share: its em-... label, exactly named."""
+        if manager.role in ("em", "eo") and manager.epic:
+            own, other = epic_labels(manager)
+            named = [each for each in (own, other) if each.startswith("em-")]
+            return named[0] if named else own
+        return manager.label
+
+    up = {pair_key(manager) for manager in everyone if manager.running}
     gone = {}
     for manager in everyone:
-        if not manager.running and not manager.ended and manager.label not in up:
-            if manager.label not in gone or gone[manager.label].started_at < manager.started_at:
-                gone[manager.label] = manager
+        key = pair_key(manager)
+        if not manager.running and not manager.ended and key not in up:
+            if key not in gone or gone[key].started_at < manager.started_at:
+                gone[key] = manager
     # A later process that ended with a goodbye settles an earlier one that did not.
     for manager in everyone:
-        if manager.ended and manager.label in gone and manager.started_at > gone[manager.label].started_at:
-            del gone[manager.label]
+        key = pair_key(manager)
+        if manager.ended and key in gone and manager.started_at > gone[key].started_at:
+            del gone[key]
     return list(gone.values())
 
 
@@ -271,9 +323,11 @@ def empty_look_counts(dead_before, same, boot_time, seen_file_at):
 _labels = {}
 
 
-def label_for(folder, epic="", role="eo"):
-    """The label of a project's Project Manager, or of an Epic's Epic Owner,
-    from bin/pm-pane, the one place that knows the names; '' when it can print none."""
+def label_for(folder, epic="", role="em"):
+    """The label of a project's Project Manager, or of an Epic's Epic Manager,
+    from bin/pm-pane, the one place that knows the names; '' when it can print none.
+    Role "eo" names the same agent's label before the rename, for bringing a record
+    written under it over; no new record is written under it."""
     asked = (folder, epic, role)
     if not _labels.get(asked):
         try:
@@ -285,9 +339,11 @@ def label_for(folder, epic="", role="eo"):
 
 
 def role_of(label):
-    """The role a label names, `gm`, `pm` or `eo`, or None, by the same names."""
+    """The role a label names, `gm`, `pm`, `em` or `eo`, or None, by the same names.
+    `eo` is an Epic agent's label before the rename, kept so that label is still told
+    from an Epic id or a wrong name."""
     head = label.split("-", 1)[0]
-    return head if head in ("pm", "eo") and "-" in label else "gm" if head == "gm" else None
+    return head if head in ("pm", "em", "eo") and "-" in label else "gm" if head == "gm" else None
 
 
 def checkout_for_label(repos, label):
@@ -318,13 +374,168 @@ def folder_for_label(label, folder):
 
 
 def owner_of(repo, epic):
-    """The Epic Owner of an Epic as it was last known, running or stopped, or None when this
-    Mac has no record of one: a rejected gate goes to the Owner also when it is closed and
-    its Epic is open, and only an Epic that never had an Owner goes elsewhere. The one rule
-    bin/tell-pm and the watchdog's tidying ask, so an open Epic's line goes to its Owner when
-    it has one and to its Project Manager when it never had one, in both places alike."""
-    label = label_for(repo, epic, "eo")
-    return last_known(label) if label else None
+    """The Epic Manager of an Epic as it was last known, running or stopped, or None when this
+    Mac has no record of one: a rejected gate goes to the Manager also when it is closed and
+    its Epic is open, and only an Epic that never had a Manager goes elsewhere. The one rule
+    bin/tell-pm and the watchdog's tidying ask, so an open Epic's line goes to its Manager when
+    it has one and to its Project Manager when it never had one, in both places alike. Both of
+    the agent's labels across the rename are asked, each named exactly by bin/pm-pane from the
+    folder and Epic, and the conversation is the newest under either (`_last_known`); a
+    record install set aside is under neither label, so an Epic whose only former agent
+    is the retired one answers None here, as one that never had an agent."""
+    labels = [label_for(repo, epic, "em"), label_for(repo, epic, "eo")]
+    return _last_known(labels) if any(labels) else None
+
+
+def epic_labels(manager):
+    """An Epic agent Manager's own label and its counterpart across the rename, each named
+    exactly where its folder names them exactly -- `label_for` from its folder's main
+    checkout and Epic reproduces its own label, so the counterpart it names can be trusted
+    in the hashed form a swapped prefix cannot -- and by the swapped prefix otherwise,
+    where the folder names no such checkout (a folder since moved, say)."""
+    head, dash, rest = manager.label.partition("-")
+    swapped = ("eo" if head == "em" else "em") + "-" + rest if head in ("em", "eo") and dash and rest else ""
+    if manager.epic and manager.role in ("em", "eo"):
+        main = main_checkout(manager.folder)
+        if label_for(main, manager.epic, manager.role) == manager.label:
+            named = label_for(main, manager.epic, "eo" if manager.role == "em" else "em")
+            if named:
+                return manager.label, named
+    return manager.label, swapped
+
+
+def _as_current_epic_agent(manager):
+    """This Manager as the Epic's agent now runs: an em or (in a record from before the rename)
+    eo Manager for an Epic, under the em label and role its next start writes. Any other Manager
+    is itself."""
+    if manager.role not in ("em", "eo"):
+        return manager
+    own, other = epic_labels(manager)
+    canonical = own if own.startswith("em-") else other
+    if not canonical:
+        return manager
+    return manager if (canonical, "em") == (own, manager.role) else replace(manager, label=canonical, role="em")
+
+
+def _counterpart_label(manager):
+    """The other label of an Epic agent's pair (`epic_labels`), or "" for any other Manager."""
+    if manager.role not in ("em", "eo") or not manager.epic:
+        return ""
+    return epic_labels(manager)[1]
+
+
+def _known_for(manager):
+    """The record a way back for `manager` opens its conversation from: for an Epic's agent,
+    `owner_of` for its Epic, which asks both labels across the rename exactly and keeps the
+    newest conversation under either; for any other Manager, `last_known` for its label."""
+    if manager.role in ("em", "eo", RETIRED_EPIC_ROLE) and manager.epic:
+        # owner_of names both labels exactly from the folder's main checkout; where that
+        # folder names no checkout whose labels match this Manager's records (a folder
+        # since moved), its own label across the rename is asked instead. Either way the
+        # pair rules in `_last_known` choose, and a record install set aside answers
+        # through its own label here, which `command_to_bring_back` treats specially: a
+        # way back from its pane opens the planning conversation where one stands, and
+        # no conversation where it is the only record.
+        return owner_of(main_checkout(manager.folder), manager.epic) or last_known(manager.label)
+    return last_known(manager.label)
+
+
+def _end_process(pid, pid_started):
+    """Ends the process a record names, where that process still runs: the number and the
+    start moment in the row must both still match `ps`, so a number the system has since
+    given another process is never ended. It is asked to end (SIGTERM), given a moment to
+    do so, and ended (SIGKILL) where it still stands as the same process after that."""
+    if not pid_started or record.started_moments([pid]).get(pid) != pid_started:
+        return
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        return
+    for _ in range(20):
+        time.sleep(0.1)
+        if record.started_moments([pid]).get(pid) != pid_started:
+            return
+    if record.started_moments([pid]).get(pid) == pid_started:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def retire_retired_epic_agent():
+    """Sets the retired Epic agent's records aside and ends each such agent still running:
+    install's one step in the switch from eo to em (fac-as77.189.9), run only while the
+    Chains file still holds eo and before the Profile, the Chains file or any start uses
+    the new name (scripts/install.sh gates it so).
+
+    Every em row standing then is the retired agent's -- the renamed agent has written
+    none yet. The rows go first, under a label and role no program looks for
+    (`RETIRED_EPIC_ROLE`, the retired label prefix), each marked ended where it had not
+    ended, so no look of the watchdog brings one back and no way back opens its
+    conversation. Then each agent still running is ended, by the process its row names
+    (number and start together), and its pane is closed with `close_herdr`. The planning
+    agent open under its eo label is left running: after this step every em row is the
+    renamed agent's own, so no program keeps a moment of the rename or asks whether an
+    em record is from before it. Session and cost records keep the names they have."""
+    rows = record.with_running(record.read("SELECT * FROM managers ORDER BY started_at"))
+    retired = [row for row in rows if row["role"] == "em"]
+    for row in retired:
+        label = RETIRED_EPIC_LABEL + row["label"]
+        record.manager_aside(row["pid"], row["pid_started"], label, RETIRED_EPIC_ROLE)
+        if not row["ended_at"]:
+            record.manager_ended_at(row["pid"], row["pid_started"])
+    for row in retired:
+        if not row["running"]:
+            continue
+        _end_process(row["pid"], row["pid_started"])
+        if row["herdr_pane"]:
+            close_herdr("pane", row["herdr_pane"])
+
+
+def preserve_epic_agent_chains(chains_file, pane_chains_dir):
+    """Leaves each still-running eo agent its models in its pane's own Chains file, before an
+    install takes the eo line out of the Mac-wide file -- and again after the seed that takes
+    it out, so the pane's file also gains the roles the seed adds. That agent runs on chain/eo,
+    and pi-chains re-reads the file named by PI_CHAINS_FILE at each request: with eo gone
+    there, its next request would fail instead of going on working until it restarts. Each
+    such pane's file gets the whole Mac-wide Chains as it stands, with any file it already
+    holds winning role by role, except eo, which always keeps the pane's own eo line where
+    it has one and the Mac-wide one otherwise; a pane with neither (the second pass finds
+    the first's eo line in its file, so this is only a pane no pass has written) is left
+    alone. A Mac-wide file that cannot be read as an object leaves every pane file alone."""
+    try:
+        with open(chains_file, encoding="utf8") as handle:
+            mac_wide = json.load(handle)
+    except (OSError, ValueError):
+        return
+    if not isinstance(mac_wide, dict):
+        return
+    for manager in running():
+        if manager.role != "eo":
+            continue
+        path = os.path.join(pane_chains_dir, f"{manager.label}.json")
+        held = {}
+        try:
+            with open(path, encoding="utf8") as handle:
+                read = json.load(handle)
+            if isinstance(read, dict):
+                held = read
+        except (OSError, ValueError):
+            pass
+        merged = {**mac_wide, **held}
+        if isinstance(held.get("eo"), list) and held["eo"]:
+            merged["eo"] = held["eo"]
+        elif isinstance(mac_wide.get("eo"), list) and mac_wide["eo"]:
+            merged["eo"] = mac_wide["eo"]
+        else:
+            continue
+        try:
+            os.makedirs(pane_chains_dir, exist_ok=True)
+            with open(path, "w", encoding="utf8") as handle:
+                json.dump(merged, handle, indent=2)
+                handle.write("\n")
+        except OSError:
+            pass
 
 
 # --- herdr: where a pane is -------------------------------------------------------------------
@@ -464,15 +675,23 @@ def _ends_waiting(lines):
 def command_to_bring_back(manager, first_message=""):
     """The command that starts this Manager again on its own conversation, Epic and branch.
 
-    The conversation is last_known's for the Manager's label -- its newest record with the
-    newest conversation file that still exists -- so every way back (the watchdog in the
-    pane it died in, bin/manager-resume and bring_back)
+    The conversation is `_known_for`'s for this Manager -- for an Epic's agent,
+    the newest conversation under either label across the rename; for any other, its label's
+    newest existing file -- so every way back (the watchdog in the pane it died
+    in, bin/manager-resume and bring_back)
     opens the same one, though the pane, folder, Epic and branch stay those of the Manager
     given. A Manager with no record at all keeps the conversation it was given, if its file
     stands. With `first_message`, the command also starts it on that message, after the
     --session where a conversation file stands, or on the message alone where none does."""
-    known = last_known(manager.label)
-    session_file = known.session_file if known is not None else manager.session_file
+    known = _known_for(manager)
+    if known is not None and known.role != RETIRED_EPIC_ROLE:
+        session_file = known.session_file
+    elif manager.role in ("em", "eo", RETIRED_EPIC_ROLE) and manager.epic:
+        # No record of the planning or renamed agent stands (only, at most, a record
+        # install set aside): its conversation is never opened again, so none is named.
+        session_file = ""
+    else:
+        session_file = manager.session_file
     opening = ""
     if session_file and os.path.exists(session_file):
         opening += f" --session {shlex.quote(session_file)}"
@@ -482,7 +701,7 @@ def command_to_bring_back(manager, first_message=""):
         return f"{shlex.quote(START_GM)}{opening}"
     if manager.role == "pm":
         return f"{shlex.quote(START)}{opening}"
-    return f"FACTORY_EO_EPIC={shlex.quote(manager.epic)} FACTORY_PM_BRANCH={shlex.quote(manager.branch)} {shlex.quote(START)}{opening}"
+    return f"FACTORY_EM_EPIC={shlex.quote(manager.epic)} FACTORY_PM_BRANCH={shlex.quote(manager.branch)} {shlex.quote(START)}{opening}"
 
 
 def refusal_inside_a_run(name):
@@ -843,6 +1062,7 @@ def bring_back(manager, asked_as="factory", timeout=SESSION_TIMEOUT, wait=True, 
     that makes a pane carries --no-focus, so opening a Manager never takes the person's
     focus.
     """
+    manager = _as_current_epic_agent(manager)
     with _locked_start(manager.label):
         return _bring_back_locked(manager, asked_as, timeout, wait, allow_in_run, first_message)
 
@@ -869,18 +1089,23 @@ def restart_in_own_pane(manager, wait=False, timeout=SESSION_TIMEOUT):
     `timeout`, raising ManagerStartedNotReady naming the pane when it is not, for a caller that
     must know the Manager is up before it goes on; the watchdog's own repair does not wait.
     What herdr refuses raises ManagerNotStarted with herdr's reason."""
+    manager = _as_current_epic_agent(manager)
+    counterpart = _counterpart_label(manager)
     with _locked_start(manager.label):
-        if find(manager.label) or _start_noted(manager.label):
+        if find(manager.label) or (counterpart and find(counterpart)) or _start_noted(manager.label) or (counterpart and _start_noted(counterpart)):
             return ""
         command = f"cd {shlex.quote(manager.folder)} && {command_to_bring_back(manager)}"
         return _start_in(manager.pane, manager.label, command, time.time(), timeout, wait)
 
 
 def _bring_back_locked(manager, asked_as, timeout, wait, allow_in_run, first_message=""):
-    if find(manager.label):
+    counterpart = _counterpart_label(manager)
+    if find(manager.label) or (counterpart and find(counterpart)):
+        # An Epic agent still running under its pre-rename label is the same agent: no second
+        # pane is opened for it under the new one.
         _clear_start_note(manager.label)
         return f"{manager.label} already runs"
-    if _start_noted(manager.label):
+    if _start_noted(manager.label) or (counterpart and _start_noted(counterpart)):
         return f"{manager.label} is being started"
     if not allow_in_run:
         refusal = refusal_inside_a_run(asked_as)

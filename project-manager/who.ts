@@ -15,7 +15,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-export type Role = "gm" | "pm" | "eo";
+export type Role = "gm" | "pm" | "em";
 
 export type Who =
 	| { kind: "manager"; label: string; role: Role; epic: string }
@@ -50,11 +50,33 @@ function runNode(): string {
 	}
 }
 
-/** The role a Manager's label begins with, by the rule in bin/pm-pane. */
+/** The role a Manager's label begins with, by the rule in bin/pm-pane. An Epic agent's
+ * pre-rename eo label is the em role it now runs on, for a session a start typed before
+ * the rename still holds. */
 function roleOf(label: string): Role {
 	const head = label.split("-", 1)[0];
 
-	return head === "gm" || head === "eo" ? head : "pm";
+	return head === "gm" || head === "em" || head === "eo" ? (head === "eo" ? "em" : head) : "pm";
+}
+
+/** Every label naming this Manager: an Epic agent's em-... label and the eo-... its
+ * records and Asks carried before the rename (fac-as77.189.9), each naming the same
+ * Manager. Any other label names only itself. The pairing is by the label's own prefix:
+ * the exact counterpart of a hashed long label is named by bin/pm-pane in Python
+ * (`factory_core.managers.epic_labels`), which a session here has no folder to ask. */
+export function managerLabels(label: string): Array<string> {
+	const dash = label.indexOf("-");
+	const head = dash === -1 ? label : label.slice(0, dash);
+	const tail = dash === -1 ? "" : label.slice(dash + 1);
+
+	return (head === "em" || head === "eo") && tail ? [label, `${head === "em" ? "eo" : "em"}-${tail}`] : [label];
+}
+
+/** Whether an Ask naming `askingPane` was asked by the Manager `ownLabel` names, under
+ * either of its labels: a question put in as eo-... before the rename still waits in the
+ * renamed em- session's own name, and the other way round. */
+export function isOwnAsk(ownLabel: string, askingPane: string): boolean {
+	return managerLabels(ownLabel).includes(askingPane);
 }
 
 export function whoAmI(): Who {
@@ -74,5 +96,5 @@ export function whoAmI(): Who {
 	// its number -- inherited mismatch and unset alike -- is an agent the Manager sent.
 	if (process.env.FACTORY_MANAGER_PID !== own) {return { kind: "helper", label, run, node: "" };}
 
-	return { kind: "manager", label, role: roleOf(label), epic: process.env.FACTORY_EO_EPIC ?? "" };
+	return { kind: "manager", label, role: roleOf(label), epic: process.env.FACTORY_EM_EPIC ?? process.env.FACTORY_EO_EPIC ?? "" };
 }

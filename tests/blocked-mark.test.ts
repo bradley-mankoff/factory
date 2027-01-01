@@ -1131,6 +1131,34 @@ void test("when the Ask is answered the waiting mark comes off the tab label, le
 	}
 });
 
+void test("an open Ask asked under the eo- name marks the renamed em- session and keeps its hand up", async () => {
+	// The Epic's agent restarted itself under em-... after the rename, but an Ask it put in
+	// before the install still names eo-... as asking pane. It is the same Manager's own
+	// question, so the pane is marked blocked and the tab hand rises -- without this, the
+	// first check after the restart would take the hand off a question still waiting.
+	const machine = makeMachine({
+		paneName: "em-calc-fac-9",
+		tabId: "w1:t1",
+		tabLabel: "fac-9",
+		asks: [{ ...OPEN_ASK[0], bead: "fac-9", asking_pane: "eo-calc-fac-9" }],
+	});
+
+	const pi = startPi(machine);
+
+	try {
+		await pi.turn("plan the next Bead");
+		const recorded = await waitForEvents(machine.blockedLog, 1);
+
+		assert.deepEqual(recorded[0], {
+			active: true,
+			label: "fac-9 decision: Ship the smaller screen first?",
+		}, "the em- session counts the Ask asked under eo-... as its own");
+		await waitForTabLabel(machine, "\u270b fac-9");
+	} finally {
+		await pi.stop();
+	}
+});
+
 void test("when this pane has no open Ask, a session restarted since the hand went up takes it off its tab", async () => {
 	// The hand stands on the tab from before this session -- the Manager it belongs to ran
 	// before a restart, and this fresh session never raised its own pane mark. With no open

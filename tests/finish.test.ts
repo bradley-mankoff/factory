@@ -70,8 +70,8 @@ type Harness = {
 	stoppedPanes: (labels: Array<string>) => Promise<void>;
 	/** What the stand-in herdr was asked, or nothing when it was asked nothing. */
 	herdrLog: () => string;
-	/** The pane bin/pm-pane names for this Epic's Epic Manager, or its Epic Owner where `eo` is given. */
-	managerPane: (epic: string, role?: "eo") => string;
+	/** The pane bin/pm-pane names for this Epic's Epic Manager (role `em`, its default), or its pane under the pre-rename label where `eo` is given. */
+	managerPane: (epic: string, role?: "em" | "eo") => string;
 	/** The pane bin/pm-pane names for this project's Project Manager. */
 	projectManagerPane: () => string;
 	/** Whether any Notice line has been left for this pane. */
@@ -193,8 +193,8 @@ function makeHarness(): Harness {
 		return existsSync(path) ? readFileSync(path, "utf8") : "";
 	};
 
-	const managerPane = (epic: string, role?: "eo") => {
-		const args = [dir, epic, role ?? "eo"];
+	const managerPane = (epic: string, role?: "em" | "eo") => {
+		const args = [dir, epic, role ?? "em"];
 
 		return execFileSync(join(repoRoot, "bin", "pm-pane"), args, { encoding: "utf8" }).trim();
 	};
@@ -498,7 +498,7 @@ void test("a rejected gated Run's Notice goes to its Epic's stopped Epic Owner a
 	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
 	h.note("rejected", "The output format feels wrong.\n");
-	const ownerPane = h.managerPane("fac-1", "eo");
+	const ownerPane = h.managerPane("fac-1");
 	const pmPane = h.projectManagerPane();
 	await h.stoppedPanes([ownerPane]);
 
@@ -525,7 +525,7 @@ void test("a rejected gated Run's Notice goes to the pane that started it when i
 	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
 	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
 	h.note("rejected", "The output format feels wrong.\n");
-	const ownerPane = h.managerPane("fac-1", "eo");
+	const ownerPane = h.managerPane("fac-1");
 	const pmPane = h.projectManagerPane();
 	await h.stoppedPanes([ownerPane]);
 
@@ -1085,7 +1085,7 @@ void test("a resolver that did not land leaves its Notice for its Epic's stopped
 	const h = makeHarness();
 	h.branch("factory-resolver-1795000000046");
 	h.note("resolver-ending", "put one decision Ask on Bead fac-1 and landed nothing, with the Epic branch and develop as they were; the Ask words what each side would change for the person, and the question is to be shown in full in the Manager's pane\n");
-	const [starter, owner, projectManager] = [h.projectManagerPane(), h.managerPane("fac-1", "eo"), h.projectManagerPane()];
+	const [starter, owner, projectManager] = [h.projectManagerPane(), h.managerPane("fac-1"), h.projectManagerPane()];
 	await h.stoppedPanes([owner]);
 
 	const result = h.run("factory-resolver", {
@@ -1105,7 +1105,7 @@ void test("a resolver that did not land leaves its Notice for the Project Manage
 	const h = makeHarness();
 	h.branch("factory-resolver-1795000000047");
 	h.note("resolver-ending", "put one decision Ask on Bead fac-1 and landed nothing, with the Epic branch and develop as they were; the Ask words what each side would change for the person, and the question is to be shown in full in the Manager's pane\n");
-	const [starter, owner, projectManager] = [h.projectManagerPane(), h.managerPane("fac-1", "eo"), h.projectManagerPane()];
+	const [starter, owner, projectManager] = [h.projectManagerPane(), h.managerPane("fac-1"), h.projectManagerPane()];
 	await h.stoppedPanes([owner]);
 
 	const result = h.run("factory-resolver", {

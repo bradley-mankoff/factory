@@ -186,9 +186,9 @@ SETTINGS = [
         "text", "chain/pm", "Models", "when a Manager next starts",
     ),
     _entry(
-        "EO_MODEL", "Chain an Epic Owner starts on",
-        "The model an Epic Owner starts on, naming the role's own Chain in the Chains file the same way PM_MODEL does.",
-        "text", "chain/eo", "Models", "when a Manager next starts",
+        "EM_MODEL", "Chain an Epic Manager starts on",
+        "The model an Epic Manager starts on, naming the role's own Chain in the Chains file the same way PM_MODEL does.",
+        "text", "chain/em", "Models", "when a Manager next starts",
     ),
     _entry(
         "GM_MODEL", "Chain the GM starts on",
@@ -2254,9 +2254,20 @@ def replace_old_keys(profile, old_keys, key, value_from):
         _write_atomic(profile, _splice(content, sorted(splices)), mode, existed)
 
 
+def em_model_value(values):
+    """The EM_MODEL an install writes where a Profile held EO_MODEL (see `replace_old_keys`):
+    what EO_MODEL held, with its Chain renamed to the role's new name, or the new Chain where
+    it held none or the old Chain's name. Where a Profile holds EM_MODEL and no EO_MODEL, the
+    caller decides by whether eo still stands in the Chains file whether that line is the
+    old role's setting or the renamed agent's own (scripts/install.sh); this value answers
+    only the EO_MODEL case."""
+    held = values.get("EO_MODEL") or ""
+    return "chain/em" if held in ("", "chain/eo") else held
+
+
 # The keys a new Profile sets rather than only shows, because a person changes them first.
 _SET_IN_A_NEW_PROFILE = {
-    "PM_MODEL", "EO_MODEL", "GM_MODEL", "BOARD_PORT", "CHAINS", "CLAUDE", "PROJECTS_DIR", "PARTS",
+    "PM_MODEL", "EM_MODEL", "GM_MODEL", "BOARD_PORT", "CHAINS", "CLAUDE", "PROJECTS_DIR", "PARTS",
     "ADDONS", "PHONE", "LANDING", "FULL_CHECKS", "MAX_RUNS", "MAX_PROJECTS", "PRIORITY_FLOOR",
     "WATCHDOG", "TIDYING", "GM_PEER", "SPEC_REVIEW", "PROTECTED_TARGETS", "ARCHON_HOME", "LIBRARY",
 }

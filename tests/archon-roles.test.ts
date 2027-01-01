@@ -141,7 +141,7 @@ void test("every role Archon names runs on a Chain, and a second run changes not
 	assert.equal(readFileSync(join(home, "config.yaml"), "utf8"), config);
 });
 
-const factoryRoles = ["pm", "eo", "gm", "work", "work-advisor", "landing", "review", "spec-check", "demo", "scout"];
+const factoryRoles = ["pm", "em", "gm", "work", "work-advisor", "landing", "review", "spec-check", "demo", "scout"];
 
 void test("--list prints the Factory's roles, one per line", () => {
 	const env = { ...process.env };
@@ -163,20 +163,20 @@ void test("--chain names each Factory role's own Chain", () => {
 	}
 });
 
-void test("the gone role has no Chain, and seeding takes its line out of a Chains file that still holds it", () => {
+void test("the gone role has no Chain, and seeding moves its line to em over a Chains file that holds both", () => {
 	const env = { ...process.env };
 	delete env.ARCHON_HOME;
 
-	const chain = spawnSync(helper, ["--chain", "em"], { encoding: "utf8", env });
-	assert.notEqual(chain.status, 0, "em is not one of the Factory's roles");
-	assert.match(chain.stderr, /em is not one of the Factory's roles/, "the refusal names it");
+	const chain = spawnSync(helper, ["--chain", "eo"], { encoding: "utf8", env });
+	assert.notEqual(chain.status, 0, "eo is not one of the Factory's roles");
+	assert.match(chain.stderr, /eo is not one of the Factory's roles/, "the refusal names it");
 
-	const chains = seedableChains(`${JSON.stringify({ pm: [{ model: "test/pm", thinking: "high" }], em: [{ model: "test/em", thinking: "low" }] }, null, 2)}\n`);
+	const chains = seedableChains(`${JSON.stringify({ pm: [{ model: "test/pm", thinking: "high" }], em: [{ model: "test/em", thinking: "low" }], eo: [{ model: "test/eo", thinking: "high" }] }, null, 2)}\n`);
 
 	try {
 		const run = chains.run();
 		assert.equal(run.status, 0, run.stderr || run.stdout, "seeding a file that still holds the gone role's line succeeds");
-		assert.deepEqual(JSON.parse(chains.text()), { pm: [{ model: "test/pm", thinking: "high" }] }, "the gone role's line comes out and every other line stands");
+		assert.deepEqual(JSON.parse(chains.text()), { pm: [{ model: "test/pm", thinking: "high" }], em: [{ model: "test/eo", thinking: "high" }] }, "eo's line moves to em, the models its agent had, and every other line stands");
 	} finally {
 		chains.remove();
 	}

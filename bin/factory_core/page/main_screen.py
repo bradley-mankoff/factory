@@ -418,7 +418,7 @@ def build_data(standing_projects=frozenset()):
         owners = {
             pane["epic"]: manager_fact(pane["label"], turns)
             for pane in panes
-            if pane["role"] == "eo"
+            if pane["role"] in ("em", "eo")
         }
         project_asks, project_runs, epics = group_into_epics(
             state["beads"], state["asks"], runs, held_epics, owners,

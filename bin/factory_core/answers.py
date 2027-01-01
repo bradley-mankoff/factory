@@ -152,7 +152,7 @@ def _manager_for(bead, label, repo):
     only a Manager with no record, and opens a stopped one on its conversation either way."""
     newest = managers.last_known(label)
     if newest is not None:
-        if newest.running or newest.role != "eo":
+        if newest.running or newest.role not in ("em", "eo"):
             return newest, False
         epic = epic_of_bead(repo, bead)
         if epic and epic.get("status") != "closed" and os.path.isdir(newest.folder):

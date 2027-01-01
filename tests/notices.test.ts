@@ -352,6 +352,58 @@ void test("a line an earlier version left in a held file beside the Notice file 
 	}
 });
 
+void test("lines a Run started before the rename left in the eo Notice file reach the renamed agent's session, acted-on ones do not, and neither reaches the next session again", async (t) => {
+	// A Run finishes on the version it started with (ADR 008): its last node still writes
+	// the pane it started from by the eo label, after this install renamed that pane to em.
+	// The renamed agent's session therefore takes the eo file beside its own on its reads,
+	// moving only the lines no session acted on (by the eo file's own status) into its file,
+	// as for a kept `.held` file above. This drives that seam: a real pi session with this
+	// extension, its Notice file the em one, the old lines beside it.
+	const base = makeMachine();
+	const dir = path.dirname(base.noticeFile);
+	const machine: Machine = { ...base, noticeFile: path.join(dir, "em-calc-calc-1.md") };
+	fs.mkdirSync(dir, { recursive: true });
+	const acted = "2026-11-18 09:00 A Run ended before the rename, already acted on.";
+	const unread = "2026-11-18 10:00 A Run started before the rename ended after it.";
+	fs.writeFileSync(path.join(dir, "eo-calc-calc-1.md"), `${acted}\n${unread}\n`);
+	fs.writeFileSync(path.join(dir, "eo-calc-calc-1.status"), `${JSON.stringify({ id: idOf(acted), status: "acted on", at: Date.now() })}\n`);
+
+	const pi = startPi(machine, {}, t);
+
+	try {
+		await pi.ready();
+		const delivered = await waitForLines(machine.log, [unread], 15_000);
+
+		assert.ok(delivered.includes(unread), `the unread old-label line reaches the renamed session: ${delivered}`);
+		await pi.idle();
+		await sleep(QUIET_MS);
+		assert.ok(!readRequests(machine.log).map(conversation).join("\n").includes(acted), "the acted-on old-label line is not delivered again");
+		assert.equal(fs.existsSync(path.join(dir, "eo-calc-calc-1.md")), false, "the old file is taken up");
+		assert.deepEqual(fs.readFileSync(machine.noticeFile, "utf8").split("\n").filter(Boolean), [unread], "only the waiting line stands in the renamed agent's file");
+
+		// And while that session stands, another old Run writes the old file again.
+		const later = "2026-11-18 11:00 Another ending from a Run started before the rename.";
+		fs.writeFileSync(path.join(dir, "eo-calc-calc-1.md"), `${later}\n`);
+		const deliveredLater = await waitForLines(machine.log, [later], 15_000);
+
+		assert.ok(deliveredLater.includes(later), `the later old-label line reaches the standing renamed session: ${deliveredLater}`);
+		await pi.idle();
+	} finally {
+		await pi.stop();
+	}
+
+	const nextLog = logFile(machine, "next-legacy");
+	const next = startPi(machine, { log: nextLog }, t);
+
+	try {
+		await next.ready();
+		await sleep(QUIET_MS * 2);
+		assert.equal(readRequests(nextLog).length, 0, "neither old-label line is delivered again to the next session");
+	} finally {
+		await next.stop();
+	}
+});
+
 void test("a Notice arrives even when the platform tells the session nothing changed", async (t) => {
 	// The watcher pi-notices used went silent in one pane with nothing to show it, and three
 	// Notices never arrived (fac-8xl). The line below is written while the platform's change

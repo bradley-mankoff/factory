@@ -50,7 +50,10 @@ def prepared(arguments):
     """The call as Archon gets it, or the end of it with the reason."""
     if arguments[:2] != ["workflow", "run"]:
         return arguments
-    epic, branch = os.environ.get("FACTORY_EO_EPIC", ""), os.environ.get("FACTORY_PM_BRANCH", "")
+    # FACTORY_EM_EPIC now; FACTORY_EO_EPIC in a start the queue held from before the rename,
+    # whose request was written with the old name (fac-as77.189.9).
+    epic = os.environ.get("FACTORY_EM_EPIC", "") or os.environ.get("FACTORY_EO_EPIC", "")
+    branch = os.environ.get("FACTORY_PM_BRANCH", "")
     if epic:
         refuse_outside_epic(arguments, epic)
     chosen = any(word.split("=", 1)[0] in CHOOSES_ITS_BASE for word in arguments)

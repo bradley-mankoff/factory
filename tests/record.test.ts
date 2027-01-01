@@ -989,16 +989,16 @@ void test("a store that cannot be written fails no turn", async () => {
 	}
 });
 
-void test("an Epic Owner's session row carries its Epic and its role", async () => {
+void test("an Epic Manager's session row carries its Epic and its role", async () => {
 	const machine = makeMachine();
-	const pi = startManagerSession(machine, { FACTORY_PM_AGENT: "eo-calc-fac-9", FACTORY_EO_EPIC: "fac-9" });
+	const pi = startManagerSession(machine, { FACTORY_PM_AGENT: "em-calc-fac-9", FACTORY_EM_EPIC: "fac-9" });
 
 	try {
 		await pi.ready();
-		const row = await waitForRow(() => sessionRecords(machine), (candidate) => candidate.kind === "manager", "the Epic Owner's session row");
-		assert.equal(row.pane, "eo-calc-fac-9");
+		const row = await waitForRow(() => sessionRecords(machine), (candidate) => candidate.kind === "manager", "the Epic Manager's session row");
+		assert.equal(row.pane, "em-calc-fac-9");
 		assert.equal(row.epic, "fac-9");
-		assert.equal(row.role, "eo");
+		assert.equal(row.role, "em");
 	} finally {
 		await pi.stop();
 		removeMachine(machine);
@@ -1347,12 +1347,12 @@ void test("leaving a Chain mid-answer keeps the new model in the session row and
 	const machine = makeMachine();
 	fs.writeFileSync(machine.hold, "");
 
-	const pi = startPi(machine, { FACTORY_PM_AGENT: "eo-factory-x" }, ["-ne", "-e", chainModelFixture, "-e", extension], "chain/pm");
+	const pi = startPi(machine, { FACTORY_PM_AGENT: "em-factory-x" }, ["-ne", "-e", chainModelFixture, "-e", extension], "chain/pm");
 
 	try {
 		await pi.ready();
 		const before = await waitForRow(() => sessionRecords(machine), () => true, "the Chain session row");
-		assert.equal(before.role, "pm", "the Chain's role before the answer, not the pane's eo");
+		assert.equal(before.role, "pm", "the Chain's role before the answer, not the pane's em");
 		assert.equal(before.login, "");
 
 		await pi.prompt("a held turn");
@@ -1360,7 +1360,7 @@ void test("leaving a Chain mid-answer keeps the new model in the session row and
 		await pi.setModel("reply-test", "reply");
 		const changed = await waitForRow(() => sessionRecords(machine), (row) => row.model === "reply", "the hand-picked model");
 		assert.equal(changed.login, "reply-test");
-		assert.equal(changed.role, "eo", "a hand-picked Manager takes its pane's role");
+		assert.equal(changed.role, "em", "a hand-picked Manager takes its pane's role");
 
 		fs.rmSync(machine.hold);
 		await pi.idle();
@@ -1368,7 +1368,7 @@ void test("leaving a Chain mid-answer keeps the new model in the session row and
 		const [after] = sessionRecords(machine);
 		assert.equal(after.login, "reply-test", "the held answer does not put the Chain seat back");
 		assert.equal(after.model, "reply");
-		assert.equal(after.role, "eo");
+		assert.equal(after.role, "em");
 		const [call] = await waitForCallRows(machine, 1);
 		assert.equal(call.login, "claude-bridge", "the answer's own call row keeps the seat it ran on");
 		assert.equal(call.model, "claude-opus-served");

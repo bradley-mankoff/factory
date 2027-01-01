@@ -17,7 +17,7 @@ import type { Mac } from "./fixtures/install-mac.ts";
 /** The Chains a test writes, with models and levels that are not any Mac's shipped example's. */
 const testChains = {
 	pm: [{ model: "test-provider/pm-model", thinking: "high" }],
-	eo: [{ model: "test-provider/eo-model", thinking: "low" }],
+	em: [{ model: "test-provider/eo-model", thinking: "low" }],
 	gm: [{ model: "test-provider/gm-model", thinking: "low" }],
 	work: [{ model: "test-provider/work-model", thinking: "max" }],
 	"work-advisor": [{ model: "test-provider/work-advisor-model", thinking: "high" }],
@@ -29,7 +29,7 @@ const testChains = {
 };
 
 /** Every Factory role, in the order bin/archon-roles names them and setup asks them. */
-const factoryRoles: Array<keyof typeof testChains> = ["pm", "eo", "gm", "work", "work-advisor", "landing", "review", "spec-check", "demo", "scout"];
+const factoryRoles: Array<keyof typeof testChains> = ["pm", "em", "gm", "work", "work-advisor", "landing", "review", "spec-check", "demo", "scout"];
 
 /** The only models the stand-in pi-chains-config offers, as a signed-in Mac's program would. */
 const offeredModels = ["test-provider/alpha-model", "test-provider/beta-model"];
@@ -260,7 +260,7 @@ void test("the models step without a yes explains each role with its model, name
 			"the Project Manager's role and model are one line",
 		);
 		assert.ok(
-			printed.includes("eo: plans one Epic and has it built (test-provider/eo-model at low)"),
+			printed.includes("em: plans one Epic and has it built (test-provider/eo-model at low)"),
 			"the Epic Owner's role and model are one line",
 		);
 		assert.ok(
@@ -357,7 +357,7 @@ void test("the models step asks for each role's models, offers only the models t
 		assert.deepEqual(setDocuments(standin), [
 			{ schema: "bar-config/1", values: { roles: factoryRoles.map((name) => ({ name })) } },
 			{ schema: "bar-config/1", values: { "chain.pm": [{ model: "test-provider/alpha-model", thinking: "high", seats: [], fast: false }] } },
-			{ schema: "bar-config/1", values: { "chain.eo": [{ model: "test-provider/alpha-model", thinking: "low", seats: [], fast: false }] } },
+			{ schema: "bar-config/1", values: { "chain.em": [{ model: "test-provider/alpha-model", thinking: "low", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.gm": [{ model: "test-provider/beta-model", thinking: "low", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.work": [{ model: "test-provider/alpha-model", thinking: "max", seats: [], fast: false }] } },
 			{ schema: "bar-config/1", values: { "chain.work-advisor": [{ model: "test-provider/beta-model", thinking: "high", seats: [], fast: false }] } },
@@ -405,7 +405,7 @@ void test("a blank answer at the models step keeps the role's whole Chain and wr
 		const printed = runModelsAsking(mac, standin, ["", "1 medium", ...Array(factoryRoles.length - 2).fill("")].join("\n") + "\n");
 		assert.ok(printed.includes("pm: leads one project: takes each idea to an Epic and moves finished work to main (test-provider/pm-model at high)"), "the kept Project Manager model is shown");
 		assert.deepEqual(setDocuments(standin), [
-			{ schema: "bar-config/1", values: { "chain.eo": [{ model: "test-provider/alpha-model", thinking: "medium", seats: [], fast: false }] } },
+			{ schema: "bar-config/1", values: { "chain.em": [{ model: "test-provider/alpha-model", thinking: "medium", seats: [], fast: false }] } },
 		], "only the role the person answered for is written");
 	});
 });

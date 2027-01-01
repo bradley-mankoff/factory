@@ -60,7 +60,8 @@
 # The Profile, ~/.config/factory/profile, says how the core behaves on this Mac: how Runs
 # land, the Archon home and the Workflow library, and the Chains file. install reads it
 # and follows it, ships config/profile when no Profile exists, and never overwrites one
-# (fac-qpv.6.3). Its CLAUDE key, written by an install given --claude, says whether this Mac
+# (fac-qpv.6.3) besides moving an EO_MODEL line to EM_MODEL where a Profile written before the
+# rename holds one (fac-as77.189.9). Its CLAUDE key, written by an install given --claude, says whether this Mac
 # uses Claude through the bridge: a plain install ships no bridge, and install ships no
 # models, writing a blank Chains file; a Mac that already holds the bridge in a Factory pi
 # folder counts as having chosen Claude and gains CLAUDE=yes on its next install (fac-as77.19.1).
@@ -257,6 +258,26 @@ part_on() {
 ship_profile() {
 	mkdir -p "$config"
 	[ -f "$profile" ] || cp "$src/config/profile" "$profile"
+}
+
+# The Epic agent's model setting moved from EO_MODEL to EM_MODEL with its role: a Profile
+# written before holds the old key, so the full install puts the new key in its place holding
+# what the old held (its Chain renamed), through the settings module's own key move, and
+# leaves the old line commented as that move leaves every key it replaces. The full install
+# only (install_factory, beside the seed below): the --versions step moves nothing, beside
+# the version still in use, and a move made there would read at the full install as before
+# the switch. $1 says whether eo still stands in the Chains file, which is what tells an
+# EM_MODEL line with no EO_MODEL beside it from the renamed agent's own: while eo stands,
+# such a line is the retired role's setting, left when that role's setting left the list,
+# and the agent keeps its model through the Chain instead, which the seed fills with eo's
+# models. A second full install changes nothing here: no EO_MODEL line stands, and eo is
+# gone from the Chains file.
+move_epic_agent_model() {
+	if grep -Eq '^[[:space:]]*(export[[:space:]]+)?EO_MODEL=' "$profile"; then
+		python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import replace_old_keys, em_model_value; replace_old_keys(sys.argv[2], ["EO_MODEL"], "EM_MODEL", em_model_value)' "$src/bin" "$profile"
+	elif [ "${1:-0}" = 1 ] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?EM_MODEL=' "$profile" && ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?EM_MODEL="?chain/em"?[[:space:]]*$' "$profile"; then
+		python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.settings import replace_old_keys; replace_old_keys(sys.argv[2], ["EM_MODEL"], "EM_MODEL", lambda values: "chain/em")' "$src/bin" "$profile"
+	fi
 }
 
 # Every setting install needs, asked of the one settings list in one call (fac-as77.145.11).
@@ -474,6 +495,20 @@ try:
 except Exception:
     chains = {}
 sys.exit(0 if isinstance(chains, dict) and chains else 1)
+EOF
+}
+
+# Whether the Chains file at $1 still holds an eo line: the one fact that tells the install
+# switching the Epic agent from eo to em that the switch has not happened yet on this Mac
+# (fac-as77.189.9). A file that cannot be read as an object holds no eo.
+chains_holds_eo() {
+	py - "$1" <<'EOF'
+import json, sys
+try:
+    chains = json.load(open(sys.argv[1]))
+except Exception:
+    chains = {}
+sys.exit(0 if isinstance(chains, dict) and "eo" in chains else 1)
 EOF
 }
 
@@ -717,7 +752,7 @@ install_manager_archon_skill() {
 	rmdir "$pm_dir/.claude" 2>/dev/null || true
 	# The Factory's gate stamp, re-applied on every install: a paused Human gate is
 	# answered only with factory answer, never with archon approve, respond or answer,
-	# with one line why. The Epic Owner's file, eo.md, keeps the authoritative rule;
+	# with one line why. The Epic Manager's file, em.md, keeps the authoritative rule;
 	# the stamp sits after the frontmatter block, never before it: pi's parseFrontmatter
 	# reads frontmatter only at the top of the file, so a stamp on top loads the skill
 	# with no name (fac-2oty). The stamp is the reminder where the wrong verb would
@@ -781,6 +816,10 @@ lay_out_run_packages() {
 put_back() {
 	saved=$rollback_dir/${1##*/}
 	if [ -f "$saved" ]; then
+		# A file install never reached (a refused install stopped it first) is already as
+		# saved: putting it back would still rewrite it, mtime and all, and a refused
+		# install changes nothing, the Profile included.
+		if [ -f "$1" ] && cmp -s "$saved" "$1"; then return 0; fi
 		cp "$saved" "$1.rollback"
 		mv -f "$1.rollback" "$1"
 	else
@@ -794,7 +833,9 @@ put_back() {
 # goes back: the release tree sync_release replaced (kept whole beside it by a copy on this disk),
 # the two links (versions/in-use and run-packages/in-use, which the lasting paths and the Runs' pi
 # folder lead through), the version record, the Runs' settings and bridge settings, and the core
-# Workflows, put back by running the earlier version's own install-workflows. An extension link
+# Workflows, put back by running the earlier version's own install-workflows, and -- before
+# the switch, where the eo-to-em rename writes them -- the Profile and the Chains file,
+# saved before they moved. An extension link
 # into project-manager/ that the earlier version has no file for is taken away, since it would
 # dangle. What it does not put back: Archon, the Factory's pi and code-review-graph, which are
 # installed before the switch, what the failed release wrote into the Managers' pi folder
@@ -806,6 +847,13 @@ roll_back() {
 		echo "note: the install failed, so the earlier release tree is put back" >&2
 		rm -rf "$release_dir"
 		mv "$factory/release-before" "$release_dir"
+	fi
+	# The rename's own moves went in before the switch, so they go back whether the switch
+	# was reached or not: the earlier version whose tree may have been restored reads
+	# EO_MODEL and eo in the Chains file.
+	if [ "${rename_saved-}" = 1 ] && [ -n "${rollback_dir-}" ]; then
+		put_back "$profile"
+		if [ "${chains_saved-}" = 1 ]; then put_back "$CHAINS"; fi
 	fi
 	[ "${switched_version-}" = 1 ] || return 0
 	echo "note: the install failed after the new version went in, so the earlier version and set of the Runs' packages are put back" >&2
@@ -1100,6 +1148,12 @@ install_factory() {
 	trap install_exit EXIT
 	capture_version
 	ship_profile
+	# What a failed install puts back before anything of the rename has moved: the Profile
+	# as it stands. The Chains file is saved beside the seed below, where its path is read.
+	# roll_back restores each (put_back).
+	rollback_dir=$(mktemp -d)
+	rename_saved=1
+	if [ -f "$profile" ]; then cp "$profile" "$rollback_dir/"; fi
 	# This Mac's own add-ons and parts: the first install carries the old lines into ADDONS
 	# and PARTS and leaves them as comments, and every install refuses a bad ADDONS line or an
 	# unknown name in PARTS here, before the release tree or anything else is changed.
@@ -1163,7 +1217,29 @@ install_factory() {
 	else
 		mkdir -p "$(dirname "$CHAINS")"; printf '{}\n' > "$CHAINS"
 	fi
+	if [ -f "$CHAINS" ]; then cp "$CHAINS" "$rollback_dir/"; chains_saved=1; fi
+	# The switch to the new Epic agent name, done once, while this file still holds eo and
+	# before the Profile, this file or any start uses the new name: the retired agent's
+	# records are set aside, each such agent still running is ended and its pane closed
+	# (factory_core.managers.retire_retired_epic_agent), and the model setting moves, eo
+	# standing here telling an EM_MODEL line of the old role's from the renamed agent's own.
+	# After this step every em row is the renamed agent's own, so nothing keeps a moment of
+	# the rename. A second install finds no eo here and does neither.
+	epic_agent_switch=
+	if chains_holds_eo "$CHAINS"; then
+		epic_agent_switch=1
+		python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.managers import retire_retired_epic_agent; retire_retired_epic_agent()' "$src/bin"
+	fi
+	move_epic_agent_model "${epic_agent_switch:-0}"
+	# Before the seed takes eo out of this file, each still-open eo agent keeps its models
+	# in its pane's own Chains file, where pi-chains still finds chain/eo at its next
+	# request until the agent restarts itself under em (factory_core.managers).
+	python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.managers import preserve_epic_agent_chains; preserve_epic_agent_chains(sys.argv[2], sys.argv[3])' "$src/bin" "$CHAINS" "$pm_dir/chains"
 	"$src/bin/archon-roles" --seed-chains "$CHAINS"
+	# And again after the seed, so each such pane's file gains the roles the seed adds: the
+	# first pass could only copy the file as it stood, which may lack a newer role the open
+	# agent's model-roles block would otherwise refuse it for until it restarts.
+	python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from factory_core.managers import preserve_epic_agent_chains; preserve_epic_agent_chains(sys.argv[2], sys.argv[3])' "$src/bin" "$CHAINS" "$pm_dir/chains"
 	touch "$config/projects"
 	install_versions
 	install_code_review_graph
@@ -1293,7 +1369,6 @@ WRAPPER
 	# record, and the Runs' settings and bridge settings as they stand, saved whole beside
 	# install's scratch. The switch is marked before either link moves, so a failure between the
 	# two moves rolls both back; putting back a link that has not moved does no harm.
-	rollback_dir=$(mktemp -d)
 	if [ -d "$factory/versions/in-use" ]; then
 		old_version_name=$(basename "$(cd "$factory/versions/in-use" && pwd -P)")
 	fi

@@ -100,7 +100,7 @@ const shownOn = async (page: PageServer, project: string, id: string): Promise<{
 	return { project, bead: id, run: shown.run, ask: shown.id };
 };
 
-void test("each project with something open or going has a section, in the person's order, each Run and question under the Epic that holds its Bead, and one section for an Epic whose Owner and Manager both run", async () => {
+void test("each project with something open or going has a section, in the person's order, each Run and question under the Epic that holds its Bead", async () => {
 	const mac = factoryHome();
 
 	const alpha = mac.project("alpha", { priority: 2, beads: [
@@ -118,12 +118,11 @@ void test("each project with something open or going has a section, in the perso
 	const gamma = mac.project("gamma", { priority: 1, beads: [task("gamma-1")] });
 	mac.project("quiet", { priority: 0, beads: [epic("quiet-1", { status: "closed" })] });
 	mac.manager("pm-alpha", { role: "pm", folder: alpha, state: "idle", session: "/a/session" });
-	mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder: alpha, state: "working" });
-	const owner = mac.manager("eo-alpha-alpha-1", { role: "eo", epic: "alpha-1", folder: alpha, state: "idle" });
+	const owner = mac.manager("em-alpha-alpha-1", { role: "em", epic: "alpha-1", folder: alpha, state: "idle" });
 	mac.runs([
 		run("run-build", "alpha", { user_message: "em-alpha-alpha-1 · alpha-1.1", active_nodes: ["work"], metadata: { terminal_graph: { node_ids: ["bead", "work", "land"] } } }),
 		run("run-question", "alpha", { user_message: "pm-alpha · Which feed is best?", workflow_name: "factory-research" }),
-		run("run-review", "alpha", { user_message: "eo-alpha-alpha-1 · alpha-1", workflow_name: "factory-epic-review" }),
+		run("run-review", "alpha", { user_message: "em-alpha-alpha-1 · alpha-1", workflow_name: "factory-epic-review" }),
 		run("run-other-epic", "alpha", { user_message: "em-alpha-alpha-1 · alpha-2.1" }),
 		run("run-third-epic", "alpha", { user_message: "pm-alpha · alpha-3.1" }),
 		run("run-elsewhere", "not-listed", { user_message: "pm-not-listed · other-1" }),
@@ -132,7 +131,7 @@ void test("each project with something open or going has a section, in the perso
 	const session = ["s-1", "run-step", "", "alpha", "work", "alpha-1", "alpha-1.1", "run-build", "factory-build", "work", "codex-a", "gpt-6.1-lumen", "high", "1", "x", "2026-12-25T10:00:00Z", "", "", ""];
 	assert.equal(mac.run("record", ["session", ...session]).status, 0);
 	const at = new Date().toISOString();
-	assert.equal(mac.run("record", ["session", "a-session", "manager", "eo-alpha-alpha-1", alpha, "eo", "alpha-1", "", "", "", "", "owner-login", "owner-model", "high", String(owner.pid), "x", at, at, at, ""]).status, 0);
+	assert.equal(mac.run("record", ["session", "a-session", "manager", "em-alpha-alpha-1", alpha, "em", "alpha-1", "", "", "", "", "owner-login", "owner-model", "high", String(owner.pid), "x", at, at, at, ""]).status, 0);
 	ask(mac, alpha, "alpha-1.1", "decision", "Should the second Bead start today?", "pm-alpha");
 	ask(mac, alpha, "alpha-root", "decision", "A question on the project itself?");
 
@@ -153,13 +152,13 @@ void test("each project with something open or going has a section, in the perso
 	const [held, second, third] = first.epics;
 	assert.deepEqual([held.name, held.run_count, held.asks.map((each) => each.question)], ["mobile page", 2, ["Should the second Bead start today?"]], "one section for the Epic, named by its short name, its question under it whoever asked it");
 	assert.deepEqual([first.open_ask_count, first.epics.map((each) => each.ask_count)], [2, [1, 0, 0]], "the facts hold how many questions wait in each section, the project's with its Epics'");
-	assert.deepEqual([held.manager?.pane, held.manager?.on], ["eo-alpha-alpha-1", "owner-model/high"], "the section carries its Epic Owner's facts — its model and thinking level only — never its Epic Manager's");
-	assert.deepEqual(Object.keys(held.manager ?? {}).sort(), ["on", "pane", "role"], "no login, no time of its last answer and no usage stands in an Epic Owner's facts");
+	assert.deepEqual([held.manager?.pane, held.manager?.on, held.manager?.role], ["em-alpha-alpha-1", "owner-model/high", "em"], "the section carries its Epic Manager's facts — its model and thinking level only — under its em label");
+	assert.deepEqual(Object.keys(held.manager ?? {}).sort(), ["on", "pane", "role"], "no login, no time of its last answer and no usage stands in an Epic Manager's facts");
 	assert.ok(!JSON.stringify(held.manager).includes("owner-login"), "the Epic Owner's login is not in its facts at all");
 	assert.deepEqual(held.runs?.map(line), [["Bead alpha-1.1", "work", "gpt-6.1-lumen/high"], ["Epic review", "", ""]], "each of an Epic's Runs stands under it, whichever pane started it");
 	assert.deepEqual(held.runs?.[0].steps?.map((each) => [each.name, each.on, each.role ?? null, each.state]).filter((each) => each[0] === "work"), [["work", "gpt-6.1-lumen/high", "work", "now"]], "each Run line carries its steps for folding open on the main page, each step's model without its login");
 	assert.ok(!(held.runs?.[0].steps ?? []).some((each) => each.on.includes("codex-a")), "no step's login stands in the main page's facts");
-	assert.deepEqual([third.name, third.manager ?? null, third.runs?.map(line)], ["aardvark list", null, [["Bead alpha-3.1", "", ""]]], "an Epic with only a Run going has a section, with nothing when no Owner runs");
+	assert.deepEqual([third.name, third.manager ?? null, third.runs?.map(line)], ["aardvark list", null, [["Bead alpha-3.1", "", ""]]], "an Epic with only a Run going has a section, with nothing when no Manager runs");
 	assert.deepEqual([second.name, second.runs?.map(line)], ["Epic alpha-2", [["Bead alpha-2.1", "", ""]]]);
 	assert.doesNotMatch(JSON.stringify([first.runs, ...first.epics.flatMap((each) => each.runs ?? [])]), /(em|eo|pm)-alpha|factory-(build|research|epic-review)/, "a Run's line on the main page names no pane and no Workflow");
 	assert.deepEqual(asksOf(data, "gamma").map((each) => [each.kind, each.run, each.question]), [["gate", "run-gate", "Does it look right?"]]);

@@ -101,6 +101,15 @@
  * once; a claim a crashed session left is moved by the next holder the same way, and were
  * a line ever appended twice it would still be one Notice, named by its hash.
  *
+ * The Epic agent's pane was renamed from eo-... to em-... (fac-as77.189.9), and a Run
+ * started before that install still writes its lines to the eo-... file beside this one,
+ * through the version it started with, which install does not move. This session therefore
+ * also takes that file, and its `.held`, on each read: each is claimed and moved into this
+ * Notice file as the kept files above are, but only its lines no session acted on, by the
+ * eo-... file's own status beside it -- a line acted on there reaches nobody twice, and one
+ * delivered but not acted on, or never taken in, is delivered here like any other waiting
+ * line. A later version takes this away with the eo-... label itself.
+ *
  * Only one session takes a pane's Notices at a time, the one holding `<pane>.lock`, which
  * holds its process id: two sessions have run under one pane name and both acted on every
  * Notice (2026-11-11). A session that finds a live holder leaves the Notices to it and
@@ -400,6 +409,38 @@ const drainHeldReports = (noticeFile: string): void => {
 
 		return true;
 	});
+};
+
+/**
+ * Moves the lines an earlier version of this Epic agent's pane (its eo-... label, before the
+ * rename) left in its Notice file or beside it, still waiting for a session to act on them,
+ * into this file. Called only from `deliver`, with the held files, so the same claims move
+ * each line once: a claim is removed only once its waiting lines are in the file, and a line
+ * appended twice is still one Notice, named by its hash. Lines the eo-... status records
+ * acted on are left behind, as they were acted on by the session that held them.
+ */
+const drainLegacyNotices = (noticeFile: string): void => {
+	const { dir, name } = parse(noticeFile);
+
+	if (!name.startsWith("em-")) {return;}
+
+	const legacyName = `eo-${name.slice("em-".length)}`;
+	const legacyStatuses = readStatuses(beside(join(dir, `${legacyName}.md`), ".status"));
+
+	const appendWaiting = (lines: Array<string>): boolean => {
+		const waiting = lines.filter((line) => legacyStatuses.get(idOf(line))?.status !== "acted on");
+
+		try {
+			if (waiting.length > 0) {appendFileSync(noticeFile, waiting.map((line) => `${line}\n`).join(""));}
+		} catch {
+			return false;
+		}
+
+		return true;
+	};
+
+	drainClaimedFiles(join(dir, `${legacyName}.md`), `${legacyName}.md`, appendWaiting);
+	drainClaimedFiles(join(dir, `${legacyName}.held`), `${legacyName}.held`, appendWaiting);
 };
 
 /** A guard that checks a caught failure carries a system error code before the lock reader compares it. */
@@ -768,6 +809,7 @@ export default function notices(pi: ExtensionAPI): void {
 			// picked, whatever the batch's state: they are pending Notices from here on,
 			// delivered under the same pacing as any other.
 			drainHeldReports(noticeFile);
+			drainLegacyNotices(noticeFile);
 
 			// A batch handed over whose send failed after `sendMessage` returned starts no
 			// run, so no settlement ever releases it and the gate below would hold every

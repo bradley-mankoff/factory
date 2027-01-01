@@ -466,7 +466,7 @@ def _refresh_changed_project(repo, folder, signature, generation):
                 state["epic_owners"] = {
                     pane["epic"]: manager_fact(pane["label"], turns)
                     for pane in panes
-                    if pane["role"] == "eo"
+                    if pane["role"] in ("em", "eo")
                 }
     except Exception:
         state = None

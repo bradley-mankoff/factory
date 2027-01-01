@@ -25,12 +25,19 @@ from factory_core.projects import main_checkout
 
 
 def qualifying_owner(main, bead):
-    """The pane of the Bead's Epic Owner where he qualifies (see the top), else ''."""
+    """The pane of the Bead's Epic Manager where it qualifies (see the top), else ''."""
     epic = epic_of_bead(main, bead)
-    label = label_for(main, str(epic["id"]), "eo") if epic and epic.get("id") else ""
-    known = [each for each in every() if each.label == label] if label else []
-    if any(each.running for each in known) or (known and epic.get("status") != "closed"):
-        return label
+    named = label_for(main, str(epic["id"]), "em") if epic and epic.get("id") else ""
+    legacy = label_for(main, str(epic["id"]), "eo") if epic and epic.get("id") else ""
+    known = [each for each in every() if each.label in (named, legacy)] if named or legacy else []
+    # A Manager still running under its pre-rename label is named by that label, which is the
+    # file its line belongs in; a stopped one is named by the em label, under which it comes
+    # back. The planning agent's own label goes before the retired one's where both run.
+    for label in (legacy, named):
+        if label and any(each.running and each.label == label for each in known):
+            return label
+    if known and epic.get("status") != "closed":
+        return named or legacy
     return ""
 
 

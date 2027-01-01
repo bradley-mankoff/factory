@@ -63,7 +63,7 @@ type Motion = { count: number; free: number; limit: number; paused: string | nul
 
 const motion = (mac: Home): Motion => promised<Motion>(mac.run("factory", ["motion", "--json"]).stdout);
 
-void test("a project holds a place while a Run of it is going or waiting or its Manager works, and an idle Epic Owner alone holds none", () => {
+void test("a project holds a place while a Run of it is going or waiting or its Manager works, and an idle Epic Manager alone holds none", () => {
 	const mac = factoryHome();
 	mac.project("builds");
 	mac.project("waits");
@@ -71,8 +71,10 @@ void test("a project holds a place while a Run of it is going or waiting or its 
 	const led = mac.project("led");
 	const busy = withManager(mac, "busy");
 	withManager(mac, "idle");
-	mac.manager("eo-led-1", { role: "eo", epic: "led-1", folder: led, state: "idle" });
-	mac.manager("eo-busy-1", { role: "eo", epic: "busy-1", folder: busy, state: "working" });
+	const legacy = mac.project("legacyp");
+	mac.manager("em-led-1", { role: "em", epic: "led-1", folder: led, state: "idle" });
+	mac.manager("em-busy-1", { role: "em", epic: "busy-1", folder: busy, state: "working" });
+	mac.manager("eo-legacyp-legacyp-1", { role: "eo", epic: "legacyp-1", folder: legacy, state: "working" });
 	mac.runs([
 		{ id: "r1", status: "running", codebase_name: "person/builds" },
 		{ id: "r2", status: "pending", codebase_name: "person/waits" },
@@ -84,10 +86,11 @@ void test("a project holds a place while a Run of it is going or waiting or its 
 
 	assert.deepEqual(now.projects.map(({ project, reasons }) => [project, reasons]), [
 		["builds", ["a Run is going"]],
-		["busy", ["an Epic Owner is working"]],
+		["busy", ["an Epic Manager is working"]],
+		["legacyp", ["an Epic Manager is working"]],
 		["pausedp", ["a Run is paused"]],
 		["waits", ["a Run is waiting to start"]],
-	], "led, with only an idle Epic Owner and no build going or waiting, holds no place");
+	], "led, with only an idle Epic Manager and no build going or waiting, holds no place; a Manager still under its pre-rename eo role holds one the same way while it works");
 	assert.equal(now.limit, 4);
 	assert.equal(now.free, 0);
 });
@@ -98,7 +101,7 @@ void test("a project holds a place while a build of it waits in the Run queue, a
 	const folder = mac.project("queued", { beads: [{ id: "queued-epic", issue_type: "epic", priority: 0 }, { id: "queued-1", title: "something to build" }] });
 	const archon = join((mac.env.PATH ?? "").split(":")[0] ?? "", "archon");
 
-	const asked = mac.run("run-slots", ["--", archon, "workflow", "run", "factory-build", "--detach", "eo-queued-queued-epic \u00b7 queued-1"], {
+	const asked = mac.run("run-slots", ["--", archon, "workflow", "run", "factory-build", "--detach", "em-queued-queued-epic \u00b7 queued-1"], {
 		cwd: folder,
 		env: { FACTORY_RUN_SPACING_SECONDS: "0" },
 	});
@@ -116,6 +119,45 @@ void test("a project holds a place while a build of it waits in the Run queue, a
 	assert.notEqual(blind.status, 0, "an unreadable queue is missing, never no starts waiting");
 	assert.match(blind.stderr, /which Runs are going or waiting could not be read/, "and it is said");
 	assert.doesNotMatch(blind.stderr, /Archon could not be read/, "the unreadable queue is not blamed on Archon");
+});
+
+void test("a start the Run queue hands to Archon between the two reads of places still holds its project's place", () => {
+	// places reads what waits before what is going (as building._advance does), so a start
+	// handed off between the reads stands in one list or the other. The stand-in Archon below
+	// is that hand-off: at the first listing of what is going it takes the queued request
+	// away, as the queue does when it starts one, and answers with no Run listed yet. Read
+	// going first, that sequence loses the start from both lists and the place with it.
+	const mac = factoryHome();
+	mac.profile("MAX_RUNS=0\n");
+	const folder = mac.project("raced", { beads: [{ id: "raced-epic", issue_type: "epic", priority: 0 }, { id: "raced-1", title: "something to build" }] });
+	const binDir = (mac.env.PATH ?? "").split(":")[0] ?? "";
+	const archon = join(binDir, "archon");
+
+	const asked = mac.run("run-slots", ["--", archon, "workflow", "run", "factory-build", "--detach", "em-raced-raced-epic \u00b7 raced-1"], {
+		cwd: folder,
+		env: { FACTORY_RUN_SPACING_SECONDS: "0" },
+	});
+
+	assert.equal(asked.status, 0, asked.stderr);
+	assert.deepEqual(promised<{ waiting: Array<{ bead: string }> }>(mac.run("factory", ["runs", "--json"]).stdout).waiting.map((each) => each.bead), ["raced-1"], "the start waits in the queue before the look");
+
+	const realArchon = join(binDir, "archon-real");
+	writeFileSync(realArchon, readFileSync(archon, "utf8"));
+	chmodSync(realArchon, 0o755);
+	rmSync(archon);
+	writeFileSync(archon, [
+		"#!/usr/bin/env python3",
+		"import glob, os, sys",
+		"if 'pending' in sys.argv[1:]:",
+		"    requests = os.path.join(os.environ['HOME'], '.local', 'share', 'factory', 'run-requests')",
+		"    [os.unlink(each) for each in glob.glob(os.path.join(requests, '*.json'))]",
+		`os.execv(${JSON.stringify(realArchon)}, ['archon'] + sys.argv[1:])`,
+		"",
+	].join("\n"));
+	chmodSync(archon, 0o755);
+
+	assert.deepEqual(motion(mac).projects, [{ project: "raced", reasons: ["a Run is waiting to start"], in_motion: true, runs_in_motion: 1 }], "the handed-off start holds its project's place");
+	assert.deepEqual(promised<{ waiting: Array<unknown> }>(mac.run("factory", ["runs", "--json"]).stdout).waiting, [], "the queue no longer holds the start: it was handed off during the look");
 });
 
 void test("a wake fills the free places in the person's order, and leaves out what should not go", () => {

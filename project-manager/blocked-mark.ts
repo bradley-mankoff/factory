@@ -39,7 +39,9 @@
  * Only Asks this pane asked mark its pane. An Ask records the pane that asked it, and this pane
  * counts only its own: an Epic Owner's Ask blocks the Epic Owner's pane, not the
  * Project Manager's, so the Project Manager's view stays clean of minute-to-minute
- * questions (fac-as77.1.1). An Ask naming no
+ * questions (fac-as77.1.1). The Epic agent's own Asks are its under either of its two
+ * labels (who.ts's `isOwnAsk`): a question put in as eo-... before the rename still
+ * blocks the pane once the agent restarts as em-... (fac-as77.189.9). An Ask naming no
  * asking pane still counts, as every Ask did before asking panes were recorded;
  * `factory asks` names the project's Project Manager for such an Ask, so a list from the
  * current command leaves no Epic Owner counting another pane's old Ask. An Epic has one
@@ -60,7 +62,7 @@
  */
 import { execFile } from "node:child_process";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { whoAmI } from "./who.ts";
+import { isOwnAsk, whoAmI } from "./who.ts";
 
 /** The mark a blocked Manager's tab label starts with: a hand raised for the Human's attention (fac-as77.20.1). */
 const WAITING_MARK = "✋";
@@ -297,7 +299,7 @@ export default function blockedMark(pi: ExtensionAPI): void {
 		// Ask naming no asking pane, or a session naming no pane, keeps the old count of every
 		// open Ask in the project.
 		const ownAsks = ownPane
-			? asks.filter((ask) => ask.asking_pane === null || ask.asking_pane === undefined || ask.asking_pane === ownPane)
+			? asks.filter((ask) => ask.asking_pane === null || ask.asking_pane === undefined || isOwnAsk(ownPane, ask.asking_pane))
 			: asks;
 
 		if (ownAsks.length > 0) {

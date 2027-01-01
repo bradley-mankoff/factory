@@ -169,7 +169,7 @@ def _say(say, words):
 
 def _owner(repo, epic):
     """The label of the Epic's Owner, from bin/pm-pane through factory_core/managers.py."""
-    return label_for(repo, epic, "eo")
+    return label_for(repo, epic, "em")
 
 
 def _tell_owner(repo, epic, line):
@@ -333,7 +333,7 @@ def _env(repo, epic, branch):
     """The environment of the Owner's pane, as a start asked for here carries it."""
     env = dict(os.environ)
     env["FACTORY_PM_AGENT"] = _owner(repo, epic)
-    env["FACTORY_EO_EPIC"] = epic
+    env["FACTORY_EM_EPIC"] = epic
     env["FACTORY_PM_BRANCH"] = branch
     return env
 

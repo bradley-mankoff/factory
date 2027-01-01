@@ -31,11 +31,11 @@ const triggerTurnExtension = path.join(repoRoot, "tests", "fixtures", "trigger-t
 const testProvider = path.join(repoRoot, "tests", "fixtures", "reply-test-provider.ts");
 const chainsTemplate = path.join(repoRoot, "project-manager", "chains.md");
 
-/** Every role the Factory uses, from the Epic fac-as77.29's Spec in its order, with eo third (fac-as77.133.2). */
-const allRoles = ["pm", "eo", "gm", "work", "work-advisor", "landing", "review", "spec-check", "demo", "scout"];
+/** Every role the Factory uses, in bin/archon-roles' order. */
+const allRoles = ["pm", "em", "gm", "work", "work-advisor", "landing", "review", "spec-check", "demo", "scout"];
 
 /** The warning's own naming of every role, as one text a blank Chains file earns. */
-const missingEveryRole = "Missing: pm, eo, gm, work, work-advisor, landing, review, spec-check, demo, scout";
+const missingEveryRole = "Missing: pm, em, gm, work, work-advisor, landing, review, spec-check, demo, scout";
 
 /** The command the warning tells the person to run in a terminal to set every role's models. */
 const setupModelsCommand = "~/.local/share/factory/release/scripts/setup models --yes";
@@ -736,7 +736,7 @@ void test("the GM is refused the same way while a role has no model", async (t) 
 });
 
 void test("an Epic Owner is refused the same way while a role has no model", async (t) => {
-	await assertRefusedWhileRoleMissing(t, "eo-calc-fac-1", "the Epic Owner");
+	await assertRefusedWhileRoleMissing(t, "em-calc-fac-1", "the Epic Owner");
 });
 
 void test("a Manager whose pane Chains file does not exist yet is checked against the agent folder's Chains file", async (t) => {
@@ -961,8 +961,8 @@ void test("the GM on chain/gm opens blocked on a blank Chains file", async (t) =
 	await assertOpensBlockedOnBlankChainsFile(t, "gm", "chain/gm", "the GM");
 });
 
-void test("an Epic Owner on chain/eo opens blocked on a blank Chains file", async (t) => {
-	await assertOpensBlockedOnBlankChainsFile(t, "eo-calc-fac-1", "chain/eo", "the Epic Owner");
+void test("an Epic Manager on chain/em opens blocked on a blank Chains file", async (t) => {
+	await assertOpensBlockedOnBlankChainsFile(t, "em-calc-fac-1", "chain/em", "the Epic Manager");
 });
 
 void test("a Project Manager on chain/pm with every role set takes its prompt through its Chain and shows no warning", async (t) => {

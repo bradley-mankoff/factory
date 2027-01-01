@@ -18,7 +18,7 @@ works or has a prompt open, when a Run it started is going or waits at a gate, w
 of its own is open, when a line in its Notice file still waits for it (`_waiting_notice`: one
 never taken in, or one it took in less than a day ago but has not acted on), when it has been
 idle for less than two minutes, when its pane is in the tab on screen, and when it is the GM,
-which always stays. Above a staying Epic Owner stands its Project Manager. A
+which always stays. Above a staying Epic Manager stands its Project Manager. A
 read that could not be made keeps everything it would have decided about: Archon unreadable
 asks nobody to close and opens nobody; herdr unreadable does the same whenever the panes must
 be read to decide -- a Manager to ask to close, a pane to settle, or a needed Manager that
@@ -47,7 +47,7 @@ going Run, the one whose question is open, and those above each. This holds in a
 below-the-floor project; a retired project is left out by this module itself, as above. The
 openings are taken one after another, each waited for until its Manager is ready -- so the
 seconds in its log line are the true time, and the next opening finds it on record and opens
-in its space beside it -- the Managers above first: Project Manager, then Epic Owner, so
+in its space beside it -- the Managers above first: Project Manager, then Epic Manager, so
 one project's Managers share one space, named after the project. A look that has spent ninety seconds on openings
 starts no further one and leaves the rest to the next look. The openings made while a closed
 Manager's pane is settled, for a line still waiting there, stand in that same list under the
@@ -103,7 +103,7 @@ command is named to its Manager as finished but not removed, with `git worktree 
 as the way to clear it.
 
 What the daily look could not call finished is named to the Manager it belongs to
-(fac-as77.36.4): the Epic Owner while its Epic is open, else the Project Manager, in one
+(fac-as77.36.4): the Epic Manager while its Epic is open, else the Project Manager, in one
 line for each Manager naming each worktree, what it holds and the rule -- land work that
 is approved and get to work on the rest, and only where its Bead or Epic is already closed
 commit what is uncommitted to its branch so nothing is lost and remove the worktree. It
@@ -159,7 +159,7 @@ OPENINGS_FOR = 90
 # The order openings are taken in, the Managers above first, so one project's Managers share one
 # space: a Manager opened after another of the project's is up is opened in that one's space.
 # Any other role follows, by label.
-ABOVE_FIRST = {"pm": 0, "eo": 1}
+ABOVE_FIRST = {"pm": 0, "em": 1, "eo": 1}
 # This tidying's own sightings of died Managers' panes between looks, in the shape the
 # watchdog keeps in seen.json, judged by the same `managers.empty_look_counts`.
 SEEN_STAMP = os.path.join(FACTORY_ROOT, "watchdog", "tidying-seen.json")
@@ -189,12 +189,24 @@ def _idle_seconds(manager):
 
 
 def _newest_by_label(everyone):
-    """Each Manager label's newest record, a running one first, as `last_known` chooses."""
+    """Each Manager label's newest record, a running one first, as `last_known` chooses.
+
+    An Epic agent answers to both its labels across the rename (the em-... it runs under
+    now and the eo-... of a record written before it): a needed label read from a going
+    Run or an open Ask may carry either, so the newest record of the pair stands under
+    both names (`managers.epic_labels`). A record install set aside answers to neither:
+    its label and role are the retired ones, and no pair names them."""
     by_label = {}
     for manager in everyone:
         held = by_label.get(manager.label)
         if held is None or (manager.running, manager.started_at) > (held.running, held.started_at):
             by_label[manager.label] = manager
+    for manager in list(by_label.values()):
+        if manager.role in ("em", "eo") and manager.epic:
+            for label in managers.epic_labels(manager):
+                held = by_label.get(label)
+                if held is None or (manager.running, manager.started_at) > (held.running, held.started_at):
+                    by_label[label] = manager
     return by_label
 
 
@@ -206,7 +218,7 @@ def who_is_needed(everyone, going, asks_by_project, focused_panes, waiting=()):
     caller, so this stays a pure function of its arguments); the Manager that started each
     going Run; the Manager each open question names in `asks_by_project` (project name to its
     open Asks, as `asks.project_asks` answers them); and above each of those, its Project
-    Manager where it is an Epic Owner. Pure, so the closing and the opening decide
+    Manager where it is an Epic Manager. Pure, so the closing and the opening decide
     by the same rule: a project missing from `asks_by_project` simply offers no question
     here, and its caller keeps that project's Managers itself when their questions could not
     be read."""
@@ -227,12 +239,19 @@ def who_is_needed(everyone, going, asks_by_project, focused_panes, waiting=()):
         for ask in asks:
             if ask.get("asking_pane"):
                 needed.add(ask["asking_pane"])
+    # A needed label carried under the Epic agent's other name still needs that Manager
+    # itself, under its own label: both stand in the set, so every reader of it below --
+    # the closing candidates above all -- finds the one agent either way it was named.
+    for label in list(needed):
+        held = by_label.get(label)
+        if held is not None:
+            needed.add(held.label)
 
     def above(manager):
         """The labels standing above this Manager: its Project Manager, where it is an Epic
-        Owner, and nothing above that."""
+        Manager (eo in a record from before the rename), and nothing above that."""
         labels = []
-        if manager.role == "eo":
+        if manager.role in ("em", "eo"):
             project = next((each for each in people if each.role == "pm" and each.project == manager.project), None)
             if project:
                 labels.append(project.label)
@@ -257,22 +276,15 @@ def _is_plugin(pane):
     return any(str(name).startswith("herdr-sidebar") for name in pane.get("tokens") or {}) or pane.get("label") == "Sidebar"
 
 
-def _waiting_notice(label):
-    """Whether a line in this Manager's Notice file (or a kept line beside it) still waits for
-    a session to act on it -- the one reading the closing and the opening again both ask. A
-    line waits when no session has acted on it and it is either never taken in (no record
-    beside the file says a session took it in) or taken in less than a day ago but not acted
-    on: a turn that failed or was stopped leaves its lines at `delivered` in
-    project-manager/notices.ts, and asking such a Manager to close would have a later look
-    open it again for that line and call the model again, around a circle, until the day
-    ends it. Past a day a delivered line counts as handled here, as notices.ts counts it
-    (its deliveredTtlMs), so it neither keeps its Manager open nor opens it again. The
-    records beside the file are read as notices.ts reads them: the last sound record for an
-    id wins, and one written before the time was kept reads as recorded long ago."""
+def _notice_waits_at(base):
+    """Whether a line in the Notice file named `base` (or a kept line beside it)
+    still waits for a session to act on it, by the status file beside that file:
+    a line waits when no session has acted on it and it is either never taken in
+    or taken in less than a day ago but not acted on (see `_waiting_notice`)."""
     lines = []
     for suffix in (".md", ".held"):
         try:
-            with open(os.path.join(managers.NOTICES, f"{label}{suffix}"), encoding="utf8", errors="ignore") as handle:
+            with open(os.path.join(managers.NOTICES, f"{base}{suffix}"), encoding="utf8", errors="ignore") as handle:
                 text = handle.read()
         except OSError:
             continue
@@ -285,7 +297,7 @@ def _waiting_notice(label):
         return False
     statuses = {}
     try:
-        with open(os.path.join(managers.NOTICES, f"{label}.status"), encoding="utf8", errors="ignore") as handle:
+        with open(os.path.join(managers.NOTICES, f"{base}.status"), encoding="utf8", errors="ignore") as handle:
             for line in handle:
                 try:
                     record = json.loads(line)
@@ -308,6 +320,30 @@ def _waiting_notice(label):
         if status == "delivered" and now_ms - at <= DELIVERED_FOR * 1000:
             return True
     return False
+
+
+def _waiting_notice(manager):
+    """Whether a line in this Manager's Notice file (or a kept line beside it) still waits for
+    a session to act on it -- the one reading the closing and the opening again both ask. A
+    line waits when no session has acted on it and it is either never taken in (no record
+    beside the file says a session took it in) or taken in less than a day ago but not acted
+    on: a turn that failed or was stopped leaves its lines at `delivered` in
+    project-manager/notices.ts, and asking such a Manager to close would have a later look
+    open it again for that line and call the model again, around a circle, until the day
+    ends it. Past a day a delivered line counts as handled here, as notices.ts counts it
+    (its deliveredTtlMs), so it neither keeps its Manager open nor opens it again. The
+    records beside the file are read as notices.ts reads them: the last sound
+    record for an id wins, and one written before the time was kept reads as
+    recorded long ago. An Epic agent's pair of labels across the rename are
+    both read, each by its own status file: a line a Run started before the
+    rename left in the eo-... file waits for the em agent's next session,
+    which takes it in (notices.ts), as one left in the em-... file waits for a
+    Manager whose newest record still carries the eo label."""
+    # Both labels of an Epic agent, named exactly (`managers.epic_labels`): a plain prefix
+    # swap would miss the hashed pair of a very long Epic id, whose two labels differ in
+    # more than their prefix (bin/pm-pane).
+    bases = [each for each in managers.epic_labels(manager) if each]
+    return any(_notice_waits_at(base) for base in bases)
 
 
 def _on_screen_panes(panes):
@@ -670,7 +706,7 @@ def _holds(row):
 def _manager_for(row, main, cache):
     """Whose a worktree is, as (kind, epic id or None, given up), or None when who it belongs
     to could not be read. The Run's Bead names it first: the Epic above that Bead, its Epic
-    Owner while that Epic is open and its Project Manager once it is closed; the work is
+    Manager while that Epic is open and its Project Manager once it is closed; the work is
     given up where the Bead or that Epic is already closed. With no Bead, the Epics on the
     row's destinations and branch name it the same way, and a worktree belonging to no Epic
     is its Project Manager's, not given up. `cache` holds this look's listing of every Epic
@@ -686,7 +722,7 @@ def _manager_for(row, main, cache):
         epic = next((each for each in records if each.get("issue_type") == "epic"), None)
         given_up = own.get("status") == "closed" or (epic is not None and epic.get("status") == "closed")
         if epic is not None and epic.get("status") != "closed" and epic.get("id"):
-            return ("eo", str(epic["id"]), given_up)
+            return ("em", str(epic["id"]), given_up)
         return ("pm", None, given_up)
     if cache["branches"] is None and not cache["failed"]:
         try:
@@ -702,7 +738,7 @@ def _manager_for(row, main, cache):
             held.extend(cache["branches"].get(branch, []))
     for epic_id, status in held:
         if status != "closed":
-            return ("eo", epic_id, False)
+            return ("em", epic_id, False)
     return ("pm", None, bool(held))
 
 
@@ -725,10 +761,10 @@ def _name_worktrees(candidates, repo, main, project, acting, log):
     project_manager = {"label": None}
 
     def recipient(kind, epic_id):
-        """The (label, to_project_manager) a worktree's line goes to: its Epic Owner's label
-        when `managers.owner_of` finds that Owner on record -- the one rule tell-pm asks --
+        """The (label, to_project_manager) a worktree's line goes to: its Epic Manager's label
+        when `managers.owner_of` finds that Manager on record -- the one rule tell-pm asks --
         else its Project Manager's."""
-        if kind == "eo" and epic_id:
+        if kind == "em" and epic_id:
             owner = managers.owner_of(main, epic_id)
             if owner is not None:
                 return owner.label, False
@@ -755,11 +791,11 @@ def _name_worktrees(candidates, repo, main, project, acting, log):
         else:
             segment = f"{path} holds {_holds(row)}: land it where it ought to land if the work is approved, and get to work on it if it is not"
         label, to_project_manager = recipient(kind, epic_id)
-        if kind == "eo" and to_project_manager:
+        if kind == "em" and to_project_manager:
             segment = f"For Epic {epic_id}: {segment}"
-        address = label or (f"Epic {epic_id}'s Owner" if kind == "eo" else f"{project}'s Project Manager")
+        address = label or (f"Epic {epic_id}'s Manager" if kind == "em" else f"{project}'s Project Manager")
         if address not in groups:
-            groups[address] = {"to_project_manager": to_project_manager, "epic": epic_id if kind == "eo" and not to_project_manager else None, "held": []}
+            groups[address] = {"to_project_manager": to_project_manager, "epic": epic_id if kind == "em" and not to_project_manager else None, "held": []}
             order.append(address)
         groups[address]["held"].append((row, segment))
     for address in order:
@@ -1027,13 +1063,25 @@ def _open_all(everyone, needed, unreadable, unlisted, awaiting, acting, log, say
     by_label = _newest_by_label(everyone)
     running_labels = {manager.label for manager in everyone if manager.running}
     running_by_label = {manager.label: manager for manager in everyone if manager.running}
+    # One Manager stands once in the list, however many of its labels `needed` carries:
+    # who_is_needed holds both labels of an Epic's agent when a Run or an Ask names the
+    # other one, and by_label answers to both, so keying by label alone would take the
+    # one agent up twice -- typed twice when acting (the second finds it running), and
+    # written twice on record. A Manager offered for both reasons keeps the waiting
+    # line's entry, as below.
     holders = {}
+    held_by = {}
     for label in needed - running_labels:
         manager = by_label.get(label)
-        if manager is not None:
+        if manager is not None and id(manager) not in held_by:
+            held_by[id(manager)] = label
             holders[label] = (manager, False)
     for manager in awaiting:
-        if running_by_label.get(manager.label) is None and _waiting_notice(manager.label):
+        if running_by_label.get(manager.label) is None and _waiting_notice(manager):
+            previous = held_by.get(id(manager))
+            if previous is not None and previous != manager.label:
+                del holders[previous]
+            held_by[id(manager)] = manager.label
             holders[manager.label] = (manager, True)
     ordered = sorted(holders.items(), key=lambda held: (ABOVE_FIRST.get(held[1][0].role, len(ABOVE_FIRST)), held[0]))
 
@@ -1153,7 +1201,7 @@ def _tidy_managers(acting, log):
     # A line that still waits keeps its Manager, and the Managers above it: asking it to close
     # would have a later look open it again for that line. Only a Manager about to be asked
     # has its Notice file read here, as its project's questions are.
-    waiting = {manager.label for manager in candidates if _waiting_notice(manager.label)}
+    waiting = {manager.label for manager in candidates if _waiting_notice(manager)}
     needed = who_is_needed(everyone, going, asks_by_project, set(), waiting)
 
     # herdr's panes are read only when a decision needs them: to keep a Manager in the tab on

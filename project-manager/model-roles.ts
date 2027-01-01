@@ -2,7 +2,7 @@
  * model-roles: no Manager works until every Factory role has at least one model
  * (fac-as77.29.3, the Epic's Spec, "The block").
  *
- * A GM, Project Manager or Epic Owner still opens while a role is missing, so
+ * A GM, Project Manager or Epic Manager still opens while a role is missing, so
  * the person can set the models from the same pane's Mac. At session start this extension
  * shows one warning naming each missing role and what sets them — the setup command, or,
  * when this pane reads its own Chains file, how to add the roles to that file — in words
@@ -23,7 +23,7 @@
  * registers at load (fac-as77.29.5). pi-chains registers a model for a role only while
  * the role has an entry, and registers no chain provider at all while no role has one
  * -- a fresh install's blank Chains file, or one whose roles are all empty lists -- so
- * pi started on `chain/pm` (or `chain/eo`, `chain/gm`), as the launchers start it,
+ * pi started on `chain/pm` (or `chain/em`, `chain/gm`), as the launchers start it,
  * exited on the unknown model before this warning could show. For each Manager role
  * with no model when the extension loads, it therefore registers a virtual model under
  * the same `chain/<role>` name whose route throws, naming the missing role. The block
@@ -66,7 +66,7 @@
  * existing file (a pane's own copy after a scoped edit), else `chains.json` in the agent
  * folder the launcher names, which install links to the Mac-wide file the Profile names.
  * All Managers load this extension from that folder (`project-manager/start` for a
- * Project Manager and an Epic Owner, `project-manager/gm` for the GM), so the check runs
+ * Project Manager and an Epic Manager, `project-manager/gm` for the GM), so the check runs
  * for each alike. A Run node's session never reads it: `WORKFLOW_ID` rules those out, as
  * the pane-name keeper does, and a session with no Manager name (`FACTORY_PM_AGENT`, which
  * both launchers export) is not a Manager's session.
@@ -148,7 +148,7 @@ const isManager = (): boolean => whoAmI().kind === "manager";
 
 /** The roles a Manager starts on its own Chain by, the only ones a placeholder can stand
  * in for: a Manager session opens on one of these, never on a build or review role's. */
-const managerRoles = new Set(["pm", "eo", "gm"]);
+const managerRoles = new Set(["pm", "em", "gm"]);
 
 export default function modelRoles(pi: ExtensionAPI): void {
 	/** The Manager roles this load registered a placeholder for, kept for the load's life so a

@@ -172,13 +172,17 @@ def places(going=None, up=None, limits=None, waiting=None):
     or the starts waiting in the Run queue could not be read: a queued build holds its project's
     place like a going one, and a queue nobody could read is missing, never no starts waiting.
     `waiting` given is that list already read, as `runs_module.waiting_checked` lists it."""
-    going = runs_module.going(limits=limits) if going is None else going
-    if going is None:
-        return None
+    # What waits is read before what is going, back to back, as `building._advance` reads
+    # them: a start the Run queue hands to Archon between the two reads is in the waiting
+    # list already read or in the going list read after it, and never in neither, so its
+    # project holds its place either way.
     if waiting is None:
         waiting, problem = runs_module.waiting_checked()
         if problem is not None:
             return None
+    going = runs_module.going(limits=limits) if going is None else going
+    if going is None:
+        return None
     up = managers_module.running() if up is None else up
     names = {project_name(repo) for repo in listed_repos()}
     held = {}
@@ -193,8 +197,8 @@ def places(going=None, up=None, limits=None, waiting=None):
             entry[fact] = entry[fact] or amount if isinstance(amount, bool) else entry[fact] + amount
 
     for manager in up:
-        if manager.role in ("pm", "eo") and manager.state == "working":
-            hold(manager.project, "its Project Manager is working" if manager.role == "pm" else "an Epic Owner is working")
+        if manager.role in ("pm", "em", "eo") and manager.state == "working":
+            hold(manager.project, "its Project Manager is working" if manager.role == "pm" else "an Epic Manager is working")
     for run in going:
         reason = "a Run is paused" if run.status == "paused" else "a Run is waiting to start" if run.status == "pending" else "a Run is going"
         hold(run.project, reason, in_motion=True, runs_in_motion=1)

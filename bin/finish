@@ -521,7 +521,7 @@ if [ "$workflow" = factory-resolver ]; then
 elif [ -n "$rejected_ending" ]; then
 	owner=$(epic_owner)
 	notice_pane=${owner:-$pane}
-elif [ "$workflow" = factory-epic-review ] && [ -n "$landed" ] && [ "$("$here/pm-pane" --kind "$pane")" = eo ]; then
+elif [ "$workflow" = factory-epic-review ] && [ -n "$landed" ] && { [ "$("$here/pm-pane" --kind "$pane")" = em ] || [ "$("$here/pm-pane" --kind "$pane")" = eo ]; }; then
 	notice_pane=$(project_manager)
 fi
 

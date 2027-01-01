@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Opens an Epic's Owner: em <epic id> [--branch <name>], run in the Epic's project.
+"""Opens an Epic's Manager: em <epic id> [--branch <name>], run in the Epic's project.
 
-It starts the Epic's one agent, its Owner, in a new tab named for the Epic, in a worktree of its own on the Epic's
-branch. An Owner that already runs is jumped to, the Owner itself included when it runs this in its own pane, so
+It starts the Epic's one agent, its Manager, in a new tab named for the Epic, in a worktree of its own on the Epic's
+branch. A Manager that already runs is jumped to, the Manager itself included when it runs this in its own pane, so
 no second pane is ever made for one Epic. Every other opening is factory_core.managers.bring_back:
-on its newest conversation where one stands, and on the first message where none does — an
-Owner that never ran, or whose conversation file is gone. An Owner brought back
+on the newest conversation that still exists under either of the agent's labels across the rename
+(an agent brought back across the rename keeps the conversation it planned the Epic on, or the
+newer one it has written since under em-...), and on the first message where none does — a Manager
+that never ran, or whose conversation file is gone. A Manager brought back
 on its old conversation gets a message to read the Epic and its newest comments, act on
 what is new there, and otherwise go on from where it stopped, not to plan the Epic again. It prints
 the label of the Manager it started or found, and on stderr what became of the opening.
@@ -209,31 +211,35 @@ def main(argv):
         stop(f"{epic} is not an Epic in {repo.name}" + (f" (bd calls it {bead.get('issue_type')})" if bead else " that bd can show"))
     short = managers.short_name_of(bead)
     own_pane = os.environ.get("HERDR_PANE_ID", "") if os.environ.get("HERDR_ENV") == "1" else ""
-    label = managers.label_for(repo.main, epic, "eo")
+    label = managers.label_for(repo.main, epic, "em")
+    legacy = managers.label_for(repo.main, epic, "eo")
     if not short:
         print(f'em: {epic} has no short name, so its tab shows only its id; set one with bd update {epic} --set-metadata short_name="..."', file=sys.stderr)
-    # From the Owner's own pane this finds the Owner itself, so running em there opens no
-    # second pane; from anywhere else the caller's own pane never counts as the Owner found.
-    itself = bool(own_pane) and os.environ.get("FACTORY_EO_EPIC") == epic
-    already = managers.find(label, "" if itself else own_pane)
+    # From the Manager's own pane this finds the Manager itself, so running em there opens no
+    # second pane; from anywhere else the caller's own pane never counts as the Manager found.
+    # An agent still running under its pre-rename label is the same agent, so it is jumped to
+    # under that label rather than opened again under the new one.
+    itself = bool(own_pane) and epic in (os.environ.get("FACTORY_EM_EPIC", ""), os.environ.get("FACTORY_EO_EPIC", ""))
+    already = managers.find(label, "" if itself else own_pane) or (managers.find(legacy, "" if itself else own_pane) if legacy and legacy != label else None)
     if already:
         space, tab = managers.pane_place(already.pane)
         if space:
             run("herdr", "workspace", "focus", space)
             run("herdr", "tab", "focus", tab)
-        print(label)
+        print(already.label)
         return
     folder, branch = worktree_for(repo, epic, bead, asked)
     message = f"*Epic {epic}: get to work. Read the Epic with bd show {epic}, then plan it in this worktree: grill, write the Spec and Beads, and start building with factory build {epic} when they are ready."
-    known = managers.last_known(label)
+    known = managers.owner_of(repo.main, epic)
     if known is not None and known.session_file:
-        # An Owner brought back must read what is new on its Epic, or an Idea written there
-        # would lie unread.
-        manager = replace(known, folder=folder, branch=branch)
+        # A Manager brought back must read what is new on its Epic, or an Idea written there
+        # would lie unread. It comes back under the em label and role on the planning
+        # conversation owner_of chose, whichever label that conversation was recorded under.
+        manager = replace(known, folder=folder, branch=branch, label=label, role="em", epic=epic)
         first_message = f"*Epic {epic}: read the Epic with bd show {epic} and its newest comments, act on what is new there, and otherwise go on from where you stopped."
     else:
-        base = known or managers.never_run(label, "eo", folder, epic)
-        manager, first_message = replace(base, folder=folder, branch=branch, epic=epic), message
+        base = known or managers.never_run(label, "em", folder, epic)
+        manager, first_message = replace(base, folder=folder, branch=branch, label=label, role="em", epic=epic), message
     try:
         said = managers.bring_back(manager, asked_as="em", timeout=START_TIMEOUT, first_message=first_message)
     except managers.ManagerStartedNotReady as failure:

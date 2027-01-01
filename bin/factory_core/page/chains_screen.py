@@ -13,12 +13,12 @@ not hold is still listed, and saving it names every role the file holds beside i
 how the program accepts it; roles are never added or removed here. The Factory's roles come
 from bin/archon-roles --list each time they are read, so a role the Factory gains appears
 here with no other change. Each role carries its plain name from plain_role_name below —
-GM, Project Manager and Epic Owner for the three Manager codes, any other role written
+GM, Project Manager and Epic Manager for the three Manager codes, any other role written
 as words — which heads it on the screen and names it in this module's sentences, so a code
-never reaches the person. The one role that has gone, em, the agent that only started builds
-(fac-as77.189.8), is not shown even where a Chains file written before it went still holds
-its line: install takes that line out (bin/archon-roles --seed-chains), and until an install
-runs the page does not offer it either.
+never reaches the person. The one role that has gone, eo, the Epic agent's role before
+the rename (fac-as77.189.9), is not shown even where a Chains file written before it went
+still holds its line: install moves that line to em (bin/archon-roles --seed-chains), and
+until an install runs the page does not offer it either.
 """
 import json
 import os
@@ -50,14 +50,14 @@ def chains_program():
 
 
 # The Manager roles whose codes expand to plain names; any other role reads as its words.
-PLAIN_ROLE_NAMES = {"gm": "GM", "pm": "Project Manager", "eo": "Epic Owner"}
-# The role that has gone (fac-as77.189.8), named only so a stale Chains file's line for it is
-# not offered: install takes the line out, and this page shows nothing for it until then.
-GONE_ROLES = {"em"}
+PLAIN_ROLE_NAMES = {"gm": "GM", "pm": "Project Manager", "em": "Epic Manager"}
+# The role that has gone (fac-as77.189.9), named only so a stale Chains file's line for it is
+# not offered: install moves its line to em, and this page shows nothing for it until then.
+GONE_ROLES = {"eo"}
 
 
 def plain_role_name(role):
-    """One role's plain name: GM, Project Manager or Epic Owner for its code,
+    """One role's plain name: GM, Project Manager or Epic Manager for its code,
     and any other role written as words, so spec-review reads Spec review."""
     if role in PLAIN_ROLE_NAMES:
         return PLAIN_ROLE_NAMES[role]

@@ -11,7 +11,7 @@ program when no Mac runs a release that old.
 """
 from factory_core import managers
 
-STARTED_WITH = {"gm": "gm", "pm": "pm in its project's folder", "eo": "em <Epic id>"}
+STARTED_WITH = {"gm": "gm", "pm": "pm in its project's folder", "em": "em <Epic id>", "eo": "em <Epic id>"}
 
 
 def main():

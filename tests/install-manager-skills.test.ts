@@ -391,6 +391,7 @@ function managerStartFixture(prefix: string) {
 			"#!/bin/sh",
 			"{",
 			"printf 'archon_home=%s\\n' \"${ARCHON_HOME-<unset>}\"",
+			"printf 'em_epic=%s\\n' \"${FACTORY_EM_EPIC-<unset>}\"",
 			"printf 'eo_epic=%s\\n' \"${FACTORY_EO_EPIC-<unset>}\"",
 			"printf 'pm_branch=%s\\n' \"${FACTORY_PM_BRANCH-<unset>}\"",
 			"printf 'notices_file=%s\\n' \"${FACTORY_NOTICES_FILE-<unset>}\"",
@@ -434,11 +435,12 @@ const readStartCapture = (capture: string) =>
  */
 function setLiveManagerEnv(fixture: ReturnType<typeof managerStartFixture>): () => void {
 	const saved = Object.fromEntries(
-		["HOME", "ARCHON_HOME", "FACTORY_NOTICES_FILE", "FACTORY_EO_EPIC", "FACTORY_PM_BRANCH"].map((key) => [key, process.env[key]]),
+		["HOME", "ARCHON_HOME", "FACTORY_NOTICES_FILE", "FACTORY_EM_EPIC", "FACTORY_EO_EPIC", "FACTORY_PM_BRANCH"].map((key) => [key, process.env[key]]),
 	);
 
 	process.env.HOME = fixture.liveHome;
 	process.env.ARCHON_HOME = fixture.liveArchonHome;
+	process.env.FACTORY_EM_EPIC = "fac-live-canary-owner";
 	process.env.FACTORY_EO_EPIC = "fac-live-canary-owner";
 	process.env.FACTORY_PM_BRANCH = "live-canary-branch";
 	process.env.FACTORY_NOTICES_FILE = join(fixture.liveHome, "live-notices.md");
@@ -488,7 +490,8 @@ void test("a Manager start through startEnv carries no live Archon home or Manag
 		assert.equal(result.status, 0, `start still execs pi: ${result.stderr}`);
 		const env = readStartCapture(fixture.capture);
 		assert.equal(env["archon_home"], fixture.scratchArchonHome, "the child carries the scratch Archon home, never the calling shell's live one");
-		assert.equal(env["eo_epic"], "<unset>", "no inherited Epic Owner identity reaches the child");
+		assert.equal(env["em_epic"], "<unset>", "no inherited Epic Manager identity reaches the child");
+		assert.equal(env["eo_epic"], "<unset>", "nor one under the pre-rename name");
 		assert.equal(env["pm_branch"], "<unset>", "no inherited branch reaches the child");
 		assert.equal(
 			env["notices_file"],
@@ -521,6 +524,8 @@ void test("an Epic Owner start through startEnv registers only with the scratch 
 	const fixture = managerStartFixture("factory-pm-start-eo-isolated-");
 
 	try {
+		// Named by the pre-rename environment, as a start command typed by a program of the
+		// version before the rename names it (fac-as77.189.9): the same start, taken canonical.
 		const result = runManagerStart(fixture, { FACTORY_EO_EPIC: "fac-test-epic" });
 		assert.equal(result.status, 0, `start still execs pi: ${result.stderr}`);
 		assert.equal(existsSync(fixture.liveLog), false, "no registration reaches the live-like Archon");
@@ -531,11 +536,12 @@ void test("an Epic Owner start through startEnv registers only with the scratch 
 		);
 		const env = readStartCapture(fixture.capture);
 		assert.equal(env["archon_home"], fixture.scratchArchonHome, "the child carries the scratch Archon home, never the calling shell's live one");
-		assert.equal(env["eo_epic"], "fac-test-epic", "the Epic the test means to start stands, the inherited canary does not");
+		assert.equal(env["em_epic"], "fac-test-epic", "the Epic the test means to start stands, the inherited canary does not");
+		assert.equal(env["eo_epic"], "<unset>", "and it stands under the new name only");
 		assert.equal(env["pm_branch"], "main", "the branch is the repo's own, never the inherited canary branch");
 		assert.equal(
 			env["notices_file"],
-			join(fixture.home, ".local", "share", "factory", "notices", "eo-repo-fac-test-epic.md"),
+			join(fixture.home, ".local", "share", "factory", "notices", "em-repo-fac-test-epic.md"),
 			"the Notice file is the scratch Epic Owner pane's, never the inherited live one",
 		);
 	} finally {

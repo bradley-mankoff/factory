@@ -16,7 +16,7 @@ import type { Answer, Bead, Home } from "./fixtures/factory-home.ts";
 
 const EPIC = "app-1";
 const BRANCH = "app-1-work";
-const OWNER = "eo-app-app-1";
+const OWNER = "em-app-app-1";
 
 /** An Epic being built on its branch, or not marked, as the labels given say. */
 const epicBead = (labels: Array<string> = []): Bead => ({ id: EPIC, title: "An Epic", issue_type: "epic", parent: "app-root", labels: [`epic-branch:${BRANCH}`, ...labels] });
@@ -150,7 +150,7 @@ void test("on an Epic with two ready pieces the command hands Archon one start f
 	const started = promised<{ env: Record<string, string>; folder: string }>(readFileSync(join(mac.env.STAND_INS ?? "", `started-${runs[0]?.id}.json`), "utf8"));
 	assert.equal(started.folder, worktree, "the start is asked for from the Epic's own worktree");
 	assert.deepEqual(
-		[started.env.FACTORY_PM_AGENT, started.env.FACTORY_EO_EPIC, started.env.FACTORY_PM_BRANCH],
+		[started.env.FACTORY_PM_AGENT, started.env.FACTORY_EM_EPIC, started.env.FACTORY_PM_BRANCH],
 		[OWNER, EPIC, BRANCH],
 		"the environment is the Owner pane's",
 	);
