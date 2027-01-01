@@ -6,30 +6,47 @@ import path from "node:path";
 import { scratchDir } from "./fixtures/scratch.ts";
 
 // The seam is scripts/size, run against a throwaway git repo and against fixtures that sit
-// in the areas install ships. The repo is never committed: untracked files git does not
-// ignore count, so fixtures need no commit.
+// in the areas install ships, and against a throwaway home folder holding a stand-in
+// pi-chains where pi-chains is in it. The repo is never committed: untracked files git does
+// not ignore count, so fixtures need no commit.
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const size = path.join(repoRoot, "scripts", "size");
 
-const fixtureRepo = (files: Record<string, string>): string => {
-	const root = scratchDir("factory-size-");
-	execFileSync("git", ["init", "-q", "-b", "main", root]);
-
+const writeFiles = (root: string, files: Record<string, string>): void => {
 	for (const [name, text] of Object.entries(files)) {
 		fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
 		fs.writeFileSync(path.join(root, name), text);
 	}
+};
+
+const fixtureRepo = (files: Record<string, string>): string => {
+	const root = scratchDir("factory-size-");
+	execFileSync("git", ["init", "-q", "-b", "main", root]);
+	writeFiles(root, files);
 
 	return root;
 };
 
-const run = (root: string, ...flags: Array<string>): string =>
-	execFileSync("python3", [size, root, ...flags], { encoding: "utf8" }).trim();
+// scripts/size finds pi-chains under the home folder it is run with, so each run names
+// its home: an empty one holds no pi-chains, a stand-in one holds the copy given.
+const runInHome = (root: string, home: string, ...flags: Array<string>): string =>
+	execFileSync("python3", [size, root, ...flags], { encoding: "utf8", env: { ...process.env, HOME: home } }).trim();
 
-// scripts/size --by-file prints one `lines<TAB>path` line per file, grouped by area, then
-// the total, which names no file and so is dropped.
-const countedByFile = (root: string): Record<string, number> => {
-	const lines = run(root, "--by-file").split("\n");
+const piChainsHome = (copies: Partial<Record<"pm-agent" | "pi-agent", Record<string, string>>>): string => {
+	const home = scratchDir("factory-size-home-");
+
+	for (const [agent, files] of Object.entries(copies)) {
+		writeFiles(path.join(home, ".local", "share", "factory", agent, "git", "github.com", "bradley-mankoff", "pi-chains"), files);
+	}
+
+	return home;
+};
+
+// scripts/size --by-file prints one `lines<TAB>path` line per Factory file, then the
+// Factory total and the pi-chains line, neither of which names a Factory file.
+const countedByFile = (root: string, home: string): Record<string, number> => {
+	const lines = runInHome(root, home, "--by-file").split("\n");
+	lines.pop();
 	lines.pop();
 
 	return Object.fromEntries(
@@ -77,10 +94,48 @@ echo hi
 `,
 } satisfies Record<string, string>;
 
+// A stand-in pi-chains, as pi installs it: program files in bin/, extensions/ and lib/
+// count without comments or blank lines, .mjs, .ts and .mts alike; its tests, lint rules
+// and documents do not count, wherever they stand. bin/tool.mjs counts 2 and
+// extensions/chains.ts 1 and lib/rules.mts 2, so the stand-in counts 5.
+const piChains = {
+	"bin/tool.mjs": `// a full-line comment goes
+/* a block comment
+   goes on */
+const x = 1; // a trailing comment leaves its line counted
+
+export const y = 2;
+`,
+	"extensions/chains.ts": `// a comment goes
+
+const chain = 1;
+`,
+	"lib/rules.mts": `/* a block comment goes */
+export type Rule = number; // a trailing comment leaves its line counted
+const z = 3;
+`,
+	"tests/tool.test.ts": `const a = 1;
+const b = 2;
+const c = 3;
+`,
+	"lint/rules.ts": `const a = 1;
+const b = 2;
+const c = 3;
+`,
+	"README.md": `# pi-chains
+
+Words do not count.
+`,
+	"lib/notes.md": `# Notes
+
+Words in a counted folder do not count either.
+`,
+} satisfies Record<string, string>;
+
 void test("scripts/size counts the lines the Factory runs, not comments, docstrings or blanks", () => {
 	const root = fixtureRepo(counted);
 	// hello.py 4 (def, message lines, return) + hello.js 1 + hello.md 2 + hello.sh 1.
-	assert.equal(run(root), "8");
+	assert.equal(runInHome(root, scratchDir("factory-size-home-")).split("\n")[0], "8");
 });
 
 void test("scripts/size counts what install copies or links into place, and only that", () => {
@@ -121,7 +176,7 @@ void test("scripts/size counts what install copies or links into place, and only
 		".agents/skills/beads/SKILL.md": "Beads from pi\n",
 	});
 
-	const byFile = countedByFile(root);
+	const byFile = countedByFile(root, scratchDir("factory-size-home-"));
 	assert.deepEqual(byFile, {
 		"GLOSSARY.md": 1,
 		"workflows/factory/README.md": 1,
@@ -136,4 +191,28 @@ void test("scripts/size counts what install copies or links into place, and only
 		"pi-agent/settings.json": 1,
 		"config/profile": 1,
 	});
+});
+
+void test("scripts/size prints pi-chains on its own line after the Factory total, from the Managers' copy", () => {
+	const root = fixtureRepo(counted);
+	const home = piChainsHome({ "pm-agent": piChains });
+
+	// The Factory fixture counts 8 and the pi-chains stand-in 5, neither added to the other.
+	assert.equal(runInHome(root, home), "8\npi-chains: 5");
+
+	// With --by-file the files listed stay the Factory's own, and the same two lines close it.
+	assert.deepEqual(Object.keys(countedByFile(root, home)).sort(), Object.keys(counted).sort());
+	assert.equal(runInHome(root, home, "--by-file").split("\n").slice(-2).join("\n"), "8\npi-chains: 5");
+});
+
+void test("scripts/size counts the Runs' pi-chains where the Managers have none, and says pi-chains is not installed where neither is", () => {
+	const root = fixtureRepo(counted);
+	const runsOnly = { "lib/only.ts": "const a = 1;\nconst b = 2;\n// a comment goes\nconst c = 3;\n" };
+
+	assert.equal(runInHome(root, piChainsHome({ "pi-agent": runsOnly })), "8\npi-chains: 3");
+	assert.equal(
+		runInHome(root, piChainsHome({ "pm-agent": { "bin/mine.mjs": "const mine = 1;\n" }, "pi-agent": runsOnly })),
+		"8\npi-chains: 1",
+	);
+	assert.equal(runInHome(root, scratchDir("factory-size-home-")), "8\npi-chains is not installed");
 });
