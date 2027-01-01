@@ -727,7 +727,7 @@ void test("a resolver that judges the two changes opposite puts one decision Ask
 	try {
 		clashOnDevelop(mac);
 		mac.approveEpicReview(undefined, "develop");
-		recordManager(mac.home, `eo-repo-${epic}`, { role: "eo", folder: mac.repo, epic });
+		recordManager(mac.home, `em-repo-${epic}`, { role: "em", folder: mac.repo, epic });
 		const oldHead = git(mac.epicWorktree, "rev-parse", "HEAD");
 		const developBefore = ref(mac, "develop");
 		const epicBranchBefore = ref(mac, epicBranch);
@@ -748,7 +748,7 @@ void test("a resolver that judges the two changes opposite puts one decision Ask
 		const asks = mac.comments(epic).filter((comment) => comment.startsWith("Ask: "));
 		assert.equal(asks.length, 1, "exactly one Ask stands on the Epic");
 		assert.match(asks[0], /^Ask: decision$/m, "the Ask is a decision Ask");
-		assert.match(asks[0], /^Asked by: eo-repo-fac-9$/m, "the Ask is recorded in the Epic Owner's name, the Manager bin/finish will tell, not in the step's own pane");
+		assert.match(asks[0], /^Asked by: em-repo-fac-9$/m, "the Ask is recorded in the Epic Manager's name, the Manager bin/finish will tell, not in the step's own pane");
 		assert.equal(asks[0].split("\n").at(-1), `Question: ${question}`, "the Ask holds the resolver's question exactly as worded, apostrophe and all");
 		assert.ok(mac.bead(epic).labels.includes("waiting-on-human"), "the Epic waits on the Human");
 		assert.match(readFileSync(join(artifacts, "resolver-ending"), "utf8"), /put one decision Ask/, "the ending note bin/finish reports");
@@ -993,7 +993,7 @@ void test("a landing-follows resolver that judges the two sides opposite puts on
 		const asks = mac.comments(epic).filter((comment) => comment.startsWith("Ask: "));
 		assert.equal(asks.length, 1, "exactly one Ask stands on the Epic");
 		assert.equal(asks[0].split("\n").at(-1), `Question: ${question}`, "the Ask holds the resolver's question exactly as worded");
-		assert.match(asks[0], /^Asked by: pm-repo$/m, "with no Epic Owner that has run, the Ask is recorded in the Project Manager's name, the Manager bin/finish will tell");
+		assert.match(asks[0], /^Asked by: pm-repo$/m, "with no Epic Manager that has run, the Ask is recorded in the Project Manager's name, the Manager bin/finish will tell");
 		assert.match(readFileSync(join(artifacts, "resolver-ending"), "utf8"), /put one decision Ask on Bead fac-9 and landed nothing, with the landing branch base and the followed branch develop as they were/, "the ending note bin/finish reports");
 		assert.match(readFileSync(join(artifacts, "resolver-ending"), "utf8"), /the question is to be shown in full in the Manager's pane/, "the landing-follows ending note says the question is to be shown in full in the Manager's pane");
 		assert.equal(ref(mac, "base"), baseBefore, "the landing branch did not move");

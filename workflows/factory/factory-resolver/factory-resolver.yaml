@@ -158,10 +158,10 @@ nodes:
       main_checkout=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
       [ -n "$main_checkout" ] || { echo "factory-resolver: the main checkout could not be found, so no decision Ask was put on $epic_id" >&2; exit 1; }
       # The Ask is recorded for the Manager that hears of this Epic, got from
-      # bin/epic-owner-pane --hears, the same answer bin/finish addresses its Notice to.
+      # bin/epic-manager-pane --hears, the same answer bin/finish addresses its Notice to.
       # Recording it for this step's own pane would raise that Manager's hand untold, and
       # the Manager told to show the question would be reminded to record one already recorded.
-      ask_pane=$("$HOME/.local/share/factory/bin/epic-owner-pane" --hears "$epic_id" "${ARGUMENTS%% · *}" 2>/dev/null || true)
+      ask_pane=$("$HOME/.local/share/factory/bin/epic-manager-pane" --hears "$epic_id" "${ARGUMENTS%% · *}" 2>/dev/null || true)
       (cd "$main_checkout" && FACTORY_PM_AGENT="$ask_pane" "$HOME/.local/share/factory/bin/factory" ask "$epic_id" decision "$question") || exit $?
       if [ "$(cat "$ARTIFACTS_DIR/resolver-kind" 2>/dev/null)" = "landing-follows" ]; then
         printf 'put one decision Ask on Bead %s and landed nothing, with the landing branch %s and the followed branch %s as they were; the Ask words what each side would change for the person, and the question is to be shown in full in the Manager'"'"'s pane\n' "$epic_id" "$(cat "$ARTIFACTS_DIR/resolver-landing-branch")" "$(cat "$ARTIFACTS_DIR/resolver-follows-branch")" >"$ARTIFACTS_DIR/resolver-ending"
@@ -224,7 +224,7 @@ nodes:
       No other review follows yours, so hold the resolution against the convention
       pages and the shared design too. List every finding in `findings`, each with its
       class: small things and notes do not withhold approval and nobody mends them in
-      this Run, so they go on the Epic for its Owner to decide on.
+      this Run, so they go on the Epic for its Epic Manager to decide on.
 
       The two sides and their heads are:
 
@@ -270,7 +270,7 @@ nodes:
       printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" next "$approved"
 
   # What an approving review noticed, small things and notes together, goes on the Epic as one
-  # comment before the landing, for its Owner to decide on; nobody mends it in this Run. The
+  # comment before the landing, for its Epic Manager to decide on; nobody mends it in this Run. The
   # count stands in spec-notes, the note bin/finish names in the landing's Notice, as it names
   # an approved build review's. With nothing noticed there is no comment and no count.
   - id: review-notes

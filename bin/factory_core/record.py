@@ -194,6 +194,27 @@ def manager_state(fields):
     )
 
 
+def manager_aside(pid, pid_started, label, role):
+    """Sets one Manager row aside under another label and role, by the process it names
+    (number and start together): install's switch to the new Epic agent name (fac-as77.189.9)
+    puts the retired agent's rows under a label and role no program looks for, so every row
+    still answering to the new name is the renamed agent's own."""
+    _write(
+        "UPDATE managers SET label = ?, role = ? WHERE pid = ? AND pid_started = ?",
+        [label, role, int(pid), pid_started],
+    )
+
+
+def manager_ended_at(pid, pid_started):
+    """Marks one Manager row ended, by the process it names, where it has not ended yet:
+    the row's own start moment names the process, so this still matches after the process
+    has been ended (`manager_ended` asks `ps` afresh for it)."""
+    _write(
+        "UPDATE managers SET state = 'ended', state_at = ?, ended_at = ? WHERE pid = ? AND pid_started = ? AND ended_at = ''",
+        [now(), now(), int(pid), pid_started],
+    )
+
+
 def manager_ended(fields):
     (pid,) = _fields(fields, ("pid",), "manager-ended")
     _write(

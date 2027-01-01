@@ -6,8 +6,10 @@
 # copy of those of the line it starts from, named in `seed_roles` below. A role that has a line keeps
 # it, and a file that is missing, blank or not JSON is left as it was, so a new Mac still asks its
 # person for every role. scripts/install.sh runs it before anything can read a new role, because a
-# role with no models blocks every Manager (fac-as77.92.12). It removes no line, so one whose role is
-# gone still stands.
+# role with no models blocks every Manager (fac-as77.92.12). The line of eo, the Epic agent's
+# role before the rename, moves to em, the role it now runs on, whatever line em held (the agent
+# that only started builds, whose line install took out at fac-as77.189.8, also ran on em); a line
+# for any other role whose work has ended may still stand, as spec-review's does.
 #
 # With no argument it sets the names Archon's Workflows use (its small, medium and large tiers and the
 # @aliases) to those Chains, so that no Workflow names a model or a login. The tiers, Archon's default
@@ -26,7 +28,7 @@
 # which the pi-chains package reads when pi starts.
 set -eu
 # Every role the Factory uses, named once (fac-as77.29.1).
-all_roles="pm em eo gm work work-advisor landing review spec-check demo scout"
+all_roles="pm em gm work work-advisor landing review spec-check demo scout"
 # Each role added since the first Chains files were written, and the line in the Chains file it starts
 # from: landing settles a clash between a finished Epic and newer work, so the Epic can land, and
 # spec-check checks a Spec (fac-as77.92.12). review is the one line for every review, and starts from
@@ -61,6 +63,11 @@ except (OSError, ValueError):
 if not isinstance(data, dict):
     raise SystemExit(0)
 changed = False
+# The Epic agent now runs on em: the line eo held moves to em, whatever em held, and eo's goes,
+# so a file install passes over stops offering eo and em runs on the models its agent had.
+if "eo" in data:
+    data["em"] = data.pop("eo")
+    changed = True
 for pair in sys.argv[2].split():
     role, source = pair.split(":")
     if role in data:

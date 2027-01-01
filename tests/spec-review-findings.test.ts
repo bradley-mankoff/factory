@@ -189,7 +189,7 @@ void test("a withheld spec review's comment on the Bead holds the verdict and ev
 	}
 });
 
-void test("a withholding finding that needs the Epic Owner ends the rounds with the withheld note (fac-as77.45.1)", () => {
+void test("a withholding finding that needs the Epic Manager ends the rounds with the withheld note (fac-as77.45.1)", () => {
 	for (const workflow of buildWorkflows) {
 		const run = makeRun();
 		writeFileSync(join(run.artifacts, "flows-start-tree"), "tree-abc\n");
@@ -245,7 +245,7 @@ void test("a review that approves while listing a finding that sends work back c
 	assert.equal(existsSync(join(run.artifacts, "withheld")), false, "no withheld note stands while another round follows");
 });
 
-void test("a review that approves while listing a finding that sends work back and needs the Epic Owner ends the rounds withheld (fac-as77.193.2)", () => {
+void test("a review that approves while listing a finding that sends work back and needs the Epic Manager ends the rounds withheld (fac-as77.193.2)", () => {
 	const run = makeRun();
 	const needing: Finding = { class: "unmet_criterion", needs_manager: true, text: "The Spec asks for the old flag, which the Bead dropped." };
 	const result = run.node(spliceVerdict(nodeBash("factory-build", "verdict"), true, "Approved, aside from one thing.", [needing]));
@@ -257,14 +257,14 @@ void test("a review that approves while listing a finding that sends work back a
 	assert.equal(readFileSync(join(run.artifacts, "withheld"), "utf8"), "the spec review\n", "bin/finish is left the spec review's name");
 });
 
-/** What a build does after a refusal for a fault inside the Bead, when a finding of this kind needs the Epic Owner. */
+/** What a build does after a refusal for a fault inside the Bead, when a finding of this kind needs the Epic Manager. */
 const nextFor = (needing: string): string => {
 	const list = [{ class: "unmet_criterion", needs_manager: false, text: "Half done." }, { class: needing, needs_manager: true, text: "The Spec has to change." }];
 
 	return verdictOf(makeRun().node(spliceVerdict(nodeBash("factory-build", "verdict"), false, "Refused.", list)).stdout).next;
 };
 
-void test("only a finding that withholds approval ends the rounds by needing the Epic Owner: a broken written rule does, a small one and a note do not (fac-as77.193.1)", () => {
+void test("only a finding that withholds approval ends the rounds by needing the Epic Manager: a broken written rule does, a small one and a note do not (fac-as77.193.1)", () => {
 	assert.deepEqual({ broken_rule: nextFor("broken_rule"), small: nextFor("small"), note: nextFor("note") }, { broken_rule: "withheld", small: "rework", note: "rework" });
 });
 
@@ -286,7 +286,7 @@ void test("each review's answer may hold exactly the six kinds bin/review-findin
 	}
 });
 
-/** The findings a rework can settle: none of them needs the Epic Owner. */
+/** The findings a rework can settle: none of them needs the Epic Manager. */
 const insideBead = findings.filter((finding) => !finding.needs_manager);
 
 void test("a refusal another round follows leaves its comment, removes the start tree and leaves no withheld note (fac-as77.45.1)", () => {

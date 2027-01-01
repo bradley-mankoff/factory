@@ -18,7 +18,7 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 const factory = path.join(repoRoot, "bin", "factory");
 const helperSource = path.join(repoRoot, "bin", "gm-receive");
 const findManagerSource = path.join(repoRoot, "bin", "pm-find-manager");
-const epicOwnerPaneSource = path.join(repoRoot, "bin", "epic-owner-pane");
+const epicManagerPaneSource = path.join(repoRoot, "bin", "epic-manager-pane");
 const paneNameSource = path.join(repoRoot, "bin", "pm-pane");
 const tellPmSource = path.join(repoRoot, "bin", "tell-pm");
 
@@ -185,8 +185,8 @@ exit 0
 	}
 
 	fs.chmodSync(path.join(peerInstalledBin, "pm-find-manager"), 0o755);
-	fs.copyFileSync(epicOwnerPaneSource, path.join(peerInstalledBin, "epic-owner-pane"));
-	fs.chmodSync(path.join(peerInstalledBin, "epic-owner-pane"), 0o755);
+	fs.copyFileSync(epicManagerPaneSource, path.join(peerInstalledBin, "epic-manager-pane"));
+	fs.chmodSync(path.join(peerInstalledBin, "epic-manager-pane"), 0o755);
 	fs.copyFileSync(paneNameSource, path.join(peerInstalledBin, "pm-pane"));
 	fs.chmodSync(path.join(peerInstalledBin, "pm-pane"), 0o755);
 

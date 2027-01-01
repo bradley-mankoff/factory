@@ -48,6 +48,19 @@
  * would come a step late. An idle session is started on them before any ordinary one.
  * Everything else here holds for both kinds.
  *
+ * The sender may instead choose the opposite timing with `--later` (bin/tell-pm): such a Notice
+ * has `[later]` after its date, for news that asks for nothing now. This reader never starts a run
+ * on one: a read picks a batch only when an ordinary Notice is among the waiting ones, and the
+ * batch is then the waiting lines in file order with later lines standing among them where they
+ * were sent, so the turn that ordinary Notice starts -- or that it joins when the Manager is busy
+ * and its batch queues behind the running turn -- reads them together in that order. A `[later]`
+ * line left while a run is going likewise enters that run with a `[now]` line brought in there,
+ * in file order, unless it is part of a picked batch still to be handed over, which carries it in
+ * file order itself. At the start of a run the person's prompt starts,
+ * waiting later lines enter ahead of the prompt. A session opened while only such lines wait
+ * therefore starts no turn, and they stay pending in the file until a line without the option, or
+ * the person's prompt, brings them in. Everything else here holds for them too.
+ *
  * While a send of an id is held or queued the session sends that id no more; only a send pi
  * never took into the conversation is sent again, in the same session. One case can still
  * deliver an id twice, and is accepted: an abort that leaves pi's queue uncleared leaves the
@@ -87,6 +100,15 @@
  * and the claim is removed only once they are in the file, so a kept line is delivered
  * once; a claim a crashed session left is moved by the next holder the same way, and were
  * a line ever appended twice it would still be one Notice, named by its hash.
+ *
+ * The Epic agent's pane was renamed from eo-... to em-... (fac-as77.189.9), and a Run
+ * started before that install still writes its lines to the eo-... file beside this one,
+ * through the version it started with, which install does not move. This session therefore
+ * also takes that file, and its `.held`, on each read: each is claimed and moved into this
+ * Notice file as the kept files above are, but only its lines no session acted on, by the
+ * eo-... file's own status beside it -- a line acted on there reaches nobody twice, and one
+ * delivered but not acted on, or never taken in, is delivered here like any other waiting
+ * line. A later version takes this away with the eo-... label itself.
  *
  * Only one session takes a pane's Notices at a time, the one holding `<pane>.lock`, which
  * holds its process id: two sessions have run under one pane name and both acted on every
@@ -200,12 +222,17 @@ const wholeLines = (contents: string): Array<string> => {
 	return lines.map((line) => line.replace(/\r$/, "")).filter((text) => text.trim() !== "");
 };
 
-/** One Notice still to be delivered: its line, the line's id, and whether its sender chose `--now`. */
-type Pending = { id: string; text: string; now: boolean };
+/** One Notice still to be delivered: its line, the line's id, and whether its sender chose `--now`
+ * or `--later`. The two marks never stand together: bin/tell-pm refuses both options at once. */
+type Pending = { id: string; text: string; now: boolean; later: boolean };
 
 /** The mark `bin/tell-pm --now` puts after the date it writes. A mark further on in the line
  * belongs to a Notice somebody passed on. */
 const nowMark = /^\d{4}-\d\d-\d\d \d\d:\d\d \[now\] /;
+
+/** The mark `bin/tell-pm --later` puts after the date it writes, with the same rule about a mark
+ * further on in the line. */
+const laterMark = /^\d{4}-\d\d-\d\d \d\d:\d\d \[later\] /;
 
 /** A Notice as it stands in the conversation: a message of its own that carries its id. */
 const messageOf = (entry: Pending) => ({ customType: "notice", content: `Notice: ${entry.text}`, display: true, details: { id: entry.id } });
@@ -382,6 +409,38 @@ const drainHeldReports = (noticeFile: string): void => {
 
 		return true;
 	});
+};
+
+/**
+ * Moves the lines an earlier version of this Epic agent's pane (its eo-... label, before the
+ * rename) left in its Notice file or beside it, still waiting for a session to act on them,
+ * into this file. Called only from `deliver`, with the held files, so the same claims move
+ * each line once: a claim is removed only once its waiting lines are in the file, and a line
+ * appended twice is still one Notice, named by its hash. Lines the eo-... status records
+ * acted on are left behind, as they were acted on by the session that held them.
+ */
+const drainLegacyNotices = (noticeFile: string): void => {
+	const { dir, name } = parse(noticeFile);
+
+	if (!name.startsWith("em-")) {return;}
+
+	const legacyName = `eo-${name.slice("em-".length)}`;
+	const legacyStatuses = readStatuses(beside(join(dir, `${legacyName}.md`), ".status"));
+
+	const appendWaiting = (lines: Array<string>): boolean => {
+		const waiting = lines.filter((line) => legacyStatuses.get(idOf(line))?.status !== "acted on");
+
+		try {
+			if (waiting.length > 0) {appendFileSync(noticeFile, waiting.map((line) => `${line}\n`).join(""));}
+		} catch {
+			return false;
+		}
+
+		return true;
+	};
+
+	drainClaimedFiles(join(dir, `${legacyName}.md`), `${legacyName}.md`, appendWaiting);
+	drainClaimedFiles(join(dir, `${legacyName}.held`), `${legacyName}.held`, appendWaiting);
 };
 
 /** A guard that checks a caught failure carries a system error code before the lock reader compares it. */
@@ -647,7 +706,7 @@ export default function notices(pi: ExtensionAPI): void {
 
 			if (sent.has(id) || statuses.get(id)?.status === "acted on") {continue;}
 
-			pending.set(id, { id, text, now: nowMark.test(text) });
+			pending.set(id, { id, text, now: nowMark.test(text), later: laterMark.test(text) });
 		}
 
 		return [...pending.values()];
@@ -665,11 +724,22 @@ export default function notices(pi: ExtensionAPI): void {
 	};
 
 	/** Brings every waiting `[now]` Notice into the conversation at once with `enter`, at a point
-	 * where pi appends to it directly, so none can fail or be dropped from a queue. */
-	const bringIn = (file: string, enter: (message: NoticeMessage) => void): void => {
+	 * where pi appends to it directly, so none can fail or be dropped from a queue. A waiting
+	 * `[later]` Notice rides along, in file order among them, with a `[now]` Notice brought in at
+	 * the same point, or at the start of a run no Notice batch started (`atRunStart` with no batch
+	 * rest waiting): a later line starts no run of its own and joins no run alone. One already in
+	 * a picked batch still to be handed over (`batchRemainder`) is left to that batch, which
+	 * carries it in file order; every other waiting later line rides along at such a point,
+	 * whatever batch is in flight from lines sent before it. Lines already handed over are in
+	 * `sent`, so `pendingNotices` leaves them out. */
+	const bringIn = (file: string, enter: (message: NoticeMessage) => void, atRunStart: boolean): void => {
 		if (publishedMissingRoles().length > 0) {return;}
 
-		for (const entry of pendingNotices(file).filter((each) => each.now)) {
+		const waitingNow = pendingNotices(file);
+		const inBatchRest = new Set(batchRemainder.map((entry) => entry.id));
+		const includeLater = atRunStart ? batchRemainder.length === 0 : waitingNow.some((each) => each.now);
+
+		for (const entry of waitingNow.filter((each) => each.now || (includeLater && each.later && !inBatchRest.has(each.id)))) {
 			enter(messageOf(entry));
 			noteSent(entry.id);
 			hold(entry.id);
@@ -739,6 +809,7 @@ export default function notices(pi: ExtensionAPI): void {
 			// picked, whatever the batch's state: they are pending Notices from here on,
 			// delivered under the same pacing as any other.
 			drainHeldReports(noticeFile);
+			drainLegacyNotices(noticeFile);
 
 			// A batch handed over whose send failed after `sendMessage` returned starts no
 			// run, so no settlement ever releases it and the gate below would hold every
@@ -783,7 +854,15 @@ export default function notices(pi: ExtensionAPI): void {
 			// brought in ahead of it as that run is prepared. A busy one takes them all by itself.
 			const waiting = pendingNotices(noticeFile);
 			const lastNow = ctx.isIdle() ? waiting.findLast((entry) => entry.now) : undefined;
-			const batch = lastNow ? [lastNow] : waiting.filter((entry) => !entry.now).slice(0, maxPerRead);
+			// A batch is picked only with an ordinary Notice among the waiting ones: `[later]`
+			// lines start no run. The batch is the waiting lines in file order (`[now]` lines aside,
+			// which enter by `bringIn`), later lines among them where they were sent, reaching at
+			// least `maxPerRead` lines and at least as far as the first ordinary one, so an ordinary
+			// line that follows many later lines brings them all in the same turn, in order.
+			const eligible = waiting.filter((entry) => !entry.now);
+			const firstOrdinary = eligible.findIndex((entry) => !entry.later);
+			const picked = firstOrdinary === -1 ? [] : eligible.slice(0, Math.max(maxPerRead, firstOrdinary + 1));
+			const batch = lastNow ? [lastNow] : picked;
 
 			if (batch.length === 0) {return;}
 
@@ -806,10 +885,13 @@ export default function notices(pi: ExtensionAPI): void {
 
 			// No record yet: `delivered` is written only when pi pulls the Notice into the
 			// conversation (`confirmHeld` below), so a send pi never held stays pending and
-			// cannot be reaped into `acted on` (fac-as77.139.6).
-			if (handOver(firstEntry)) {
-				batchRemainder = batch.slice(1);
-			} else {
+			// cannot be reaped into `acted on` (fac-as77.139.6). The rest is noted before the
+			// send, because pi begins preparing the run inside it and that preparation reads
+			// whether a batch rest waits (`bringIn`); a send that fails takes it back.
+			batchRemainder = batch.slice(1);
+
+			if (!handOver(firstEntry)) {
+				batchRemainder = [];
 				noteFailedSend();
 			}
 		};
@@ -861,7 +943,7 @@ export default function notices(pi: ExtensionAPI): void {
 
 	// Pi puts what is sent here ahead of the message that starts the run, whoever sent that.
 	pi.on("before_agent_start", async () => {
-		readWhenHolder((file) => {bringIn(file, (message) => {pi.sendMessage(message, { triggerTurn: false });});});
+		readWhenHolder((file) => {bringIn(file, (message) => {pi.sendMessage(message, { triggerTurn: false });}, true);});
 	});
 
 	// Pi appends the entries returned here before it asks the model again, and `continue` has it
@@ -871,7 +953,7 @@ export default function notices(pi: ExtensionAPI): void {
 		if (event.outcome !== "completed" || ctx.signal?.aborted) {return undefined;}
 
 		const entries = [...event.entries];
-		readWhenHolder((file) => {bringIn(file, (message) => {entries.push({ type: "custom_message", ...message });});});
+		readWhenHolder((file) => {bringIn(file, (message) => {entries.push({ type: "custom_message", ...message });}, false);});
 
 		return entries.length > event.entries.length ? { entries, continue: true } : undefined;
 	});

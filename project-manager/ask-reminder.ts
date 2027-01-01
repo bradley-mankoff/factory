@@ -63,7 +63,7 @@
  */
 import { execFile } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { whoAmI } from "./who.ts";
+import { isOwnAsk, whoAmI } from "./who.ts";
 
 /** The one follow-up a question-ending turn with no Ask earns. */
 const REMINDER =
@@ -307,7 +307,8 @@ function comparableWords(text: string): string {
 
 /**
  * Whether a final message shows whole an Ask that still waits in this Manager's own
- * name: an open Ask whose asking pane is the Manager's label, whose question stands
+ * name: an open Ask whose asking pane is one of the Manager's labels (who.ts's
+ * `isOwnAsk`, so a question asked as eo-... counts in the renamed em- session), whose question stands
  * whole in the message once line breaks, spacing and Markdown marks are ignored, and
  * no other question stands in the message's last paragraph, the ending this extension
  * judges. A question mark in an earlier paragraph does not hide it, and a lead-in
@@ -327,7 +328,7 @@ export function showsOwnWaitingQuestion(message: string, asks: Array<ListedAsk>,
 	let matched = false;
 
 	for (const ask of asks) {
-		if (ask.status !== "open" || ask.asking_pane !== ownLabel || ask.question === undefined) {continue;}
+		if (ask.status !== "open" || !ask.asking_pane || !isOwnAsk(ownLabel, ask.asking_pane) || ask.question === undefined) {continue;}
 
 		const waiting = comparableWords(ask.question);
 

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Looks every two minutes for a Manager or a Run that stopped with work left, and sets it right.
+"""Looks every two minutes for a Manager or a Run that stopped with work left, and for an Epic
+being built that stands still, and sets it right.
 
     watchdog
 
 A login job runs it. It is a plain script and starts no agent, because it has to work when every
 agent is down. It looks at the Factory's own record of Managers (factory_core/record.py) and at
-Archon's Runs, never at a pane's screen, and it knows five faults:
+Archon's Runs, never at a pane's screen, and it knows six faults:
 
 - **A Manager that died.** Its process is gone and it never said goodbye, which a Manager that was
   quit does. When its Epic or project still has work, it is brought back in its own pane on its own
@@ -43,9 +44,21 @@ Archon's Runs, never at a pane's screen, and it knows five faults:
   and he is not looking at that pane, so nobody will. It is ended and brought back the same way,
   told that the prompt was closed.
 - **A Run that ended unheard.** It ended between ten minutes and a day ago and no Notice names it.
-  The Manager that started it gets one.
+  The Manager that started it gets one. A build bin/finish ended silently on purpose -- a landed
+  build that closed its piece -- leaves a `building-silent` note in its artifacts, and watchdog
+  passes such a Run over, as it does a landed build that closed its piece while its Epic is being
+  built; a build that did not land, or that left its piece's steps to do, still is a fault here.
 - **A Run that stands still.** Archon calls it running and nothing in it has moved for an hour. The
   Manager that started it is told once; a Run is never stopped or started from here.
+- **An Epic that stands still.** It is marked as being built, and for an hour nothing of it has been
+  going or waiting, no piece is ready, no question waits for the person, and no piece waits for
+  another Epic. Its agent is told once, and a new standstill after the Epic moved is told again.
+  A standstill only written down on record is told when the watchdog is switched on, as a death
+  or a hang is. The standstill is kept in watchdog/seen.json between looks, from the first look
+  that saw it;
+  a look that could not read what is going, waiting, ready or asked keeps what was kept and
+  writes nothing, so an unreadable look neither writes a line nor makes the same standstill a
+  new one.
 
 A project that is paused, retired or below this Mac's priority floor is left alone. A Manager is
 brought back at most once in ten minutes. A Manager whose files changed, whose provider keeps
@@ -85,9 +98,11 @@ import subprocess
 import sys
 import time
 
-from factory_core import managers, runs, settings, tidying
+from factory_core import managers, runs, settings, start_requests, tidying
+from factory_core.asks import open_ask_beads
+from factory_core.epics import BeadRecordUnreadable, ancestor_records, bead_record, bead_under_epic, building_epics, epic_of_bead, is_building
 from factory_core.place import BIN, FACTORY_ROOT
-from factory_core.projects import below_priority_floor, listed_repos, priority_floor, project_name, project_roadmap
+from factory_core.projects import below_priority_floor, is_root_bead, listed_repos, priority_floor, project_name, project_roadmap
 from factory_core.reads import bd_json
 
 FOLDER = os.path.join(FACTORY_ROOT, "watchdog")
@@ -99,6 +114,10 @@ UNSEEN_AFTER = 10 * 60
 NOT_AGAIN_FOR = 10 * 60
 UNHEARD_FROM, UNHEARD_UNTIL = 10 * 60, 24 * 60 * 60
 STILL_AFTER = 60 * 60
+# How long one question to Archon may take in the Epic standstill look, for a waiting start
+# whose Bead its request does not hold and for one listing of what is going: the same limit
+# factory_core/building.py asks Archon under.
+ARCHON_ASK_SECONDS = 60.0
 CHRONIC_COUNT, CHRONIC_WITHIN, REPORT_AGAIN_AFTER = 3, 24 * 60 * 60, 7 * 24 * 60 * 60
 
 
@@ -149,9 +168,9 @@ def write_setting_down(mode, faults):
     append_fault({"at": time.time(), "kind": "watchdog-setting", "what": mode, "said": said})
 
 
-def hung_and_dead_before():
-    """What the last look kept in watchdog/seen.json, as two dicts by label and the moment
-    seen.json last changed. Hung Managers: the conversation file, size and last-change moment
+def seen_before():
+    """What the last look kept in watchdog/seen.json, as three dicts and the moment seen.json last
+    changed. Hung Managers: the conversation file, size and last-change moment
     of the silence seen, whether it was acted on -- made, not merely written down on
     record, and not a try that failed -- and whether it was written down at all, so a hang
     held back at the look that first saw it is written down when the gate passes instead of
@@ -159,9 +178,16 @@ def hung_and_dead_before():
     Managers: the process that died (its number and when it started), whether its pane stood
     empty at that look and, when it did, when that look was made and since which start of the
     Mac, and whether the death was already written down -- a left-alone line counts as written,
-    as a repair does, so neither is written twice.
-    A missing or unreadable seen.json, or an entry holding anything else, counts as nothing
-    seen for that entry."""
+    as a repair does, so neither is written twice. Epics that stood still, by project and Epic:
+    the moment the first look of the standstill saw it -- nothing going or waiting, nothing
+    ready, no question open and no piece waiting for another Epic -- whether that standstill
+    was already written down, so it is not written twice on record, and whether a telling with
+    the watchdog on counts as made (its line left where the agent reads it, or no answer came
+    in time and the line may stand), so a standstill written on record is told when the watchdog
+    is switched on and a telling tell-pm answered it could not leave is tried again, while a
+    new standstill after the Epic moved is written again. A missing or unreadable seen.json,
+    or an entry holding anything else,
+    counts as nothing seen for that entry."""
     try:
         seen_file_at = os.stat(SEEN).st_mtime
     except OSError:
@@ -170,11 +196,12 @@ def hung_and_dead_before():
         with open(SEEN, encoding="utf8") as handle:
             held = json.load(handle)
     except (OSError, ValueError):
-        return {}, {}, seen_file_at
+        return {}, {}, {}, seen_file_at
     if not isinstance(held, dict):
-        return {}, {}, seen_file_at
+        return {}, {}, {}, seen_file_at
     hung = held.get("hung")
     dead = held.get("dead")
+    still = held.get("still")
     return (
         {
             label: entry
@@ -198,6 +225,15 @@ def hung_and_dead_before():
         }
         if isinstance(dead, dict)
         else {},
+        {
+            key: entry
+            for key, entry in still.items()
+            if isinstance(entry, dict)
+            and isinstance(entry.get("since"), (int, float))
+            and not isinstance(entry.get("since"), bool)
+        }
+        if isinstance(still, dict)
+        else {},
         seen_file_at,
     )
 
@@ -212,6 +248,19 @@ def same_silence(hung_before, stood):
         and hung_before.get("mtime") == stood["mtime"]
         and hung_before.get("size") == stood["size"]
     )
+
+
+def any_true(states):
+    """Whether any of the answers is True, or None when none is True and one is None -- an answer
+    that never arrived, which no caller may read as False -- or False when every answer is False.
+    The Epic standstill look asks several such questions of one Epic, and only an all-False answer
+    says that nothing stands in the way of its standing still."""
+    unknown = False
+    for state in states:
+        if state is True:
+            return True
+        unknown = unknown or state is None
+    return None if unknown else False
 
 
 def seconds_since(moment):
@@ -237,10 +286,150 @@ class Look:
         # Where this look's fault notes begin in self.faults, so a report tried in this look
         # is found there however it ended.
         self.faults_at_look_start = len(self.faults)
-        self.hung_before, self.dead_before, self.seen_file_at = hung_and_dead_before()
+        self.hung_before, self.dead_before, self.still_before, self.seen_file_at = seen_before()
         self.mac_boot_time = managers.mac_started_at()
         self.seen_hung = {}
         self.seen_dead = {}
+        # Epic standstills carried from the last look until this look settles each one: a look
+        # that cannot settle an Epic -- a read that gave no answer -- keeps its entry as it was,
+        # so the same standstill is not taken for a new one. A held project's entry is taken
+        # away in look_at_epics, where the holding is known.
+        self.seen_still = {key: dict(entry) for key, entry in self.still_before.items()}
+        self.epic_of = {}
+        self.building_marks = {}
+        self.piece_closed = {}
+        self.under_cache = {}
+        self.needed_cache = {}
+
+    def under_epic(self, repo, bead, epic):
+        """Whether a Bead sits under an Epic, or None where Beads could not answer for it: a walk
+        bd refused is never read as the Bead sitting elsewhere. Each Bead is walked once per
+        Epic in this look, however many Runs, waiting starts or ready pieces name it."""
+        if not bead:
+            return False
+        key = (repo, bead, epic)
+        if key not in self.under_cache:
+            try:
+                self.under_cache[key] = bead_under_epic(repo, bead, epic)
+            except BeadRecordUnreadable:
+                self.under_cache[key] = None
+        return self.under_cache[key]
+
+    def needed_waits(self, repo, needed, epic):
+        """Whether the Bead a piece waits for is still open under another Epic: True where it is
+        open and sits under an Epic other than this one, False where it is closed, under this
+        Epic or under no Epic, or None where Beads could not answer for it or name no such Bead.
+        The project root is an Epic by type but no other Epic: a loose Bead under it waits for
+        no Epic, as factory_core/projects.py sets the root apart everywhere else."""
+        key = (repo, needed, epic)
+        if key not in self.needed_cache:
+            try:
+                records = list(ancestor_records(repo, needed))
+            except BeadRecordUnreadable:
+                records = None
+            if not records:
+                self.needed_cache[key] = None
+            elif records[0].get("status") == "closed":
+                self.needed_cache[key] = False
+            elif any(record.get("id") == epic for record in records):
+                self.needed_cache[key] = False
+            else:
+                self.needed_cache[key] = any(record.get("issue_type") == "epic" and not is_root_bead(record) for record in records)
+        return self.needed_cache[key]
+
+    def epic_waits_for_another(self, repo, epic, epic_record):
+        """Whether the Epic itself or a piece of it waits for a Bead of another Epic, or None
+        where Beads could not answer for it.
+
+        The Epic's own blocks dependencies are read from its record, as bd show prints them;
+        its pieces' are read from one list of the project's open Beads, every Bead under the
+        Epic at any depth -- a piece under a sub-Epic waits for another Epic exactly as a
+        direct piece does, and pieces inherit the Epic's own waits too, which bd holds them
+        back for without repeating the link on their rows. A piece waiting on a piece of this
+        same Epic is not this: its own waiting on another Epic, where it has one, is the piece
+        that waits for another Epic."""
+        for dependency in epic_record.get("dependencies") or []:
+            if not isinstance(dependency, dict) or dependency.get("dependency_type") != "blocks":
+                continue
+            needed = dependency.get("id")
+            if not needed:
+                return None
+            waits = self.needed_waits(repo, str(needed), epic)
+            if waits is None:
+                return None
+            if waits:
+                return True
+        rows = bd_json("-C", repo, "list", "--status=open,in_progress,blocked,deferred", "--json", "--limit", "0")
+        if not isinstance(rows, list):
+            return None
+        parents = {}
+        for row in rows:
+            if not isinstance(row, dict) or not row.get("id"):
+                return None
+            parents[str(row["id"])] = str(row.get("parent") or "")
+        for row in rows:
+            seen, current, under = set(), str(row["id"]), False
+            while current and current not in seen:
+                if current == epic:
+                    under = True
+                    break
+                seen.add(current)
+                current = parents.get(current, "")
+            if not under:
+                continue
+            for dependency in row.get("dependencies") or []:
+                if not isinstance(dependency, dict) or dependency.get("type") != "blocks":
+                    continue
+                needed = dependency.get("depends_on_id")
+                if not needed:
+                    return None
+                waits = self.needed_waits(repo, str(needed), epic)
+                if waits is None:
+                    return None
+                if waits:
+                    return True
+        return False
+
+    def was_silent(self, run):
+        """Whether bin/finish ended this Run silently on purpose, so no Notice was ever due for it.
+
+        Its artifacts holding the `building-silent` note bin/finish leaves on a silent ending
+        says so outright, whatever has become of its Epic since. A landed build that closed its
+        piece while its Epic is still being built is likewise no fault; a landed build that left
+        its piece's steps to do was told by design, so it is not passed over either way. Nothing
+        is worked out from a review's mark or from times. Each Bead's Epic, and whether its piece
+        closed, are read once in this look."""
+        folder = runs.artifacts_of(run)
+        if folder and os.path.isfile(os.path.join(folder, "building-silent")):
+            return True
+        if not run.bead or not runs.landed(run):
+            return False
+        bead_state = ""
+        if folder:
+            try:
+                with open(os.path.join(folder, "bead-state"), encoding="utf8") as handle:
+                    bead_state = handle.readline().strip()
+            except OSError:
+                bead_state = ""
+        if bead_state.startswith("left the Bead open"):
+            return False
+        repo = self.repos.get(run.project)
+        if not repo:
+            return False
+        if run.bead not in self.epic_of:
+            epic = epic_of_bead(repo, run.bead)
+            self.epic_of[run.bead] = str(epic.get("id") or "") if epic else ""
+            if epic:
+                self.building_marks[self.epic_of[run.bead]] = is_building(epic)
+        if not self.building_marks.get(self.epic_of[run.bead], False):
+            return False
+        if bead_state.startswith("closed"):
+            return True
+        if run.bead not in self.piece_closed:
+            shown = bd_json("-C", repo, "show", run.bead, "--json")
+            row = shown[0] if isinstance(shown, list) and shown else shown
+            self.piece_closed[run.bead] = isinstance(row, dict) and row.get("status") == "closed"
+        return self.piece_closed[run.bead]
 
     def left_alone(self, project):
         """Why this project is not to be touched, or ""."""
@@ -265,7 +454,7 @@ class Look:
         if manager.epic:
             pieces = bd_json("-C", repo, "list", "--parent", manager.epic, "--status=open,in_progress,blocked", "--json", "--limit", "0")
             epic = bd_json("-C", repo, "show", manager.epic, "--json")
-            # A deferred Epic stands as an open one does: it is put off nowhere, so its Owner is
+            # A deferred Epic stands as an open one does: it is put off nowhere, so its Manager is
             # wanted back for the work it still holds, exactly as for an open Epic's.
             still_open = isinstance(epic, list) and epic and epic[0].get("status") != "closed"
             waiting_only = isinstance(pieces, list) and pieces and all("after-landing" in (piece.get("labels") or []) for piece in pieces)
@@ -291,7 +480,11 @@ class Look:
         return any(each.get("kind") == "reported" and each.get("what") == kind for each in self.faults[self.faults_at_look_start:])
 
     def brought_back_lately(self, manager):
-        return any(self.lately(kind, manager.label, NOT_AGAIN_FOR) for kind in ("manager-died", "manager-hung", "prompt-unseen"))
+        # Under either of the Epic agent's labels: a repair noted under eo-... when the
+        # agent died under that label counts for the same agent brought back as em-...
+        # within the gate, and the other way round.
+        labels = [each for each in managers.epic_labels(manager) if each]
+        return any(self.lately(kind, label, NOT_AGAIN_FOR) for kind in ("manager-died", "manager-hung", "prompt-unseen") for label in labels)
 
     def note(self, entry):
         entry = {"at": time.time(), **entry}
@@ -299,10 +492,11 @@ class Look:
         append_fault(entry)
 
     def save_seen(self):
-        """Keeps what this look saw of hung and dead Managers in watchdog/seen.json, for the next look."""
+        """Keeps what this look saw of hung and dead Managers and of Epics standing still in
+        watchdog/seen.json, for the next look."""
         os.makedirs(FOLDER, exist_ok=True)
         with open(SEEN, "w", encoding="utf8") as handle:
-            handle.write(json.dumps({"hung": self.seen_hung, "dead": self.seen_dead}) + "\n")
+            handle.write(json.dumps({"hung": self.seen_hung, "dead": self.seen_dead, "still": self.seen_still}) + "\n")
 
     def repair(self, kind, what, said, do):
         """Does one repair, or in record mode only writes it down, tells of a kind that keeps
@@ -367,7 +561,10 @@ def nobody_was_shown(manager):
     except (ValueError, AttributeError):
         return False
     here = [pane for pane in panes or [] if pane.get("pane_id") == manager.pane]
-    return asked.returncode == 0 and manager.label not in waiting and bool(here) and not here[0].get("focused")
+    # The Manager's own open question counts under either of its labels: one asked as
+    # eo-... before the rename still waits in the renamed em- session's name.
+    own = [each for each in managers.epic_labels(manager) if each]
+    return asked.returncode == 0 and not any(label in waiting for label in own) and bool(here) and not here[0].get("focused")
 
 
 def end_and_bring_back(manager):
@@ -523,6 +720,8 @@ def look_at_runs(look):
             said = notices_naming() if said is None else said
             if run.id in said or run.id[:8] in said:
                 continue
+            if look.was_silent(run):
+                continue
             line = f"Run {run.id} ({run.workflow}) for {run.bead or 'no Bead'} ended {run.status} and its own Notice never came: read it with archon workflow get {run.id}"
             look.repair("run-unheard", run.id, f"told {run.pane} that Run {run.id[:8]} ended {run.status} unheard", lambda one=run, text=line: tell(one.pane, text))
         elif run.status == "running":
@@ -536,6 +735,166 @@ def look_at_runs(look):
                 look.repair("run-still", run.id, f"told {run.pane} that Run {run.id[:8]} stands still", lambda one=run, text=line: tell(one.pane, text))
 
 
+def look_at_epics(look):
+    """An Epic marked as being built that has stood still for over an hour, told to its agent once.
+
+    Standing still is read afresh at every look: nothing of the Epic waiting (a start in the
+    queue for it or a piece of it), nothing ready from Beads, no Bead of it carrying a question
+    open to the person, nothing going (a Run Archon lists as pending, running or paused for the
+    Epic or a piece of it), and neither the Epic nor any piece of it waiting for a Bead of
+    another Epic. What waits is read before what is going, as factory_core/building.py reads
+    them, so a start the Run queue begins between the reads is in one list or the other; and
+    what is going is asked of Archon by status (factory_core/runs.py `going()`) only when an
+    Epic is otherwise about to be judged still, so ended Runs cannot crowd a long going or
+    paused-gate Run out of being seen, and no verbose listing is paid for Epics that are
+    plainly waiting, ready, asked or not building. The first look that finds all of that keeps
+    the moment in seen.json; a standstill already written there is not written again on record,
+    and one written on record is told when the watchdog is switched on; an Epic found doing
+    any one of those things -- or no longer marked as being built, or closed -- has its entry
+    taken away, so a standstill after it moved is a new one. A read that gave no answer
+    (Beads or Archon unreadable, a waiting start whose Bead Archon could not name, a piece
+    list that did not arrive) settles nothing: the entry stands as the last look kept it, and
+    no line is written from a guess. A project left alone is left alone here too, as for every
+    other fault, and its entry is taken away, so the time it stands held counts for nothing."""
+    now = time.time()
+    for key in list(look.seen_still):
+        if key.partition(":")[0] not in look.repos:
+            del look.seen_still[key]
+    building = []
+    for project, repo in look.repos.items():
+        epic_ids = building_epics(repo)
+        if epic_ids is None:
+            continue
+        for key in list(look.seen_still):
+            still_project, _colon, still_epic = key.partition(":")
+            if still_project == project and still_epic not in epic_ids:
+                del look.seen_still[key]
+        # The building list is read before the project's roadmap, so a project with no Epic
+        # being built normally pays for no Beads read at all in this look, while its Beads
+        # are unchanged.
+        if not epic_ids or look.left_alone(project):
+            if epic_ids:
+                for key in list(look.seen_still):
+                    if key.partition(":")[0] == project:
+                        del look.seen_still[key]
+            continue
+        building.append((project, repo, epic_ids))
+    if not building:
+        return
+    try:
+        requests, problem = start_requests.waiting_checked()
+    except (OSError, ValueError, KeyError, TypeError):
+        # A queue file holding no whole request settles nothing either, as one that could not
+        # be read does not: what waits cannot be said.
+        requests, problem = [], "the waiting starts could not be read"
+    if problem is not None:
+        return
+    waiting_beads, archon, known = [], runs.find_archon(), {}
+    for request in requests:
+        bead = runs.waiting_bead(request, archon, ARCHON_ASK_SECONDS, known)
+        if bead is None:
+            # A waiting resume Archon cannot name may be any Epic's, this one's included:
+            # nothing waiting cannot be said of any Epic until Archon names it.
+            return
+        waiting_beads.append(bead)
+    # Candidates by what waits, then by what is ready and asked: an Epic settled by either
+    # keeps or loses its entry there, and pays for no question to Archon at all.
+    candidates = []
+    for project, repo, epic_ids in building:
+        waiting_candidates = []
+        for epic in epic_ids:
+            key = f"{project}:{epic}"
+            record = bead_record(repo, epic)
+            if record is None:
+                continue
+            if record.get("status") == "closed":
+                look.seen_still.pop(key, None)
+                continue
+            waiting_state = any_true(look.under_epic(repo, bead, epic) for bead in waiting_beads)
+            if waiting_state is not False:
+                if waiting_state:
+                    look.seen_still.pop(key, None)
+                continue
+            waiting_candidates.append((epic, record))
+        if not waiting_candidates:
+            continue
+        ready = bd_json("-C", repo, "ready", "--exclude-type=spike,epic", "--json", "--limit", "0")
+        asked = open_ask_beads(repo)
+        # A row naming no Bead cannot be told apart from this Epic's, so a list holding one
+        # settles nothing, as a list that did not arrive does not.
+        if not isinstance(ready, list) or asked is None or not all(isinstance(row, dict) and row.get("id") for row in ready) or not all(isinstance(row, dict) and row.get("id") for row in asked):
+            continue
+        ready_beads = [str(row["id"]) for row in ready if isinstance(row, dict) and row.get("id")]
+        asked_beads = [str(row["id"]) for row in asked if isinstance(row, dict) and row.get("id")]
+        for epic, record in waiting_candidates:
+            key = f"{project}:{epic}"
+            ready_state = any_true(look.under_epic(repo, bead, epic) for bead in ready_beads)
+            asked_state = any_true(look.under_epic(repo, bead, epic) for bead in asked_beads)
+            if ready_state or asked_state:
+                look.seen_still.pop(key, None)
+                continue
+            # An answer still missing settles nothing: where a ready or asked Bead could not be
+            # told apart from this Epic's, the standstill kept from the last look stands as it was.
+            if ready_state is None or asked_state is None:
+                continue
+            candidates.append((project, repo, epic, record))
+    if not candidates:
+        return
+    found = runs.going(timeout=ARCHON_ASK_SECONDS)
+    if found is None:
+        return
+    going_by_project = {}
+    for project, repo, epic, record in candidates:
+        key = f"{project}:{epic}"
+        if project not in going_by_project:
+            going_by_project[project] = [run for run in found if run.project == project and run.status in runs.GOING and run.bead]
+        going_state = any_true(look.under_epic(repo, run.bead, epic) for run in going_by_project[project])
+        if going_state:
+            look.seen_still.pop(key, None)
+            continue
+        if going_state is None:
+            continue
+        waits = look.epic_waits_for_another(repo, epic, record)
+        if waits is True:
+            look.seen_still.pop(key, None)
+            continue
+        if waits is None:
+            continue
+        held = look.still_before.get(key) or {}
+        entry = {
+            "since": held.get("since", now),
+            "written": bool(held.get("written")),
+            "acted": bool(held.get("acted")),
+        }
+        look.seen_still[key] = entry
+        if now - entry["since"] > STILL_AFTER and (not entry["written"] or (look.acting and not entry["acted"])):
+            label = managers.label_for(repo, epic, "em")
+            minutes = int((now - entry["since"]) / 60)
+            line = (
+                f"Epic {epic} is marked as being built and has stood still for {minutes} minutes: "
+                "nothing is going or waiting, no piece is ready, and no question waits for the person. "
+                "Look at why the building of this Epic stopped."
+            )
+            # What tell-pm answered, so this episode knows whether it was told: a line left
+            # unread was left, and one no answer came for may stand where it was written
+            # before the wait, so neither is told again; a telling tell-pm answered it could
+            # not leave is tried again at the next look.
+            sent = {"left": False, "answered": True}
+
+            def tell_epic(sent=sent, label=label, text=line, epic_id=epic):
+                if not label:
+                    sent["answered"] = False
+                    return f"no label for Epic {epic_id}'s agent could be worked out"
+                told = managers.leave_line("tell-pm", "--known", label, text)
+                sent["left"], sent["answered"] = told.left, told.answered
+                return told.trouble
+
+            look.repair("epic-still", epic, f"told {label or epic} that Epic {epic} stands still", tell_epic)
+            entry["written"] = True
+            if look.acting and (sent["left"] or not sent["answered"]):
+                entry["acted"] = True
+
+
 def main():
     mode = settings.get_value("WATCHDOG")
     write_setting_down(mode, past_faults())
@@ -544,6 +903,8 @@ def main():
         look_at_managers(look)
         look.save_seen()
         look_at_runs(look)
+        look_at_epics(look)
+        look.save_seen()
     tidying_mode = settings.get_value("TIDYING")
     if tidying_mode == "off":
         return

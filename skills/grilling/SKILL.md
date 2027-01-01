@@ -1,10 +1,10 @@
 ---
 name: grilling
-description: Interview the Human about an Idea in rounds of numbered questions, each with a recommended answer, until you share one understanding. Use before to-spec, when an Epic Owner receives an Idea, or when asked to grill an Idea, plan or design.
+description: Interview the Human about an Idea in rounds of numbered questions, each with a recommended answer, until you share one understanding. Use before to-spec, when an Epic Manager receives an Idea, or when asked to grill an Idea, plan or design.
 license: MIT. Adapted from Matt Pocock's grilling and grill-with-docs skills, copyright 2026 Matt Pocock; full text in LICENSE.txt beside this file.
 ---
 
-Interview the Human until you share one understanding of the Idea; `to-spec` then writes it down. Grilling needs a strong model: never hand a round, or judging what he would notice, to a Scout, a Run or an Epic Manager.
+Interview the Human until you share one understanding of the Idea; `to-spec` then writes it down. Grilling needs a strong model: never hand a round, or judging what he would notice, to a Scout or a Run.
 
 Use `domain-modeling` throughout, as the Spec uses the project's words. Say at once when a word conflicts with `GLOSSARY.md`, propose a precise word for a vague one, and write each word there as soon as it is settled.
 

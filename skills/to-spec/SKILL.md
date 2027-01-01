@@ -11,10 +11,10 @@ Write down what the conversation already settled, and what you know of the code.
 Read this before your first grilling round. A fresh agent, the Spec checker, reads every Spec after you write it and before you approve it or put it to the Human, the ones he approves included. It looks for these three things:
 
 1. **An answer the Human gave that the Spec leaves out or contradicts.**
-2. **A promise he would notice and was never asked about.** He notices what he gets, waits for, pays, risks or must do himself. A choice listed as made without asking is still his when he would notice it. Restating the problem or the Idea is not by itself such a promise. The check names one only when it can say what he would see, wait for, pay, risk or have to do; where it cannot, the choice is the Owner's.
+2. **A promise he would notice and was never asked about.** He notices what he gets, waits for, pays, risks or must do himself. A choice listed as made without asking is still his when he would notice it. Restating the problem or the Idea is not by itself such a promise. The check names one only when it can say what he would see, wait for, pay, risk or have to do; where it cannot, the choice is the Epic Manager's.
 3. **A place where the Spec pulls against another open Epic of the project, a recorded decision, or what the project owns.** Two Specs that do one thing in two different ways pull against each other. Where both have a part named `## Shared design`, those two parts are compared as well. A Spec does not fail for lacking that part, and it is not judged against the code.
 
-Tests, file names, documents and internal choices are the Owner's and are left out. A Spec with none of the three passes.
+Tests, file names, documents and internal choices are the Epic Manager's and are left out. A Spec with none of the three passes.
 
 With no grilling round, the Human's words on the Epic count as his answers.
 
@@ -36,7 +36,7 @@ With no grilling round, the Human's words on the Epic count as his answers.
 
    Name the pages its work must follow, by their paths: `bd update <epic id> --set-metadata pages="docs/conventions/<page>.md,~/.agents/skills/conventions/<page>.md"`, or `pages=none`. Every Run then shows its agents their text, so the Spec and the Beads do not repeat it. They are shown the Spec's `## Shared design` part the same way, so keep that heading as it is.
 
-4. **Have it checked, then reviewed.** First go through your own Spec for the three things above and settle what you find: put a left-out or contradicted answer right, ask the Human about a promise he was never asked about instead of writing it in as an assumption, and settle a pull with the other Epic's Owner. Then send the Spec checker, the `spec-checker` agent with the `subagent` tool, with this one fixed sentence: `Check the Spec of Epic <epic id> in the project folder <folder>.` `<folder>` is the project's own folder, its main checkout, not your Epic worktree. Do this for every Spec, before you approve it or put it to the Human. Record the verdict as a comment on the Epic.
+4. **Have it checked, then reviewed.** First go through your own Spec for the three things above and settle what you find: put a left-out or contradicted answer right, ask the Human about a promise he was never asked about instead of writing it in as an assumption, and settle a pull with the Epic Manager of the other Epic. Then send the Spec checker, the `spec-checker` agent with the `subagent` tool, with this one fixed sentence: `Check the Spec of Epic <epic id> in the project folder <folder>.` `<folder>` is the project's own folder, its main checkout, not your Epic worktree. Do this for every Spec, before you approve it or put it to the Human. Record the verdict as a comment on the Epic.
 
    On a fail, settle each fault it names in the same way, and send the changed Spec to be read again, until it passes.
 

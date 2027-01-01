@@ -34,8 +34,8 @@ const epic = (branches = ["main", "develop"], bead: Partial<Bead> = {}): Epic =>
 	};
 };
 
-/** The environment of the Epic Owner's own pane, where it starts its Epic Manager. */
-const inTheOwnersPane = { FACTORY_EO_EPIC: "app-1", FACTORY_PM_AGENT: "eo-app-app-1", HERDR_PANE_ID: "new-pane" };
+/** The environment of the Epic Manager's own pane, where `em` must open no second pane. */
+const inTheManagerPane = { FACTORY_EM_EPIC: "app-1", FACTORY_PM_AGENT: "em-app-app-1", HERDR_PANE_ID: "new-pane" };
 
 const herdrMade = (mac: Home): Array<string> => mac.log("herdr").split("\n").filter((line) => /^(?:tab create|pane split|pane swap)/.test(line));
 
@@ -93,14 +93,14 @@ const settings = (folder: string, lines: string): void => {
 	writeFileSync(join(folder, ".archon", ".env"), lines);
 };
 
-void test("a new Epic gets a tab with its short name, a pushed branch cut from develop, and its Owner at work", () => {
+void test("a new Epic gets a tab with its short name, a pushed branch cut from develop, and its Manager at work", () => {
 	const { mac, folder, origin, worktree, em } = epic();
 	mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
 	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p9", workspace_id: "w1", tab_id: "t9" }] } }));
 	const opened = em();
 
 	assert.equal(opened.status, 0, opened.stderr);
-	assert.equal(opened.stdout, "eo-app-app-1\n");
+	assert.equal(opened.stdout, "em-app-app-1\n");
 	assert.deepEqual(herdrMade(mac), [`tab create --workspace w1 --cwd ${worktree} --label quiet drafts --no-focus`]);
 	assert.equal(mac.log("herdr").split("\n").filter((line) => line.startsWith("pane run ")).length, 1, "one start command typed");
 	assert.doesNotMatch(mac.log("herdr"), /^(workspace|tab|pane) focus /m, "the focus is left alone");
@@ -109,12 +109,12 @@ void test("a new Epic gets a tab with its short name, a pushed branch cut from d
 	assert.equal(mac.git(origin, "rev-parse", "app-1-drafts-save-by-themselves"), mac.git(worktree, "rev-parse", "HEAD"));
 	assert.deepEqual(labelsOf(mac), ["epic-branch:app-1-drafts-save-by-themselves"]);
 
-	const { args, env, folder: started } = mac.started("eo-app-app-1");
+	const { args, env, folder: started } = mac.started("em-app-app-1");
 	assert.equal(started, worktree);
-	assert.deepEqual([env.FACTORY_EO_EPIC, env.FACTORY_EM_EPIC, env.FACTORY_PM_BRANCH], ["app-1", undefined, "app-1-drafts-save-by-themselves"]);
-	assert.equal(args[args.indexOf("--model") + 1], "chain/eo");
+	assert.deepEqual([env.FACTORY_EM_EPIC, env.FACTORY_EO_EPIC, env.FACTORY_PM_BRANCH], ["app-1", undefined, "app-1-drafts-save-by-themselves"]);
+	assert.equal(args[args.indexOf("--model") + 1], "chain/em");
 	assert.match(args.at(-1) ?? "", /^\*Epic app-1: get to work\..*plan it/);
-	assert.ok(args.some((arg) => arg.startsWith("# The Epic Owner") && arg.includes("Epic app-1")), "its own instructions, with its Epic filled in");
+	assert.ok(args.some((arg) => arg.startsWith("# The Epic Manager") && arg.includes("Epic app-1")), "its own instructions, with its Epic filled in");
 });
 
 void test("an Epic with no short name shows its id, and em says how to give it one", () => {
@@ -126,94 +126,22 @@ void test("an Epic with no short name shows its id, and em says how to give it o
 	assert.equal(mac.git(join(mac.factory, "epics", "app", "app-1"), "log", "-1", "--format=%s"), "work on main", "a project with no develop starts from main");
 });
 
-void test("the Owner starts its Epic Manager below it in the same worktree, once", () => {
-	const { mac, worktree, em } = epic();
+void test("the Manager running em in its own pane opens no second pane, and neither does anyone running it again", () => {
+	const { mac, em } = epic();
 	em();
-	const opened = em(["app-1"], inTheOwnersPane);
+	const runsBefore = mac.log("herdr").split("\n").filter((line) => line.startsWith("pane run ")).length;
+	const madeBefore = herdrMade(mac).length;
+
+	const opened = em(["app-1"], inTheManagerPane);
 
 	assert.equal(opened.stdout, "em-app-app-1\n", opened.stderr);
-	assert.equal(herdrMade(mac).at(-1), `pane split new-pane --direction down --cwd ${worktree} --no-focus`);
-	const { args, env, folder } = mac.started("em-app-app-1");
-	assert.deepEqual([folder, env.FACTORY_EM_EPIC, env.FACTORY_EO_EPIC], [worktree, "app-1", undefined]);
-	assert.match(args.at(-1) ?? "", /build its Beads/);
-
-	const made = herdrMade(mac).length;
-	assert.equal(em(["app-1"], inTheOwnersPane).stdout, "em-app-app-1\n");
-	assert.equal(em().stdout, "eo-app-app-1\n", "from elsewhere it is the Owner that is found");
-	assert.equal(herdrMade(mac).length, made, "nothing more was opened");
+	assert.equal(herdrMade(mac).length, madeBefore, "no tab or split was made for a second pane");
+	assert.equal(mac.log("herdr").split("\n").filter((line) => line.startsWith("pane run ")).length, runsBefore, "no second start was typed");
+	assert.equal(em().stdout, "em-app-app-1\n", "from elsewhere it is the same Manager that is found");
+	assert.equal(herdrMade(mac).length, madeBefore, "nothing more was opened");
 });
 
-void test("an Epic Manager that stopped, brought back by its Owner, comes back on its conversation with the get-to-work message", async () => {
-	const { mac, worktree, em } = epic();
-	const conversation = join(mac.home, "..", "stand-ins", "em-app-app-1.jsonl");
-	em();
-	em(["app-1"], inTheOwnersPane);
-
-	const pid = Number(mac.record("SELECT max(pid) AS pid FROM managers WHERE label = 'em-app-app-1'")[0]?.pid);
-	process.kill(pid, "SIGKILL");
-
-	for (let tries = 0; tries < 100; tries += 1) {
-		try {process.kill(pid, 0);} catch {break;}
-
-		await new Promise((resolve) => {setTimeout(resolve, 100);});
-	}
-
-	const runsBefore = mac.log("herdr").split("\n").filter((line) => line.startsWith("pane run ")).length;
-
-	const back = em(["app-1"], inTheOwnersPane);
-
-	assert.equal(back.stdout, "em-app-app-1\n", back.stderr);
-
-	const runs = mac.log("herdr").split("\n").filter((line) => line.startsWith("pane run "));
-	assert.equal(runs.length, runsBefore + 1, "one start command was typed");
-	assert.match(runs.at(-1) ?? "", new RegExp(`--session ${conversation}`), "the one start command names its conversation file");
-	assert.match(runs.at(-1) ?? "", /\*Epic app-1: get to work\. Read the Epic with bd show app-1, then build its Beads in this worktree\./, "and the message to get to work");
-	const { args, folder } = mac.started("em-app-app-1");
-	assert.equal(folder, worktree);
-	assert.equal(args[args.indexOf("--session") + 1], conversation);
-	assert.match(args.at(-1) ?? "", /^\*Epic app-1: get to work\..*build its Beads in this worktree\./);
-});
-
-void test("an Owner that stopped comes back above its Epic Manager, on its own conversation", async () => {
-	const { mac, folder, em } = epic();
-	const conversation = join(mac.home, "the-owners.jsonl");
-	writeFileSync(conversation, "{}\n");
-	em();
-	const owner = mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", folder, pane: "p5", state: "idle", session: conversation });
-	em(["app-1"], inTheOwnersPane);
-	await stopManager(owner);
-	process.kill(Number(mac.record("SELECT max(pid) AS pid FROM managers WHERE label = 'eo-app-app-1' AND herdr_pane = 'new-pane'")[0]?.pid), "SIGKILL");
-	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "split-pane", workspace_id: "w1", tab_id: "t1", focused: true }] } }));
-
-	const back = em();
-
-	assert.equal(back.stdout, "eo-app-app-1\n", back.stderr);
-	assert.equal(herdrMade(mac).at(-1), "pane swap --source-pane split-pane --target-pane split-pane");
-	const log = mac.log("herdr").split("\n");
-	assert.ok(log.indexOf("workspace focus w1") > log.lastIndexOf("pane swap --source-pane split-pane --target-pane split-pane"), "the space the person was in is focused again after the swap, which takes the focus in real herdr");
-	assert.match(mac.log("herdr"), /^tab focus t1$/m);
-	const { args } = mac.started("eo-app-app-1");
-	assert.equal(args[args.indexOf("--session") + 1], conversation);
-});
-
-void test("em says where the Owner stands when herdr would not put it above its Epic Manager", async () => {
-	const { mac, folder, em } = epic();
-	const conversation = join(mac.home, "the-owners.jsonl");
-	writeFileSync(conversation, "{}\n");
-	em();
-	const owner = mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", folder, pane: "p5", state: "idle", session: conversation });
-	em(["app-1"], inTheOwnersPane);
-	await stopManager(owner);
-	process.kill(Number(mac.record("SELECT max(pid) AS pid FROM managers WHERE label = 'eo-app-app-1' AND herdr_pane = 'new-pane'")[0]?.pid), "SIGKILL");
-	mac.stand("swap-broken", "");
-
-	const back = em();
-
-	assert.equal(back.stdout, "eo-app-app-1\n", back.stderr);
-	assert.match(back.stderr, /started eo-app-app-1, but it stands below em-app-app-1 because herdr would not put it above: swap refused/);
-});
-
-void test("an Owner that stopped, with no Epic Manager running, comes back on its newest conversation in its project's space, told to read what is new on its Epic", async () => {
+void test("a Manager that stopped comes back on its newest conversation in its project's space, told to read what is new on its Epic", async () => {
 	const { mac, folder, worktree, em } = epic();
 	mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
 	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p9", workspace_id: "w2", tab_id: "t9" }] } }));
@@ -221,71 +149,60 @@ void test("an Owner that stopped, with no Epic Manager running, comes back on it
 	const newest = join(mac.home, "newest.jsonl");
 	writeFileSync(older, "{}\n");
 	writeFileSync(newest, "{}\n");
-	const stopped = mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder: worktree, pane: "p5", state: "idle", session: older });
+	const stopped = mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder: worktree, pane: "p5", state: "idle", session: older });
 	await stopManager(stopped);
-	const last = mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder: worktree, pane: "p6", state: "idle", session: newest });
+	const last = mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder: worktree, pane: "p6", state: "idle", session: newest });
 	await stopManager(last);
 
 	const back = em();
 
-	assert.equal(back.stdout, "eo-app-app-1\n", back.stderr);
-	// The caller's own space is w1; the Owner's tab goes where its project's Manager runs.
+	assert.equal(back.stdout, "em-app-app-1\n", back.stderr);
+	// The caller's own space is w1; the Manager's tab goes where its project's Manager runs.
 	assert.equal(herdrMade(mac).at(-1), `tab create --workspace w2 --cwd ${worktree} --label quiet drafts --no-focus`);
-	const { args, folder: started } = mac.started("eo-app-app-1");
+	const { args, folder: started } = mac.started("em-app-app-1");
 	assert.equal(started, worktree);
 	assert.equal(args[args.indexOf("--session") + 1], newest);
 	assert.match(args.at(-1) ?? "", /^\*Epic app-1:.*bd show app-1.*newest comments.*act on what is new.*go on from where you stopped\./, "a message after its conversation file, telling it to read what is new on its Epic");
 	assert.doesNotMatch(args.at(-1) ?? "", /plan it/, "it is not told to plan the Epic again");
 });
 
-void test("an Owner whose newest record names no conversation comes back on its older conversation", async () => {
+void test("a Manager whose newest record names no conversation comes back on its older conversation", async () => {
 	const { mac, worktree, em } = epic();
-	const conversation = join(mac.home, "the-owners.jsonl");
+	const conversation = join(mac.home, "the-managers.jsonl");
 	writeFileSync(conversation, "{}\n");
-	const stopped = mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder: worktree, pane: "p5", state: "idle", session: conversation });
+	const stopped = mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder: worktree, pane: "p5", state: "idle", session: conversation });
 	await stopManager(stopped);
-	const endedEarly = mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder: worktree, pane: "p5", state: "idle" });
+	const endedEarly = mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder: worktree, pane: "p5", state: "idle" });
 	await stopManager(endedEarly);
 
-	assert.equal(em().stdout, "eo-app-app-1\n");
-	const { args } = mac.started("eo-app-app-1");
+	assert.equal(em().stdout, "em-app-app-1\n");
+	const { args } = mac.started("em-app-app-1");
 	assert.equal(args[args.indexOf("--session") + 1], conversation, "the older conversation, not an empty one");
 });
 
-void test("an Owner whose conversation file is gone starts again on the first message", async () => {
+void test("a Manager whose conversation file is gone starts again on the first message", async () => {
 	const { mac, worktree, em } = epic();
-	const stopped = mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder: worktree, pane: "p5", state: "idle", session: join(mac.home, "gone.jsonl") });
+	const stopped = mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder: worktree, pane: "p5", state: "idle", session: join(mac.home, "gone.jsonl") });
 	await stopManager(stopped);
 
-	assert.equal(em().stdout, "eo-app-app-1\n");
-	const { args } = mac.started("eo-app-app-1");
+	assert.equal(em().stdout, "em-app-app-1\n");
+	const { args } = mac.started("em-app-app-1");
 	assert.equal(args.includes("--session"), false);
 	assert.match(args.at(-1) ?? "", /^\*Epic app-1: get to work\..*plan it/);
 });
 
-void test("an Owner whose conversation file is gone starts above its running Epic Manager, and the person's focus comes back", async () => {
+void test("a Manager that stopped while no Manager of its project runs gets a new space, on its conversation", async () => {
 	const { mac, worktree, em } = epic();
-	await stopManager(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder: worktree, pane: "p5", state: "idle", session: join(mac.home, "gone.jsonl") }));
-	mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder: worktree, pane: "p2", state: "working" });
-	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p7", workspace_id: "w3", tab_id: "t3", focused: true }] } }));
-
-	assert.equal(em().stdout, "eo-app-app-1\n");
-	assert.match(mac.log("herdr"), /^pane run split-pane [^]*^pane swap --source-pane p2 --target-pane split-pane$[^]*^workspace focus w3$/m);
-	assert.match(mac.started("eo-app-app-1").args.at(-1) ?? "", /^\*Epic app-1: get to work\./);
-});
-
-void test("an Owner that stopped while no Manager of its project runs gets a new space, on its conversation", async () => {
-	const { mac, worktree, em } = epic();
-	const conversation = join(mac.home, "the-owners.jsonl");
+	const conversation = join(mac.home, "the-managers.jsonl");
 	writeFileSync(conversation, "{}\n");
-	const stopped = mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder: worktree, pane: "p5", state: "idle", session: conversation });
+	const stopped = mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder: worktree, pane: "p5", state: "idle", session: conversation });
 	await stopManager(stopped);
 
-	assert.equal(em().stdout, "eo-app-app-1\n");
+	assert.equal(em().stdout, "em-app-app-1\n");
 	assert.deepEqual(mac.log("herdr").split("\n").filter((line) => line.startsWith("workspace create")), [`workspace create --cwd ${worktree} --label app --no-focus`], "the new space is named after the project, not the Epic");
 	assert.deepEqual(herdrMade(mac), [], "no tab or split was made");
 	assert.match(mac.log("herdr"), /^tab rename new-tab quiet drafts$/m, "its tab is named for the Epic");
-	const { args } = mac.started("eo-app-app-1");
+	const { args } = mac.started("em-app-app-1");
 	assert.equal(args[args.indexOf("--session") + 1], conversation);
 	assert.match(args.at(-1) ?? "", /^\*Epic app-1:.*bd show app-1.*newest comments.*act on what is new.*go on from where you stopped\./, "a message after its conversation file, telling it to read what is new on its Epic");
 	assert.doesNotMatch(args.at(-1) ?? "", /plan it/, "it is not told to plan the Epic again");
@@ -547,7 +464,7 @@ void test("when the resolver has landed its merge on the landing branch, em then
 	const opened = made.em();
 
 	assert.equal(opened.status, 0, opened.stderr);
-	assert.equal(opened.stdout, "eo-app-app-1\n");
+	assert.equal(opened.stdout, "em-app-app-1\n");
 	assert.equal(readFileSync(join(worktree, "clash.txt"), "utf8"), "base\ndevelop\n", "the Epic branch carries both sides as settled");
 	assert.equal(resolverStarts(mac).length, 1, "em started no further resolver once the merge had landed");
 });
@@ -565,9 +482,9 @@ void test("a worktree that stands is used as it stands, even when origin cannot 
 	assert.equal(readFileSync(join(worktree, "unfinished.txt"), "utf8"), "mine\n");
 	assert.equal(mac.log("herdr").split("\n").filter((line) => line.startsWith("workspace create")).length, 2, "one new space for each start: no other Manager of its project runs");
 	assert.deepEqual(herdrMade(mac), [], "no tab or split was made");
-	assert.match(mac.log("herdr"), new RegExp(`^workspace create --cwd ${worktree} --label app --no-focus$`, "m"), "its Owner is started again in a new space named after the project");
-	const { args } = mac.started("eo-app-app-1");
-	assert.equal(args[args.indexOf("--session") + 1], join(mac.home, "..", "stand-ins", "eo-app-app-1.jsonl"), "on its conversation");
+	assert.match(mac.log("herdr"), new RegExp(`^workspace create --cwd ${worktree} --label app --no-focus$`, "m"), "its Manager is started again in a new space named after the project");
+	const { args } = mac.started("em-app-app-1");
+	assert.equal(args[args.indexOf("--session") + 1], join(mac.home, "..", "stand-ins", "em-app-app-1.jsonl"), "on its conversation");
 });
 
 void test("an Epic goes on from the branch it has, and from current work once that branch has landed", () => {
@@ -582,20 +499,20 @@ void test("an Epic goes on from the branch it has, and from current work once th
 	assert.ok(labelsOf(landed.mac).includes("epic-branch:app-1-drafts-save-by-themselves-2"));
 });
 
-void test("a brought-back Owner that does not open its conversation is reported with the pane to look at", async () => {
+void test("a brought-back Manager that does not open its conversation is reported with the pane to look at", async () => {
 	const { mac, folder, worktree, em } = epic();
 	mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
 	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p9", workspace_id: "w2", tab_id: "t9" }] } }));
-	const conversation = join(mac.home, "the-owners.jsonl");
+	const conversation = join(mac.home, "the-managers.jsonl");
 	writeFileSync(conversation, "{}\n");
-	const stopped = mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder: worktree, pane: "p5", state: "idle", session: conversation });
+	const stopped = mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder: worktree, pane: "p5", state: "idle", session: conversation });
 	await stopManager(stopped);
 	rmSync(join(mac.home, "..", "stand-ins", "panes-run"));
 
 	const failed = em(["app-1"], { FACTORY_EM_START_SECONDS: "1" });
 
 	assert.equal(failed.status, 1);
-	assert.match(failed.stderr, /eo-app-app-1 was started in pane new-pane, but its session did not take its Notices within 1 seconds; look at that pane/);
+	assert.match(failed.stderr, /em-app-app-1 was started in pane new-pane, but its session did not take its Notices within 1 seconds; look at that pane/);
 	assert.doesNotMatch(failed.stderr, /could not be brought back/, "a Manager that was started is not said to have not been brought back");
 });
 
@@ -605,7 +522,7 @@ void test("a first start that runs but is not ready in time ends nonzero and nam
 	putProgram(join(dirname(mac.home), "bin", "pi"), "#!/bin/sh\nexec sleep 30\n");
 	const failed = em(["app-1"], { FACTORY_EM_START_SECONDS: "2" });
 	assert.equal(failed.status, 1);
-	assert.match(failed.stderr, /eo-app-app-1 was started in pane new-pane, but its session did not take its Notices within 2 seconds; look at that pane/);
+	assert.match(failed.stderr, /em-app-app-1 was started in pane new-pane, but its session did not take its Notices within 2 seconds; look at that pane/);
 	assert.doesNotMatch(mac.log("herdr"), /workspace close/, "a Manager that runs keeps its space");
 });
 
@@ -613,10 +530,10 @@ void test("a first start while no Manager of its project runs gets a new space, 
 	const { mac, worktree, em } = epic();
 	const opened = em();
 	assert.equal(opened.status, 0, opened.stderr);
-	assert.equal(opened.stdout, "eo-app-app-1\n");
+	assert.equal(opened.stdout, "em-app-app-1\n");
 	assert.deepEqual(mac.log("herdr").split("\n").filter((line) => line.startsWith("workspace create")), [`workspace create --cwd ${worktree} --label app --no-focus`], "the new space is named after the project, not the Epic");
 	assert.match(mac.log("herdr"), /^tab rename new-tab quiet drafts$/m, "its tab is named for the Epic");
-	assert.match(mac.started("eo-app-app-1").args.at(-1) ?? "", /^\*Epic app-1: get to work\..*plan it/);
+	assert.match(mac.started("em-app-app-1").args.at(-1) ?? "", /^\*Epic app-1: get to work\..*plan it/);
 });
 
 void test("a first start whose Manager never runs ends nonzero saying the Manager could not be started, and its space is closed again", () => {
@@ -625,16 +542,16 @@ void test("a first start whose Manager never runs ends nonzero saying the Manage
 	rmSync(join(mac.home, "..", "stand-ins", "panes-run"));
 	const failed = em(["app-1"], { FACTORY_EM_START_SECONDS: "1" });
 	assert.equal(failed.status, 1);
-	assert.match(failed.stderr, /em: eo-app-app-1 could not be started: its session did not take its Notices within 1 seconds, so the space made for it was closed again/);
+	assert.match(failed.stderr, /em: em-app-app-1 could not be started: its session did not take its Notices within 1 seconds, so the space made for it was closed again/);
 	assert.equal(failed.stdout, "");
 	assert.match(mac.log("herdr"), /^workspace close w-new$/m);
 });
 
-void test("tell-pm while em's first start of an Owner is typed and not yet recorded types no second start", async () => {
+void test("tell-pm while em's first start of a Manager is typed and not yet recorded types no second start", async () => {
 	const { mac, folder } = epic();
 	mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
 	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p9", workspace_id: "w2", tab_id: "t9" }] } }));
-	await stopManager(mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder, pane: "p5", state: "idle", session: join(mac.home, "gone.jsonl") }));
+	await stopManager(mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p5", state: "idle", session: join(mac.home, "gone.jsonl") }));
 	rmSync(join(mac.home, "..", "stand-ins", "panes-run"));
 	const child = spawn(join(root, "project-manager/em"), ["app-1"], { cwd: folder, env: { ...mac.env, HERDR_ENV: "1", HERDR_PANE_ID: "p0", HERDR_WORKSPACE_ID: "w1", FACTORY_EM_START_SECONDS: "3" } });
 	const exited = new Promise<number | null>((resolve) => {child.once("exit", (code) => resolve(code));});
@@ -645,7 +562,7 @@ void test("tell-pm while em's first start of an Owner is typed and not yet recor
 	assert.ok(mac.log("herdr").includes("pane run"), "em typed its first start");
 	const told = mac.run("tell-pm", ["app-1", "while it starts"], { cwd: folder });
 	assert.equal(told.status, 0, told.stderr);
-	assert.match(told.stdout, /eo-app-app-1 is being started/, "the line finds the first start under way");
+	assert.match(told.stdout, /em-app-app-1 is being started/, "the line finds the first start under way");
 	assert.equal(await exited, 1, "em ends nonzero: its Manager never took its Notices");
 	assert.equal(mac.log("herdr").split("\n").filter((line) => line.startsWith("pane run ")).length, 1, "one start typed");
 });
@@ -655,4 +572,65 @@ void test("inside a Run em opens nothing in the person's own herdr", () => {
 	const refused = made.em(["app-1"], { WORKFLOW_ID: "run-1", ARTIFACTS_DIR: "/tmp/run-1" });
 	assert.notEqual(refused.status, 0);
 	nothingMade(made);
+});
+
+void test("an Epic whose retired agent's record was set aside at the install, though newer, comes back under em on the planning agent's conversation, never the retired one's", async () => {
+	// Install sets every em record aside before anything takes the new name (judged by
+	// the install test); the records here are as it leaves them, the set-aside one newer.
+	const { mac, folder, worktree, em } = epic();
+	mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
+	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p9", workspace_id: "w2", tab_id: "t9" }] } }));
+	const planning = join(mac.home, "planning.jsonl");
+	const retired = join(mac.home, "retired.jsonl");
+	writeFileSync(planning, "{}\n");
+	writeFileSync(retired, "{}\n");
+	// Both former agents of this Epic left records, the retired one's the newer.
+	const planned = mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder: worktree, pane: "p5", state: "idle", session: planning });
+	await stopManager(planned);
+	const stoppedRetired = mac.manager("retired-em-app-app-1", { role: "retired-em", epic: "app-1", branch: "work", folder: worktree, pane: "p6", state: "idle", session: retired });
+	await stopManager(stoppedRetired);
+
+	const back = em();
+
+	assert.equal(back.stdout, "em-app-app-1\n", back.stderr);
+	const { args, env } = mac.started("em-app-app-1");
+	assert.equal(args[args.indexOf("--session") + 1], planning, "the planning agent's conversation, though the retired agent's set-aside record is newer");
+	assert.equal(env.FACTORY_EM_EPIC, "app-1", "the Epic is named in the renamed environment");
+	assert.equal(env.FACTORY_EO_EPIC, undefined, "and not in the old one");
+	assert.equal(args[args.indexOf("--model") + 1], "chain/em", "on the renamed role's Chain");
+	const recorded = mac.record("SELECT role FROM managers WHERE label = 'em-app-app-1' ORDER BY started_at");
+	assert.equal(recorded.at(-1)?.role, "em", "recorded under its new label and role");
+});
+
+void test("an Epic whose renamed agent has opened once and closed still comes back on the planning conversation", async () => {
+	const { mac, folder, worktree, em } = epic();
+	mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
+	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p9", workspace_id: "w2", tab_id: "t9" }] } }));
+	const planning = join(mac.home, "planning.jsonl");
+	const retired = join(mac.home, "retired.jsonl");
+	writeFileSync(planning, "{}\n");
+	writeFileSync(retired, "{}\n");
+	const planned = mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder: worktree, pane: "p5", state: "idle", session: planning });
+	await stopManager(planned);
+	const stoppedRetired = mac.manager("retired-em-app-app-1", { role: "retired-em", epic: "app-1", branch: "work", folder: worktree, pane: "p6", state: "idle", session: retired });
+	await stopManager(stoppedRetired);
+	// The renamed agent was opened once, on the planning conversation, and closed: its own
+	// em record is now the newest of the three.
+	const renamed = mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder: worktree, pane: "p7", state: "idle", session: planning });
+	await stopManager(renamed);
+
+	assert.equal(em().stdout, "em-app-app-1\n");
+	const { args } = mac.started("em-app-app-1");
+	assert.equal(args[args.indexOf("--session") + 1], planning, "still the planning conversation, not the retired agent's");
+});
+
+void test("an agent still running under its old eo label is jumped to, and no second pane is opened under em", () => {
+	const { mac, worktree, em } = epic();
+	mac.manager("eo-app-app-1", { role: "eo", epic: "app-1", branch: "work", folder: worktree, pane: "p5", state: "idle", session: join(mac.home, "planning.jsonl") });
+
+	const opened = em(["app-1"], { FACTORY_EO_EPIC: "app-1", FACTORY_PM_AGENT: "eo-app-app-1", HERDR_PANE_ID: "new-pane" });
+
+	assert.equal(opened.stdout, "eo-app-app-1\n", opened.stderr);
+	assert.equal(mac.log("herdr").split("\n").filter((line) => line.startsWith("pane run ")).length, 0, "no start was typed for a second pane");
+	assert.deepEqual(herdrMade(mac), [], "no tab or space was made");
 });
