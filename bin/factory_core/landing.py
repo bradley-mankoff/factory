@@ -108,24 +108,54 @@ def require_landing_approved(repo, bead):
     sys.exit(f"factory: {bead}'s landing Ask could not be read, so nothing was landed.")
 
 
+def _protected_target_answer(*args):
+    """(yes, warning, reason) for one bin/protected-target ask, under one time limit.
+
+    yes is True or False where it answered, with warning holding any settings warning
+    bin/protected-target put on stderr beside its answer ("" where it said none), and
+    None where it could not — no answer within the limit included — with reason then
+    saying why."""
+    try:
+        done = run_bounded([os.path.join(BIN, "protected-target"), *args], default_timeout=30)
+    except OSError as failure:
+        return None, "", str(failure)
+    if done is None:
+        return None, "", "bin/protected-target did not answer within 30 seconds"
+    if done.returncode == 0:
+        return True, done.stderr.strip(), ""
+    if done.returncode == 1:
+        return False, done.stderr.strip(), ""
+    return None, "", done.stderr.strip()
+
+
 def protected_for(project, branch):
     """Whether the Profile's PROTECTED_TARGETS protects branch for project: (protected, reason).
 
     protected is True or False when bin/protected-target, the one owner of that rule, could
     read the Profile, and None when it could not, with reason saying why. Callers make
-    their own one sentence of it, so land and develop share the rule, not the words.
+    their own one sentence of it, so land and develop share the rule, not the words. A
+    settings warning beside an answer is not handed back here: callers proceed on the
+    answer, as landings have, on a last good value or the default.
     """
-    try:
-        done = subprocess.run(
-            [os.path.join(BIN, "protected-target"), project, branch], capture_output=True, text=True
-        )
-    except OSError as failure:
-        return None, str(failure)
-    if done.returncode == 0:
-        return True, ""
-    if done.returncode == 1:
-        return False, ""
-    return None, done.stderr.strip()
+    protected, _warning, reason = _protected_target_answer(project, branch)
+    return protected, reason
+
+
+def named_in_protected_targets(project):
+    """Whether the Profile's PROTECTED_TARGETS names project at all: (named, reason).
+
+    named is True or False when bin/protected-target --named, the one owner of that rule,
+    could read the Profile, and None when it could not, with reason saying why: a bare
+    entry names its repo, as does one naming branches it protects, and a repo with no
+    entry is not named. An answer carrying a settings warning counts as could not be
+    read here — the value beside a warning is a last good one or a default, never
+    taken as the answer, so a caller names its project as skipped instead of acting
+    on it in silence. Callers make their own one sentence of it, as protected_for.
+    """
+    named, warning, reason = _protected_target_answer("--named", project)
+    if warning:
+        return None, warning
+    return named, reason
 
 
 def require_target_not_protected(repo, onto):

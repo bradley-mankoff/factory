@@ -9,11 +9,17 @@ It reads every project on this Mac's list once, in one run, so all of a day's qu
 together. A project is left alone without a word, and without the Notice about a clash told
 below, where it has no develop branch, its landing branch is not develop, the Profile protects
 its main or develop, its root Bead is paused or retired, or its priority is below this Mac's
-priority floor.
+priority floor. It is left alone the same way where it lands by squash and the Profile does not
+name it in PROTECTED_TARGETS, because the squash landing refuses a repo it does not name, so a
+yes could not be carried out there and nothing can land on its develop either; and where origin
+no longer has a develop branch, asked of origin directly below.
 
-What is new is judged by files, never by commits. The program fetches origin, then writes
-the tree moving develop onto main would leave with `git merge-tree --write-tree` on the two
-origin branches, the same join a promotion makes. Only when that tree differs from main's
+What is new is judged by files, never by commits. The program fetches origin, then asks origin
+directly (`git ls-remote`) whether develop stands there: the fetch does not prune, so a develop
+deleted on origin would otherwise still stand in this clone's old copy, and that copy is left
+standing because the report on finished worktrees reads it. It then writes the tree moving
+develop onto main would leave with `git merge-tree --write-tree` on the two origin branches,
+the same join a promotion makes. Only when that tree differs from main's
 tree would main's files change, so branches that went apart long ago ask nothing while
 their files already match. Where the branches clash a yes could not be carried out, so
 the person is not asked either: the project's Manager gets one Notice naming the files
@@ -54,9 +60,14 @@ left unread, is named on standard error with its project, and the question stand
 same; a clash whose message could not be left is not kept as told, so the next morning
 tries again, as before.
 
-A project whose Beads, git or bin/protected-target cannot be read is named in this
-program's output as skipped and stops no other project. factory_core.live.fetch_origin fetches
-under a time limit and never prompts, so an origin that hangs names its project as skipped and
+A project whose Beads, landing, the Profile (bin/protected-target) or origin cannot be read is
+named in this program's output as skipped and stops no other project: the landing is the one
+in force for the project, its own choice where it names one and this Mac's otherwise, read
+through factory_core.settings. A warning in that reading — either file unreadable or mistyped
+— counts as the landing not read, and so does a settings warning beside bin/protected-target's
+answer about naming: the last good value or default beside either warning is not taken as an
+answer. factory_core.live.fetch_origin fetches under a time limit and
+never prompts, so an origin that hangs names its project as skipped and
 holds up no project after it. FACTORY_PROMOTION_DATE (YYYY-MM-DD HH:MM) sets the morning a run
 stands under and exists only for tests; without it the run stands under the real local time.
 """
@@ -67,15 +78,16 @@ from datetime import datetime
 
 from factory_core.asks import LANDING, ask, ask_and_its_answer, open_ask_beads, unacted_answers
 from factory_core.epics import epics_carried
-from factory_core.landing import protected_for
-from factory_core.live import fetch_origin
+from factory_core.landing import named_in_protected_targets, protected_for
+from factory_core.live import FETCH_TIMEOUT_SECONDS, fetch_origin, origin_read_env
 from factory_core.managers import label_for, leave_line
 from factory_core.place import FACTORY_ROOT, file_value
 from factory_core.projects import (
     listed_repos, main_checkout, named_landing_branch, priority_floor, project_name,
     project_roadmap, repo_groups,
 )
-from factory_core.reads import bd_json, git_at, object_id
+from factory_core.reads import bd_json, git_at, object_id, run_bounded
+from factory_core import settings
 
 # What this program keeps for each project, keyed by its main checkout: "tree", develop's
 # tree when it last asked, and "clash", the main and develop tips it last left a Notice for.
@@ -132,6 +144,24 @@ def try_join(repo, main_tip, develop_tip):
     if status != 0 or not lines:
         return None, None, "git could not be read while comparing develop with main"
     return lines[0].strip(), None, None
+
+
+def origin_has_develop(main):
+    """Whether origin itself answers that develop stands there: True or False, or None
+    where origin could not be read, no answer within FETCH_TIMEOUT_SECONDS included —
+    never read as no develop. Runs under origin_read_env, so nothing can prompt."""
+    try:
+        done = run_bounded(
+            ["git", "-C", main, "ls-remote", "origin", "refs/heads/develop"],
+            cwd=main,
+            default_timeout=FETCH_TIMEOUT_SECONDS,
+            env=origin_read_env(main),
+        )
+    except OSError:
+        return None
+    if done is None or done.returncode != 0:
+        return None
+    return bool(done.stdout.strip())
 
 
 def a_question_waits(main, root_id):
@@ -336,13 +366,42 @@ def one_project(main, floor, stamp, held, pending):
             return
         if protected:
             return
+    # Before the fetch, as the protected check above is, so a project that can never
+    # be asked is neither fetched nor named as skipped where its origin cannot be
+    # reached.
+    try:
+        landing, warning = settings.value_here_with_warning("LANDING", main)
+    except settings.Refused as failure:
+        skipped(project, f"its landing could not be read: {failure}")
+        return
+    if warning:
+        skipped(project, f"its landing could not be read: {warning.splitlines()[0]}")
+        return
+    if landing not in ("pull-request", "squash"):
+        skipped(project, f"its landing could not be read: '{landing}' is neither pull-request nor squash")
+        return
+    if landing == "squash":
+        named, reason = named_in_protected_targets(project)
+        if named is None:
+            skipped(project, f"could not check whether the Profile names it in PROTECTED_TARGETS: {reason}")
+            return
+        if not named:
+            return
     root_id = str(entry["bead"])
     if not fetch_origin(main):
         skipped(project, "origin could not be read, so its branches could not be compared")
         return
-    # A project that names no landing branch lands on develop where origin has one.
+    has_develop = origin_has_develop(main)
+    if has_develop is None:
+        skipped(project, "origin could not be read, so whether develop stands there could not be checked")
+        return
+    if not has_develop:
+        return
+    # A project that names no landing branch lands on develop where origin has one;
+    # the fetch has just brought that branch's copy up to date.
     develop_tip = object_id(main, "refs/remotes/origin/develop")
     if not develop_tip:
+        skipped(project, "origin has develop, but this clone holds no copy of it after fetching, so develop and main could not be compared")
         return
     main_tip = object_id(main, "refs/remotes/origin/main")
     if not main_tip:
