@@ -11,6 +11,7 @@ import { networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { PROFILE_ENDING_DEMOS_LINK, factoryHome, promised, root } from "./fixtures/factory-home.ts";
+import { putProgram } from "./fixtures/copy-template.ts";
 import type { ArchonRun, Bead, Home } from "./fixtures/factory-home.ts";
 import { asksOf, pause, servePage } from "./fixtures/page-server.ts";
 import type { Ask, PageData, PageServer, Run, RunsData } from "./fixtures/page-server.ts";
@@ -2406,4 +2407,75 @@ void test("on the main page red means something waits: the number and a waiting 
 	assert.ok(ruleOf(/\.snapshot-meter-fill\.snapshot-color-red[^{}]*\{([^}]*)\}/).includes("background-color: var(--failed)"), "the Usage page's own red meter is unchanged");
 	assert.ok(ruleOf(/\.snapshot-meter-fill\.snapshot-color-yellow[^{}]*\{([^}]*)\}/).includes("background-color: var(--caution)"), "and so is its yellow meter, on the line this change also touched");
 	assert.ok(ruleOf(/\.snapshot-meter-fill\.snapshot-color-orange[^{}]*\{([^}]*)\}/).includes("background-color: var(--orange)"), "and so is its orange meter");
+});
+
+/** A rewriter stand-in that prefixes each part and drops a demo's `.html` path from what it hands back, as a rewording that lost the link would. */
+const demoDroppingRewriter = [
+	"#!/usr/bin/env -S python3 -E -S",
+	"import json, re, sys",
+	"request = json.load(sys.stdin)",
+	String.raw`parts = {name: ('Plain words: ' + re.sub(r"/[^\s\"']+\.html", 'the demo', text) if text else text) for name, text in (request.get('parts') or {}).items()}`,
+	"print(json.dumps({'parts': parts, 'reason': '', 'tokens': {'input': 17, 'output': 9}, 'model': 'the stand-in model'}))",
+].join("\n") + "\n";
+
+/** The stand-in rewriter standing on this Mac's PATH, under the real name. */
+const installStandInRewriter = (mac: Home): void => {
+	putProgram(
+		join(dirname(mac.home), "bin", "plain-voice-reword"),
+		readFileSync(join(root, "tests", "fixtures", "stand-in-plain-voice-reword.py"), "utf8"),
+	);
+};
+
+void test("on on, the page's server gives his version with the original beside it, and a demo named only in the original still stands", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [task("alpha-1"), task("alpha-2"), task("alpha-3"), task("alpha-4")] });
+	const demos = join(mac.factory, "demos");
+	mkdirSync(demos, { recursive: true });
+	writeFileSync(join(demos, "land.html"), "<html>slides</html>");
+	putProgram(join(dirname(mac.home), "bin", "plain-voice-reword"), demoDroppingRewriter);
+	mac.profile("PLAIN_WORDS=on\n");
+	ask(mac, folder, "alpha-1", "decision", "Which folder should stand?");
+	askRound(mac, folder, "alpha-2");
+	ask(mac, folder, "alpha-3", "landing", `Land it? See ${join(demos, "land.html")}`);
+	ask(mac, folder, "alpha-4", "gate", "Does the demo look right?");
+	mac.runs([run("gate-plain", "alpha", { status: "paused", user_message: "pm-alpha · alpha-4", working_path: folder, question: "Does the demo look right?" })]);
+
+	const page = await servePage(mac);
+	const data = await page.data();
+
+	const plain = askOn(data, "alpha", "alpha-1");
+	assert.deepEqual([plain?.question, plain?.original, plain?.original_round, plain?.not_reworded], ["Plain words: Which folder should stand?", "Which folder should stand?", undefined, undefined], "the plain question stands in his version with the original beside it");
+
+	const round = askOn(data, "alpha", "alpha-2");
+	assert.deepEqual(round?.original_round, { heading: pageRound.heading, questions: pageRound.questions.map((one) => ({ text: "", ...one })) }, "the round's original parts stand beside his version");
+	assert.deepEqual(round?.round?.questions.map((one) => one.title), pageRound.questions.map((one) => `Plain words: ${one.title}`), "each card stands in his version, keeping its place");
+	assert.match(round?.question ?? "", /^Plain words: Round 2/, "the round's readable question is his version");
+
+	const landing = askOn(data, "alpha", "alpha-3");
+	assert.doesNotMatch(landing?.question ?? "", /land\.html/, "his version no longer carries the demo's path");
+	assert.deepEqual([landing?.slideshow, landing?.slideshow_gone], ["demos/land.html", false], "the demo is found from the original, where the question named it");
+
+	const gate = askOn(data, "alpha", "alpha-4");
+	assert.deepEqual([gate?.kind, gate?.question, gate?.original], ["gate", "Plain words: Does the demo look right?", "Does the demo look right?"], "a Human gate's question stands in his version with the original beside it");
+});
+
+void test("a question still waiting when PLAIN_WORDS is turned on gets his version on the page with no restart of its server", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [task("alpha-1")] });
+	ask(mac, folder, "alpha-1", "decision", "Waiting before the switch?");
+
+	const page = await servePage(mac);
+	const before = askOn(await page.data(), "alpha", "alpha-1");
+	assert.deepEqual([before?.question, before?.original], ["Waiting before the switch?", undefined], "off shows the question as written, with no original field");
+
+	installStandInRewriter(mac);
+	mac.profile("PLAIN_WORDS=on\n");
+
+	const shown = await page.until("his version of the waiting question, with no server restart", (data) => {
+		const found = askOn(data, "alpha", "alpha-1");
+
+		return found?.question.startsWith("Plain words:") ? found : false;
+	});
+
+	assert.deepEqual([shown.question, shown.original, shown.not_reworded], ["Plain words: Waiting before the switch?", "Waiting before the switch?", undefined], "the same server now shows his version, with the original beside it");
 });

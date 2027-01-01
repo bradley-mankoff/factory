@@ -128,6 +128,29 @@ function makeButton(text, onclick, label) {
   return button;
 }
 
+// One button named "Original", beside a reworded question or one card of a round, that
+// opens what was written and closes it again on the next tap: the one way every page
+// shows the original behind his version. `content` is the original, already drawn by the
+// caller in the shape that screen draws a question in; it starts hidden, so only his
+// version stands until he taps.
+function originalToggle(content) {
+  const wrap = makeElement('div', 'original-toggle');
+  const panel = makeElement('div', 'original-text');
+  panel.hidden = true;
+  panel.append(content);
+
+  const button = makeButton('Original', () => {
+    panel.hidden = !panel.hidden;
+    button.setAttribute('aria-expanded', panel.hidden ? 'false' : 'true');
+  }, 'Show the original wording');
+
+  button.setAttribute('aria-expanded', 'false');
+  wrap.append(button);
+  wrap.append(panel);
+
+  return wrap;
+}
+
 // What an agent runs on, as the words a screen already puts them in carry them: a link to
 // that agent's role on the Chains page (`chainsHref` is that page's address from the screen
 // drawing it, with its `#` — `chains/#` from the main page, `../chains/#` from the Runs

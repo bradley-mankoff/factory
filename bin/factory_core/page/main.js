@@ -1002,8 +1002,11 @@ function markdownPart(markdown) {
 // not see that a Yes was given to another question. The heading, each title, text
 // and recommended answer go through markdownHtml, the page's one Markdown
 // renderer, so the round reads as written instead of showing its asterisks
-// and backticks literally.
-function grillingRoundView(entry, round, sameAsk) {
+// and backticks literally. Under PLAIN_WORDS=on the parts are his version and
+// `originalRound` holds what was written: a card whose original differs carries the
+// one Original button (shared.js) opening its written parts, and a round with no
+// version kept carries the Not reworded mark instead.
+function grillingRoundView(entry, round, sameAsk, originalRound, notReworded) {
   const previous = new Map();
 
   for (const card of (entry.grilling ? entry.grilling.cards : [])) {
@@ -1019,6 +1022,17 @@ function grillingRoundView(entry, round, sameAsk) {
     container.append(heading);
   }
 
+  if (originalRound && originalRound.heading && originalRound.heading !== round.heading) {
+    container.append(originalToggle(markdownPart(originalRound.heading)));
+  }
+
+  if (notReworded) {
+    const mark = document.createElement('p');
+    mark.className = 'not-reworded';
+    mark.textContent = 'Not reworded';
+    container.append(mark);
+  }
+
   const cards = [];
   const buttons = [];
 
@@ -1030,6 +1044,18 @@ function grillingRoundView(entry, round, sameAsk) {
     if (question.text) { cardElement.append(markdownPart(question.text)); }
 
     cardElement.append(markdownPart('\u27a1\uFE0F ' + question.recommended));
+    const original = originalRound ? originalRound.questions.find((one) => one.number === question.number) : null;
+
+    if (original && (original.title !== question.title || original.text !== question.text || original.recommended !== question.recommended)) {
+      const written = document.createElement('div');
+      written.append(markdownPart('**Q' + original.number + '** - **' + original.title + '**'));
+
+      if (original.text) { written.append(markdownPart(original.text)); }
+
+      written.append(markdownPart('\u27a1\uFE0F ' + original.recommended));
+      cardElement.append(originalToggle(written));
+    }
+
     const kept = previous.get(question.number);
     const card = { number: question.number, accepted: Boolean(kept && sameAsk && kept.accepted), typed: null, pictures: [] };
     const controls = document.createElement('div');
@@ -1281,7 +1307,7 @@ function askContextView(ask) {
 // its parts, the plain question otherwise — put before its message, keeping
 // for a plain Ask the words already typed into its box.
 function askBodySignature(ask) {
-  return (ask.id || '') + '\0' + (ask.kind || '') + '\0' + ask.question + '\0' + JSON.stringify(ask.round || null) + '\0' + (ask.spec || '') + '\0' + JSON.stringify(ask.closed_beads || []) + '\0' + (ask.change || '') + '\0' + (ask.change_branch || '') + '\0' + (ask.landing_context_unread ? 'unread' : '');
+  return (ask.id || '') + '\0' + (ask.kind || '') + '\0' + ask.question + '\0' + JSON.stringify(ask.round || null) + '\0' + (ask.original || '') + '\0' + JSON.stringify(ask.original_round || null) + '\0' + (ask.not_reworded ? 'not-reworded' : '') + '\0' + (ask.spec || '') + '\0' + JSON.stringify(ask.closed_beads || []) + '\0' + (ask.change || '') + '\0' + (ask.change_branch || '') + '\0' + (ask.landing_context_unread ? 'unread' : '');
 }
 
 function showAskBody(entry, ask) {
@@ -1297,7 +1323,7 @@ function showAskBody(entry, ask) {
   const round = ask.kind === 'grilling' ? ask.round : null;
 
   if (round) {
-    const view = grillingRoundView(entry, round, entry.shownId === ask.id);
+    const view = grillingRoundView(entry, round, entry.shownId === ask.id, ask.original_round || null, Boolean(ask.not_reworded));
     entry.grilling = view;
     entry.buttons = view.buttons;
     // The plain box is gone with the plain body, so no stale typed words of
@@ -1310,6 +1336,24 @@ function showAskBody(entry, ask) {
     entry.grilling = null;
     const question = document.createElement('p');
     question.textContent = ask.question;
+    // His version stands first; where it is the original itself the Not reworded mark says
+    // so, and where it differs the one Original button opens what was written.
+    const shownQuestion = document.createElement('div');
+    shownQuestion.append(question);
+
+    if (ask.not_reworded) {
+      const mark = document.createElement('p');
+      mark.className = 'not-reworded';
+      mark.textContent = 'Not reworded';
+      shownQuestion.append(mark);
+    }
+
+    if (ask.original && ask.original !== ask.question) {
+      const original = document.createElement('p');
+      original.textContent = ask.original;
+      shownQuestion.append(originalToggle(original));
+    }
+
     const controls = document.createElement('div');
     // A gate takes Yes, or what to change: words typed beside it always send it back.
     const isGate = ask.kind === 'gate';
@@ -1347,7 +1391,7 @@ function showAskBody(entry, ask) {
     controls.append(typed);
     controls.append(picker.container);
     controls.append(send);
-    entry.block.insertBefore(question, entry.demoBox || entry.message);
+    entry.block.insertBefore(shownQuestion, entry.demoBox || entry.message);
     // The kind's context stands under the question, ahead of the demo and
     // the answer controls alike, so what the person is judging is read first.
     const context = askContextView(ask);
@@ -1356,7 +1400,7 @@ function showAskBody(entry, ask) {
 
     entry.context = context;
     entry.block.insertBefore(controls, entry.message);
-    entry.question = question;
+    entry.question = shownQuestion;
     entry.controls = controls;
     entry.typed = typed;
     entry.buttons = [yes, send];

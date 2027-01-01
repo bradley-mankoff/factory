@@ -30,6 +30,36 @@ const installRewriter = (mac: Home): void => {
 	);
 };
 
+/** A rewriter stand-in that records what it was given, then takes `seconds` to answer, prefixing each part as the stand-in does. */
+const slowAnsweringRewriter = (seconds: number): string =>
+	[
+		"#!/usr/bin/env -S python3 -E -S",
+		"import json, os, sys, time",
+		"request = json.load(sys.stdin)",
+		"stand = os.environ.get('STAND_INS', '')",
+		"if stand:",
+		"    with open(os.path.join(stand, 'plain-received.jsonl'), 'a', encoding='utf8') as received:",
+		String.raw`        received.write(json.dumps({**request, 'pi': None, 'agent_dir': None}) + '\n')`,
+		`time.sleep(${seconds})`,
+		"parts = {name: f'Plain words: {text}' if text else text for name, text in (request.get('parts') or {}).items()}",
+		"print(json.dumps({'parts': parts, 'reason': '', 'tokens': {'input': 17, 'output': 9}, 'model': 'the stand-in model'}))",
+	].join("\n") + "\n";
+
+/** A rewriter stand-in whose answer carries a lone surrogate in a part, as the real program passes one through from a model's reply. */
+const surrogateRewriter = [
+	"#!/usr/bin/env -S python3 -E -S",
+	"import json, sys",
+	"request = json.load(sys.stdin)",
+	String.raw`sys.stdout.buffer.write(b'{"parts": {"question": "bad \ud83d here"}, "reason": "", "tokens": null, "model": "the stand-in model"}\n')`,
+].join("\n") + "\n";
+
+/** A rewriter stand-in whose answer is not valid UTF-8 at all. */
+const invalidUtf8Rewriter = [
+	"#!/usr/bin/env -S python3 -E -S",
+	"import sys",
+	String.raw`sys.stdout.buffer.write(b'\xff\xfe not an answer\n')`,
+].join("\n") + "\n";
+
 /** What the stand-in rewriter was given, one request per line it recorded, with the pi its PATH resolved and the agent folder it ran under. */
 const received = (mac: Home): Array<{ parts: Record<string, string>; background: string; keep: Array<string>; pi: string | null; agent_dir: string | null }> => {
 	const file = join(dirname(mac.home), "stand-ins", "plain-received.jsonl");
@@ -52,6 +82,8 @@ const project = (mac: Home, epicDescription?: string) => {
 			{ id: "app-1", title: "first", parent: "app-epic", description: "CHILD BEAD DESCRIPTION words." },
 			{ id: "app-2", title: "second", parent: "app-epic", description: "CHILD BEAD DESCRIPTION words." },
 			{ id: "app-3", title: "third", parent: "app-epic", description: "CHILD BEAD DESCRIPTION words." },
+			{ id: "app-4", title: "fourth", parent: "app-epic", description: "CHILD BEAD DESCRIPTION words." },
+			{ id: "app-5", title: "fifth", parent: "app-epic", description: "CHILD BEAD DESCRIPTION words." },
 		],
 	});
 
@@ -1337,6 +1369,319 @@ const setBeadDescription = (folder: string, bead: string, description: string): 
 	const beads = promised<Array<{ id: string; description?: string }>>(readFileSync(store, "utf8"));
 	writeFileSync(store, JSON.stringify(beads.map((one) => one.id === bead ? { ...one, description } : one)));
 };
+
+/** One Ask as `factory asks --json` lists it on and off, for the fields plain words adds. */
+type ShownAsk = {
+	bead: string;
+	kind: string;
+	status: string;
+	question: string;
+	original?: string;
+	round?: { heading: string; questions: Array<{ number: number; title: string; text: string; recommended: string }> };
+	original_round?: { heading: string; questions: Array<{ number: number; title: string; text: string; recommended: string }> };
+	not_reworded?: boolean;
+};
+
+/** `factory asks --project <folder> --json`, as a screen reads it. */
+const asksJson = (mac: Home, folder: string): Array<ShownAsk> =>
+	promised<Array<ShownAsk>>(mac.run("factory", ["asks", "--project", folder, "--json"], { cwd: folder }).stdout);
+
+/** Runs one command timed, asserting it succeeded, and gives how many milliseconds it took. */
+const timedRun = (run: () => { status: number | null; stderr: string }): number => {
+	const started = Date.now();
+	const done = run();
+	assert.equal(done.status, 0, done.stderr);
+
+	return Date.now() - started;
+};
+
+/** One Bead's Ask in that JSON list. */
+const shownAsk = (mac: Home, folder: string, bead: string): ShownAsk => {
+	const found = asksJson(mac, folder).find((one) => one.bead === bead);
+	assert.ok(found, `${bead} is listed`);
+
+	return found;
+};
+
+void test("on on, factory asks JSON gives the reworded question and round with the original beside them, and the text form and the Bead's comment are byte for byte what off shows", async () => {
+	const round = {
+		heading: "Round 2",
+		questions: [
+			{ number: 4, title: "Folder name", text: "Which folder name?", recommended: "Call it Archive." },
+			{ number: 5, title: "Colour", text: "", recommended: "Blue." },
+		],
+	};
+
+	const scenario = async (on: boolean) => {
+		const mac = factoryHome();
+		const folder = project(mac);
+		installRewriter(mac);
+
+		if (on) {
+			mac.profile("PLAIN_WORDS=on\n");
+		}
+
+		const askedRound = mac.run("factory", ["ask", "app-1", "grilling", "--round"], { cwd: folder, input: JSON.stringify(round) });
+		assert.equal(askedRound.status, 0, askedRound.stderr);
+		const askedPlain = mac.run("factory", ["ask", "app-2", "decision", "Which folder name should stand?"], { cwd: folder });
+		assert.equal(askedPlain.status, 0, askedPlain.stderr);
+
+		return {
+			commentRound: asideAskedMinute(askComment(mac, "app-1")),
+			commentPlain: asideAskedMinute(askComment(mac, "app-2")),
+			text: asideAskedMinute(mac.run("factory", ["asks", "--project", folder], { cwd: folder }).stdout),
+			json: asksJson(mac, folder),
+		};
+	};
+
+	const off = await scenario(false);
+	const on = await scenario(true);
+
+	assert.equal(on.commentRound, off.commentRound, "the round's Bead comment is byte for byte what off wrote");
+	assert.equal(on.commentPlain, off.commentPlain, "the plain question's Bead comment is byte for byte what off wrote");
+	assert.equal(on.text, off.text, "the text form agents read is byte for byte what off shows");
+
+	const offRound = off.json.find((one) => one.bead === "app-1");
+	const onRound = on.json.find((one) => one.bead === "app-1");
+	assert.ok(offRound && onRound, "both listings carry the round");
+	assert.equal(onRound.original, offRound.question, "the round's original field is the written readable question");
+	assert.deepEqual(onRound.original_round, offRound.round, "the round's original_round is the written parts");
+	assert.equal(onRound.question.startsWith("Plain words: Round 2"), true, "the round's question in JSON is his version");
+	assert.deepEqual(onRound.round?.questions.map((one) => one.title), ["Plain words: Folder name", "Plain words: Colour"], "each card's title in JSON is his version, keeping its place");
+	assert.deepEqual(onRound.round?.questions.map((one) => one.number), [4, 5], "the cards keep their numbers");
+	assert.equal(onRound.not_reworded, undefined, "a reworded round carries no Not reworded mark");
+
+	const offPlain = off.json.find((one) => one.bead === "app-2");
+	const onPlain = on.json.find((one) => one.bead === "app-2");
+	assert.ok(offPlain && onPlain, "both listings carry the plain question");
+	assert.equal(onPlain.question, "Plain words: Which folder name should stand?", "the question in JSON is his version");
+	assert.equal(onPlain.original, "Which folder name should stand?", "the original field is what was written");
+	assert.equal(onPlain.original_round, undefined, "a plain question carries no original_round");
+	assert.equal(offPlain.original, undefined, "off carries no original field");
+	assert.equal(offPlain.question, "Which folder name should stand?", "off shows the question as written");
+});
+
+void test("on on, an absent, slow, refusing or empty rewriter ends with the original shown and marked Not reworded, and the question recorded", async () => {
+	for (const ending of ["absent", "slow", "refused", "empty"] as const) {
+		const mac = factoryHome();
+		const folder = project(mac);
+
+		if (ending !== "absent") {
+			installRewriter(mac);
+		}
+
+		if (ending === "slow") {
+			mac.stand("plain-hang", "");
+		}
+
+		if (ending === "refused") {
+			mac.stand("plain-refuse", "");
+		}
+
+		if (ending === "empty") {
+			mac.stand("plain-empty", "");
+		}
+
+		mac.profile("PLAIN_WORDS=on\n");
+
+		const asked = mac.run("factory", ["ask", "app-1", "decision", "Does this stand?"], {
+			cwd: folder,
+			env: ending === "slow" ? { FACTORY_PLAIN_TIMEOUT_SECONDS: "3" } : {},
+		});
+
+		assert.equal(asked.status, 0, asked.stderr);
+
+		const shown = shownAsk(mac, folder, "app-1");
+		assert.equal(shown.question, "Does this stand?", `${ending} shows the original`);
+		assert.equal(shown.original, "Does this stand?", `${ending} names the original beside it`);
+		assert.equal(shown.not_reworded, true, `${ending} is marked Not reworded`);
+		assert.match(askComment(mac, "app-1"), /Question: Does this stand\?/, `${ending} still records the question on the Bead`);
+		assert.match(mac.run("factory", ["plain", "--of", "app-1"], { cwd: folder }).stdout, new RegExp(`Ending: ${ending === "slow" ? "too slow" : ending}`), `${ending} is kept with its ending`);
+	}
+});
+
+void test("on on, a rewriter answer that cannot be decoded or saved ends unreadable with the original shown, and the question is still recorded", async () => {
+	for (const [name, rewriter] of [["a lone surrogate in a part", surrogateRewriter], ["bytes that are not UTF-8", invalidUtf8Rewriter]] as const) {
+		const mac = factoryHome();
+		const folder = project(mac);
+		putProgram(join(dirname(mac.home), "bin", "plain-voice-reword"), rewriter);
+		mac.profile("PLAIN_WORDS=on\n");
+
+		const asked = mac.run("factory", ["ask", "app-1", "decision", "Does this stand?"], { cwd: folder });
+		assert.equal(asked.status, 0, `${name}: factory ask ends well, without a traceback: ${asked.stderr}`);
+		assert.match(askComment(mac, "app-1"), /Question: Does this stand\?/, `${name}: the question is recorded on the Bead`);
+
+		const shown = shownAsk(mac, folder, "app-1");
+		assert.equal(shown.question, "Does this stand?", `${name}: the original is shown`);
+		assert.equal(shown.original, "Does this stand?", `${name}: the original field names what was written`);
+		assert.equal(shown.not_reworded, true, `${name}: and is marked Not reworded`);
+		assert.match(mac.run("factory", ["plain", "--of", "app-1"], { cwd: folder }).stdout, /Ending: unreadable/, `${name}: the kept ending names it unreadable`);
+	}
+});
+
+void test("on record, a rewriter answer that cannot be decoded or saved is kept unreadable in the background, and later readings start no second rewrite", async () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	putProgram(join(dirname(mac.home), "bin", "plain-voice-reword"), surrogateRewriter);
+	mac.profile("PLAIN_WORDS=record\n");
+
+	const asked = mac.run("factory", ["ask", "app-1", "decision", "Does this stand?"], { cwd: folder });
+	assert.equal(asked.status, 0, asked.stderr);
+
+	const kept = await keptFor(mac, folder, "app-1");
+	assert.match(kept, /Ending: unreadable/, "the background rewrite keeps its unreadable ending instead of keeping nothing");
+
+	mac.profile("PLAIN_WORDS=on\n");
+	const shown = shownAsk(mac, folder, "app-1");
+	assert.equal(shown.question, "Does this stand?");
+	assert.equal(shown.not_reworded, true, "the kept unreadable ending stands as Not reworded, with no fresh rewrite started for it");
+});
+
+void test("a question still waiting when PLAIN_WORDS is turned on gets a version in the background, with no restart, and is reworded once however often it is read while the rewrite runs", async () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	putProgram(join(dirname(mac.home), "bin", "plain-voice-reword"), slowAnsweringRewriter(4));
+
+	const asked = mac.run("factory", ["ask", "app-1", "decision", "Waiting before the switch?"], { cwd: folder });
+	assert.equal(asked.status, 0, asked.stderr);
+	assert.deepEqual(received(mac), [], "off sent nothing");
+
+	mac.profile("PLAIN_WORDS=on\n");
+
+	// Reads landing inside the four-second rewrite: the original stands with no Not reworded
+	// mark (it has not failed; it is being reworded), and no read starts another rewrite.
+	const during = Date.now();
+
+	while (Date.now() - during < 2500) {
+		const shown = shownAsk(mac, folder, "app-1");
+		assert.equal(shown.question, "Waiting before the switch?", "the original stands while its rewrite runs");
+		assert.equal(shown.not_reworded, undefined, "a question still being reworded is not marked as failed");
+		assert.ok(received(mac).length <= 1, `reads during the rewrite started no second rewrite (the rewriter saw ${received(mac).length})`);
+		await new Promise((resolve) => { setTimeout(resolve, 200); });
+	}
+
+	let shown: ShownAsk | undefined;
+
+	for (let waited = 0; waited < 15_000 && !shown?.question.startsWith("Plain words:"); waited += 100) {
+		shown = shownAsk(mac, folder, "app-1");
+		await new Promise((resolve) => { setTimeout(resolve, 100); });
+	}
+
+	assert.equal(shown?.question, "Plain words: Waiting before the switch?", "the waiting question gets its version without a restart");
+	assert.equal(shown?.original, "Waiting before the switch?");
+	assert.equal(shown?.not_reworded, undefined);
+	assert.equal(received(mac).length, 1, "the waiting question was reworded once, however often it was read");
+});
+
+void test("on on, no read shows a new question unreworded and marked while factory ask is still rewording it, and no read starts another rewrite", async () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	putProgram(join(dirname(mac.home), "bin", "plain-voice-reword"), slowAnsweringRewriter(4));
+	mac.profile("PLAIN_WORDS=on\n");
+
+	const asking = spawn(join(root, "bin", "factory"), ["ask", "app-1", "decision", "Slow new question?"], { cwd: folder, env: mac.env });
+	const exited = new Promise<number | null>((resolve) => { asking.on("close", (code) => { resolve(code); }); });
+
+	const during = Date.now();
+
+	while (Date.now() - during < 2500) {
+		const found = asksJson(mac, folder).find((one) => one.bead === "app-1");
+		assert.equal(found?.not_reworded, undefined, "no read during the rewrite presents the question as failed");
+		assert.ok(found === undefined || found.question.startsWith("Plain words:"), "a read during the rewrite either cannot see the question yet or sees his version");
+		assert.ok(received(mac).length <= 1, `reads during the rewrite started no second rewrite (the rewriter saw ${received(mac).length})`);
+		await new Promise((resolve) => { setTimeout(resolve, 200); });
+	}
+
+	assert.equal(await exited, 0, "factory ask ends well once its version is kept");
+	const shown = shownAsk(mac, folder, "app-1");
+	assert.equal(shown.question, "Plain words: Slow new question?", "the question he first sees is his version");
+	assert.equal(shown.original, "Slow new question?");
+	assert.equal(received(mac).length, 1, "the new question was reworded once");
+});
+
+void test("on on, a rewriter answering inside the eight seconds is kept, not thrown away for the seconds it took", async () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	// Four and a half seconds: inside the limit below, past the limit minus the stopping grace.
+	putProgram(join(dirname(mac.home), "bin", "plain-voice-reword"), slowAnsweringRewriter(4.5));
+	mac.profile("PLAIN_WORDS=on\n");
+
+	const asked = mac.run("factory", ["ask", "app-1", "decision", "Slow but inside?"], { cwd: folder, env: { FACTORY_PLAIN_TIMEOUT_SECONDS: "6" } });
+	assert.equal(asked.status, 0, asked.stderr);
+
+	const shown = shownAsk(mac, folder, "app-1");
+	assert.equal(shown.question, "Plain words: Slow but inside?", "a rewrite answering inside the limit is shown");
+	assert.equal(shown.not_reworded, undefined);
+	assert.match(mac.run("factory", ["plain", "--of", "app-1"], { cwd: folder }).stdout, /Ending: reworded/);
+});
+
+void test("on on, factory ask takes at most the limit longer than on off whatever is slow: the PATH, reading bd, the rewriter or clearing old files", async () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+
+	// The off baseline, asked the same way, so this machine's own startup time is not counted against the limit.
+	const baseline = timedRun(() => mac.run("factory", ["ask", "app-1", "decision", "Baseline question?"], { cwd: folder }));
+	mac.profile("PLAIN_WORDS=on\n");
+
+	// The allowance beside the limit is a second and a half for starting the command and ending a rewrite's process group.
+	const withinLimitLonger = (elapsed: number, limitSeconds: number, why: string): void => {
+		assert.ok(elapsed - baseline <= limitSeconds * 1000 + 1500, `${why}: on took ${elapsed}ms against off's ${baseline}ms, more than the ${limitSeconds} second limit longer`);
+	};
+
+	// Finding the PATH: the login shell the rewriter's PATH is adopted from sleeps past the limit.
+	const slowShell = join(mac.home, "slow-shell");
+	writeFileSync(slowShell, "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+	withinLimitLonger(timedRun(() => mac.run("factory", ["ask", "app-2", "decision", "Slow PATH question?"], { cwd: folder, env: { FACTORY_PLAIN_TIMEOUT_SECONDS: "2", SHELL: slowShell } })), 2, "a slow PATH");
+
+	// Reading bd: every bd show the background is read from takes five seconds.
+	writeFileSync(join(folder, ".beads", "slow.json"), JSON.stringify({ show: 5 }));
+	withinLimitLonger(timedRun(() => mac.run("factory", ["ask", "app-3", "decision", "Slow bd question?"], { cwd: folder, env: { FACTORY_PLAIN_TIMEOUT_SECONDS: "2" } })), 2, "a slow bd");
+	rmSync(join(folder, ".beads", "slow.json"));
+
+	// The rewriter itself hangs past the limit.
+	mac.stand("plain-hang", "");
+	withinLimitLonger(timedRun(() => mac.run("factory", ["ask", "app-4", "decision", "Slow rewriter question?"], { cwd: folder, env: { FACTORY_PLAIN_TIMEOUT_SECONDS: "3" } })), 3, "a slow rewriter");
+
+	// Clearing old files: an old gate version stands in another project whose comments read takes five seconds,
+	// so the clear after the rewrite is kept would wait on it past the rewrite's own seconds unless the same deadline bounds both.
+	const oldFolder = mac.project("old", { beads: [
+		{ id: "old-epic", title: "old epic", issue_type: "epic", parent: "old-root" },
+		{ id: "old-1", title: "old gate", parent: "old-epic" },
+	] });
+
+	writeFileSync(join(oldFolder, ".beads", "slow.json"), JSON.stringify({ comments: 5 }));
+	const plainFolder = join(mac.factory, "plain");
+	mkdirSync(plainFolder, { recursive: true });
+	writeFileSync(join(plainFolder, "old-1-oldgate.json"), JSON.stringify({
+		bead: "old-1", kind: "gate", repo: oldFolder, at: "2020-01-01T00:00:00+00:00", mode: "on", seconds: 0.1,
+		ending: "reworded", reason: "", tokens: null, model: null, background_read: true,
+		original: { question: "Old gate?" }, plain: { question: "Plain words: Old gate?" },
+		question: "Old gate?", plain_question: "Plain words: Old gate?", round: null, plain_round: null,
+	}));
+	withinLimitLonger(timedRun(() => mac.run("factory", ["ask", "app-5", "decision", "Slow clearing question?"], { cwd: folder, env: { FACTORY_PLAIN_TIMEOUT_SECONDS: "3" } })), 3, "a slow clearing of old files");
+	rmSync(join(dirname(mac.home), "stand-ins", "plain-hang"));
+});
+
+void test("on on, the line bringing an agent his answer names the command that prints what he was shown", () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.manager("pm-app", { role: "pm", folder, state: "idle" });
+	mac.profile("PLAIN_WORDS=on\n");
+
+	const asked = mac.run("factory", ["ask", "app-1", "decision", "Shown question?"], { cwd: folder, env: { FACTORY_PM_AGENT: "pm-app" } });
+	assert.equal(asked.status, 0, asked.stderr);
+
+	const answered = mac.run("factory", ["answer", "app-1", "Ship it"], { cwd: folder });
+	assert.ok(answered.status === 0 || answered.status === 3, answered.stderr);
+	const notice = readFileSync(join(mac.factory, "notices", "pm-app.md"), "utf8");
+	assert.match(notice, /The Human answered Ask app-1 in app: Ship it/, "the Notice brings his answer");
+	assert.match(notice, /factory plain --of app-1/, "and names the command that prints what he was shown");
+	const feed = readFileSync(join(mac.factory, "news.jsonl"), "utf8");
+	assert.match(feed, /The Human answered Ask app-1 in app: Ship it/, "the answer is news as it always was");
+	assert.doesNotMatch(feed, /factory plain --of/, "the news feed does not carry the shown-command sentence; only the line to the agent does");
+});
 
 void test("a closing reply reuses the kept question inside it in other bold type and spacing, sends only the rest, and keeps the reply with its model", async () => {
 	const mac = factoryHome();

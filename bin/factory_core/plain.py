@@ -23,6 +23,16 @@ result in the background — this module starts `factory plain --worker <file>` 
 returns at once — while every lookup answers with the original and no mark, so no screen,
 question file or mail has a rule of its own for record. Only this module knows the difference.
 
+A screen's lookup (`shown_for`) never waits for a model. While a rewrite is running its
+marker file stands, from the rewrite's first moment until its kept file is written: a
+lookup that finds it shows the original with no mark and starts nothing, so no reader
+starts a second rewrite of a question already being reworded, and none presents one still
+being reworded as failed. A waiting question with no version kept and none running starts
+its rewrite in the background at that lookup, so one put before the setting was turned on
+gets its version with no restart anywhere; a marker or a waiting request file older than
+its rewrite's limit plus the stopping grace is a dead start's, judged stale at the lookup
+and started again.
+
 What is kept stands in one small file for each message and the Bead it was put on, under
 `plain/` in the Factory's own folder, named by that Bead and the SHA-256 of the message's
 readable text with Markdown marks and runs of spaces taken out (by the hash alone where a
@@ -38,9 +48,11 @@ whether the background could be read (`background_read`; a background bd could n
 is missing, never read as none). The endings are `reworded`, `absent` (no rewriter could be
 found or started), `too slow`, `refused` (exit 3), `empty` (exit 4, a model that could not be
 reached or gave nothing, or exit 0 with a part missing or empty) and `unreadable` (anything
-else that printed nothing readable); on every ending but `reworded` the kept plain text is the
-original. Where reading the background took the time, the kept reason says how long it
-took and how long the rewriter had, instead of blaming the rewriter. Files older
+else that printed nothing readable, or an answer that could not be decoded or kept); on
+every ending but `reworded` the kept plain text is the
+original. Where finding the rewriter, the person's PATH or reading the background took
+the time, the kept reason says how long finding and gathering took and how long the
+rewriter had, instead of blaming the rewriter. Files older
 than 60 days go after a rewrite is kept, except one whose own question still waits — a
 labelled Ask by its `waiting-on-human` label, a gate question (which carries no label,
 Archon's queue holding the gate) while its own recorded answer does not stand after it:
@@ -148,7 +160,7 @@ nothing readable) is the same error, never an empty list.
     factory words --know <word>    mark a word known, in the package's own record
     factory words --explain <word> mark a word always explained, in that same record
 
-`factory ask` calls `question_recorded` once a question is written, whoever asked it.
+`factory ask` calls `reword_before_writing` before a question is written, whoever asked it.
 """
 import fcntl
 import glob
@@ -165,7 +177,7 @@ from datetime import datetime, timedelta, timezone
 from factory_core import settings as settings_module
 from factory_core.epics import BeadRecordUnreadable, ancestor_records
 from factory_core.place import BIN, FACTORY_ROOT, LASTING_FOLDER, adopt_person_path, verb_usage
-from factory_core.reads import _PROCESS_STARTED_AT, AskReadLimits, _deadline_seconds_from_env, bd_json, end_process_group, run_bounded
+from factory_core.reads import _PROCESS_STARTED_AT, AskReadLimits, GROUP_TERM_GRACE_SECONDS, _deadline_seconds_from_env, bd_json, end_process_group, run_bounded
 
 COMMAND = "plain-voice-reword"
 WORDS_COMMAND = "plain-voice-words"
@@ -312,7 +324,7 @@ def words_command():
     return _package_command(WORDS_COMMAND)
 
 
-def _rewriter_env():
+def _rewriter_env(seconds=None):
     """The environment the rewriter runs under, whoever calls this module.
 
     The person's own PATH is adopted ahead of the caller's (place.adopt_person_path: their
@@ -320,9 +332,11 @@ def _rewriter_env():
     still gives the rewriter a pi to run. Behind the caller's folders come the Factory's
     own commands folder, holding the Factory's pi, and the person's `~/.local/bin`.
     `PI_CODING_AGENT_DIR` is the Managers' folder, whose linked login the rewriter's pi
-    reads, whatever folder the caller itself runs under.
+    reads, whatever folder the caller itself runs under. `seconds`, where a caller counting
+    its own seconds gives it, bounds asking the login shell: a shell slower than what is
+    left of the caller's time is not asked, and the caller's own folders stand instead.
     """
-    adopt_person_path()  # its PATH already stands once each, login folders first
+    adopt_person_path(timeout=seconds)  # its PATH already stands once each, login folders first
     folders = [folder for folder in os.environ.get("PATH", "").split(":") if folder]
     for extra in (os.path.join(FACTORY_ROOT, "commands"), os.path.join(os.path.expanduser("~"), ".local", "bin")):
         if extra not in folders:
@@ -399,6 +413,171 @@ def kept_for(bead, text):
     by the Bead with the original text, so a version kept for another Bead is never handed
     out for this one."""
     return _load_kept(_kept_path(bead, text))
+
+
+def _rewriting_path(bead, text):
+    """Where the marker that a rewrite is running stands: named as its kept file is, without
+    the `.json` ending, so clearing old kept files never reads it as a version."""
+    key = _key(text)
+    return os.path.join(FOLDER, f"{bead}-{key}.rewriting" if bead else f"{key}.rewriting")
+
+
+def _mark_rewrite_started(bead, text, running_mode):
+    """Stands the running marker for one rewrite, best effort: a rewrite that cannot stand
+    one still runs, and its readers fall back to the kept file and the waiting request."""
+    try:
+        _write(_rewriting_path(bead, text), {"bead": bead, "mode": running_mode, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+    except (OSError, ValueError):
+        pass
+
+
+def _clear_rewrite_marker(bead, text):
+    """Takes away the running marker once the kept file stands in its place."""
+    try:
+        os.unlink(_rewriting_path(bead, text))
+    except (OSError, ValueError):
+        pass
+
+
+def _rewrite_in_progress(bead, text):
+    """Whether a rewrite of this text on this Bead is still running, by its marker.
+
+    A marker from a rewrite killed before it could clear its own is stale once its limit
+    and the stopping grace have passed, and is taken away here rather than barring a fresh
+    start for another minute.
+    """
+    path = _rewriting_path(bead, text)
+    try:
+        stamp = os.path.getmtime(path)
+    except OSError:
+        return False
+    running_mode = "on"
+    try:
+        with open(path, encoding="utf8") as handle:
+            marker = json.load(handle)
+        if isinstance(marker, dict) and marker.get("mode") in ("on", "record"):
+            running_mode = marker["mode"]
+    except (OSError, ValueError):
+        pass
+    if time.time() - stamp <= _limit_seconds(running_mode) + GROUP_TERM_GRACE_SECONDS + 5:
+        return True
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+    return False
+
+
+def _spawn_worker(payload, request):
+    """Writes a rewrite request and starts its worker detached, returning at once."""
+    os.makedirs(FOLDER, exist_ok=True)
+    _write(request, payload)
+    subprocess.Popen(
+        [os.path.join(BIN, "factory"), "plain", "--worker", request],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        cwd=payload.get("repo") if os.path.isdir(payload.get("repo") or "") else None,
+        start_new_session=True,
+    )
+
+
+def _waiting_request(bead, question):
+    """Where a waiting question's background rewrite request stands, until its worker reads it."""
+    return os.path.join(FOLDER, f"{bead or 'plain'}-{_key(question)}.waiting.request.json")
+
+
+def _waiting_request_pending(bead, question):
+    """Whether a waiting question's request file stands fresh: its worker has not read it yet
+    or has only just been started, so a rewrite of it is on its way. One older than the
+    foreground limit plus the stopping grace is a dead worker's, judged stale here."""
+    try:
+        age = time.time() - os.path.getmtime(_waiting_request(bead, question))
+    except OSError:
+        return False
+    return age <= _limit_seconds("on") + GROUP_TERM_GRACE_SECONDS + 5
+
+
+def _start_missing_rewrite(bead, kind, question, round_parts, repo):
+    """Starts the background rewrite of a waiting question that has no kept version yet.
+
+    Two files guard it, because the worker takes its request file away as soon as it has
+    read it, before the model call: the request file, under a name only this question on
+    this Bead can have, covers the start, and the running marker (see `_rewrite_in_progress`)
+    covers the call itself, so reads that find either start no second worker for the same
+    question. A request file older than the foreground limit plus the stopping grace is a
+    dead worker's — killed before it read its request — and is written over with a fresh
+    start rather than barring one. A failure to start it stops nothing: the reader shows
+    the original, marked, as it would have done for a rewrite that had not finished.
+    """
+    if _rewrite_in_progress(bead, question):
+        return False
+    request = _waiting_request(bead, question)
+    if _waiting_request_pending(bead, question):
+        return False
+    # Claimed exclusively, so two readings at the same moment cannot both start a worker:
+    # the loser finds the claim standing and starts nothing. A stale request file standing
+    # here is a dead worker's and is taken away for the claim to replace.
+    try:
+        os.makedirs(FOLDER, exist_ok=True)
+        os.unlink(request)
+    except OSError:
+        pass
+    try:
+        os.close(os.open(request, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    except OSError:
+        return False
+    try:
+        _spawn_worker(
+            {"bead": bead, "kind": kind, "question": question, "round": round_parts, "repo": repo or os.getcwd(), "mode": "on"},
+            request,
+        )
+    except OSError:
+        try:
+            os.unlink(request)
+        except OSError:
+            pass
+        return False
+    return True
+
+
+def shown_for(bead, question, round_parts=None, repo=None, kind=None, waiting=False):
+    """What a screen shows for one written question, as the fields to merge into its Ask.
+
+    Only `on` shows his version: `off` and `record` answer nothing here, so every screen,
+    the JSON and the door show the question as written and carry no original fields, exactly
+    as they did before. On `on` the returned fields carry the original beside the version to
+    show: `question` and `round` hold his version in the shape they have today, `original`
+    and `original_round` hold what was written, and `not_reworded` stands where his version
+    is the original — a rewrite that ended any other way than reworded, or no version kept
+    yet and none running. While a rewrite runs, the original stands with no mark and no
+    second rewrite is started. A reader never waits for a model: a waiting question with
+    no version kept is started in the background (`waiting`, where the caller knows the
+    question still waits), so a question put before the setting was turned on gets its
+    version with no restart anywhere.
+    """
+    if mode() != "on" or not question:
+        return {}
+    shown = {"original": question}
+    if round_parts:
+        shown["original_round"] = round_parts
+    record = kept_for(bead, question)
+    if record is None:
+        # Still being reworded — its marker stands, its request file stands fresh, or this
+        # very lookup starts it now: the original stands with no mark, never as a failure.
+        if _rewrite_in_progress(bead, question) or _waiting_request_pending(bead, question):
+            return shown
+        if waiting and _start_missing_rewrite(bead, kind, question, round_parts, repo):
+            return shown
+        shown["not_reworded"] = True
+        return shown
+    if record.get("ending") == "reworded" and isinstance(record.get("plain_question"), str) and record.get("plain_question") and (not round_parts or isinstance(record.get("plain_round"), dict)):
+        shown["question"] = record["plain_question"]
+        if round_parts:
+            shown["round"] = record["plain_round"]
+        return shown
+    shown["not_reworded"] = True
+    return shown
 
 
 def _spec_parts(description):
@@ -531,6 +710,21 @@ def _passages_to_keep(parts, answer_words):
     return passages
 
 
+def _encodable(text):
+    """Whether a text can be written as UTF-8: a model's reply can carry a lone surrogate
+    (half an emoji, passed through as a lone-surrogate escape), which decodes in Python but cannot be kept."""
+    try:
+        text.encode("utf8")
+    except (AttributeError, UnicodeEncodeError):
+        return False
+    return True
+
+
+def _safe_reason(answer, fallback):
+    """The reason an answer gives, where it is encodable text; the fallback where it is not."""
+    reason = answer.get("reason") if isinstance(answer, dict) else None
+    return reason if isinstance(reason, str) and reason and _encodable(reason) else fallback
+
 def _found_paths(text, folder):
     """Where one pattern finds file paths in `text`, as (place, passage) in order.
 
@@ -662,7 +856,7 @@ def _code_and_path_passages(parts, folder=None):
 def _model(answer):
     """The model an answer names as having read the message, or None where it names none."""
     model = answer.get("model") if isinstance(answer, dict) else None
-    return model if isinstance(model, str) and model.strip() else None
+    return model if isinstance(model, str) and model.strip() and _encodable(model) else None
 
 
 def _tokens(answer):
@@ -755,7 +949,7 @@ def _prune(deadline):
     # question and goes at the next keeping, not after sixty days.
     request_cutoff = datetime.now(timezone.utc) - timedelta(seconds=_limit_seconds("record"))
     for name in names:
-        if name.endswith(".request.json"):
+        if name.endswith(".request.json") or name.endswith(".rewriting"):
             try:
                 if datetime.fromtimestamp(os.path.getmtime(os.path.join(FOLDER, name)), timezone.utc) < request_cutoff:
                     os.unlink(os.path.join(FOLDER, name))
@@ -831,8 +1025,9 @@ def _keep_latest_question(path, record):
 
 
 def _background_time_reason(limit, took, had=None):
-    """Why a rewrite was too slow, in seconds the study can count: how long gathering the
-    background took, and how long the rewriter had of the limit that was left to it."""
+    """Why a rewrite was too slow, in seconds the study can count: how long finding the
+    rewriter and the person's PATH and gathering the background took, and how long the
+    rewriter had of the limit that was left to it."""
     if had is None:
         return f"reading the background took {took:g} seconds and used up the {limit:g}, so the rewriter was never started"
     return f"no answer within the {had:g} seconds left to it (reading the background took {took:g} of the {limit:g})"
@@ -854,48 +1049,59 @@ def _call_rewriter(parts, background, keep, command, env, deadline, limit, gathe
     """
     plain_parts = dict(parts)
     ending, reason, tokens, seconds, model = "absent", "", None, 0.0, None
+    preparation_started = gathering_started
     if command is None:
         reason = f"{COMMAND} is not installed on this Mac"
     elif time.monotonic() >= deadline:
         ending = "too slow"
-        reason = _background_time_reason(limit, round(time.monotonic() - gathering_started, 3))
+        reason = _background_time_reason(limit, round(time.monotonic() - preparation_started, 3))
     else:
         request = json.dumps({"parts": parts, "background": background, "keep": keep})
         # Gathering the background may itself have used the time up: then the rewriter is
         # never started, and the reason below says whose time it was.
         deadline_passed = time.monotonic() >= deadline
         started = time.monotonic()
-        gathering_took = round(started - gathering_started, 3)
-        rewriter_had = round(deadline - started, 3)
+        preparation_took = round(started - preparation_started, 3)
+        rewriter_had = round(max(0.0, deadline - started), 3)
         failed_to_start = False
+        undecodable = False
         try:
             result = run_bounded([command], hard_deadline=deadline, input=request, env=env, process_group=True, left_running=left_running)
         except OSError as error:
             result, reason = None, f"{COMMAND} could not be started ({error.strerror or error})"
             ending, failed_to_start = "absent", True
+        except ValueError:
+            # Its output was not text the reader could decode (run_bounded reads it as
+            # UTF-8): the unreadable ending, with the original as his version.
+            result, reason = None, "the rewriter's answer could not be read"
+            ending, undecodable = "unreadable", True
         seconds = round(time.monotonic() - started, 3)
-        if result is None and not failed_to_start:
+        if result is None and not failed_to_start and not undecodable:
             ending = "too slow"
-            reason = _background_time_reason(limit, gathering_took, None if deadline_passed else rewriter_had)
+            reason = _background_time_reason(limit, preparation_took, None if deadline_passed else rewriter_had)
         elif result is not None:
             try:
                 answer = json.loads(result.stdout)
             except ValueError:
                 answer = None
             got = _answered_parts(answer, parts)
-            if result.returncode == 0:
+            if got is not None and any(not _encodable(text) for text in got.values()):
+                # A part that cannot be written as UTF-8 (a lone surrogate from the model,
+                # say) cannot be kept beside the original: unreadable, originals shown.
+                ending, reason = "unreadable", "the rewriter's answer could not be read"
+            elif result.returncode == 0:
                 if got is None or any(original and not got[name].strip() for name, original in parts.items()):
                     ending = "empty"
-                    reason = (answer.get("reason") if isinstance(answer, dict) else "") or "the rewriter gave nothing for a part"
+                    reason = _safe_reason(answer, "the rewriter gave nothing for a part")
                 else:
                     ending, plain_parts = "reworded", got
-                    reason = answer.get("reason") or ""
+                    reason = answer.get("reason") if isinstance(answer, dict) and isinstance(answer.get("reason"), str) and _encodable(answer["reason"]) else ""
                     tokens = _tokens(answer)
                     model = _model(answer)
             elif result.returncode == 3:
                 ending = "refused"
                 plain_parts = got or plain_parts
-                reason = (answer.get("reason") if isinstance(answer, dict) else "") or "the rewriter's own check refused it"
+                reason = _safe_reason(answer, "the rewriter's own check refused it")
                 tokens = _tokens(answer)
                 model = _model(answer)
             elif result.returncode == 4:
@@ -903,7 +1109,7 @@ def _call_rewriter(parts, background, keep, command, env, deadline, limit, gathe
                 # reached or one that gave nothing; the reason says which.
                 ending = "empty"
                 plain_parts = got or plain_parts
-                reason = (answer.get("reason") if isinstance(answer, dict) else "") or "the rewriter's model could not be reached or gave nothing"
+                reason = _safe_reason(answer, "the rewriter's model could not be reached or gave nothing")
                 tokens = _tokens(answer)
                 model = _model(answer)
             elif result.returncode == 2:
@@ -936,12 +1142,16 @@ def rewrite_and_keep(payload):
     running_mode = payload.get("mode") or mode()
     limit = _limit_seconds(running_mode)
     kept_path = _kept_path(bead, question)
-    command = rewriter_command()
-    # The rewriter's environment is built before the deadline starts, so adopting the
-    # person's PATH is never time taken from the rewrite itself.
-    env = _rewriter_env() if command is not None else None
-    deadline = time.monotonic() + limit
+    # The deadline starts before the rewriter is found and the person's PATH adopted, and
+    # the login shell is asked only for the seconds left of it: finding either is part of
+    # what the caller may wait for, never time on top of the limit. The running marker
+    # stands from here, so no reader starts a second rewrite of the same words while
+    # this one runs (see `_rewrite_in_progress`).
     gathering_started = time.monotonic()
+    deadline = gathering_started + limit
+    _mark_rewrite_started(bead, question, running_mode)
+    command = rewriter_command()
+    env = _rewriter_env(max(0.0, deadline - time.monotonic())) if command is not None else None
     # The asking's moment is taken now, at the start of the rewrite: a payload that
     # carries none is asked when its rewrite starts, not when
     # it ends, so a first rewrite ending last still carries the earlier moment.
@@ -979,39 +1189,47 @@ def rewrite_and_keep(payload):
         "round": round_parts,
         "plain_round": _round_from_parts(round_parts, plain_parts) if round_parts else None,
     }
-    _keep_latest_question(kept_path, record)
-    _prune(time.monotonic() + limit)
+    try:
+        _keep_latest_question(kept_path, record)
+    except (OSError, ValueError):
+        # Kept beside the original is the promise: an answer that cannot be saved (a part
+        # or a reason no UTF-8 file can hold) is kept again as the unreadable ending, his
+        # version the original, rather than lost or thrown at the caller.
+        record.update({
+            "ending": "unreadable",
+            "reason": "the rewriter's answer could not be kept",
+            "tokens": None,
+            "model": None,
+            "plain": dict(parts),
+            "plain_question": question,
+            "plain_round": round_parts,
+        })
+        try:
+            _keep_latest_question(kept_path, record)
+        except (OSError, ValueError):
+            pass
+    try:
+        # Old files are cleared under the same deadline, after the rewrite is kept: a slow
+        # read there costs the kept rewrite neither its version nor its reason, and cannot
+        # carry the call past the limit either.
+        _prune(deadline)
+    except (OSError, ValueError):
+        pass
+    finally:
+        _clear_rewrite_marker(bead, question)
     return record
 
 
-def _spawn_worker(payload, key_text):
-    """Starts `factory plain --worker` detached on one request file beside the kept files.
-
-    The one background start, for a question on `record` and a closing reply alike: the
-    request stands in `payload` as JSON in a file named by the hash of `key_text` and this
-    process's number, and the worker runs in the payload's folder where it stands. The
-    caller returns at once; the worker removes the request file as soon as it has read it.
-    """
-    os.makedirs(FOLDER, exist_ok=True)
-    request = os.path.join(FOLDER, f"{_key(key_text)}-{os.getpid()}.request.json")
-    _write(request, payload)
-    subprocess.Popen(
-        [os.path.join(BIN, "factory"), "plain", "--worker", request],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        cwd=payload["repo"] if payload.get("repo") and os.path.isdir(payload["repo"]) else None,
-        start_new_session=True,
-    )
-
-
-def question_recorded(bead, kind, question, round_parts=None, repo=None):
-    """Records one written question for plain words, under the setting as it stands now.
+def reword_before_writing(bead, kind, question, round_parts=None, repo=None):
+    """Hands one question to the rewriter before its caller writes it, under the setting now.
 
     Off starts nothing. On `record` the rewrite is started detached — `factory plain --worker`
     on a request file beside the kept files — and this returns at once, so asking never waits
-    for a model. On `on` the rewrite runs in the call. A failure to start or keep anything is
-    warned on standard error and stops nothing: the question itself is already written.
+    for a model. On `on` the rewrite runs in the call. No failure inside the rewrite stops
+    the caller: anything it raises is warned on standard error here, and the question is
+    written as written either way. A kept file that still cannot be saved after the second
+    try raises nothing and warns nothing: `rewrite_and_keep` swallows it, and that question
+    gets no version kept for it to show.
     Answers whether anything was started or run.
     """
     current = mode()
@@ -1028,11 +1246,11 @@ def question_recorded(bead, kind, question, round_parts=None, repo=None):
     }
     try:
         if current == "record":
-            _spawn_worker(payload, question)
+            _spawn_worker(payload, os.path.join(FOLDER, f"{_key(question)}-{os.getpid()}.request.json"))
         else:
             rewrite_and_keep(payload)
-    except OSError as error:
-        sys.stderr.write(f"factory: warning: this question could not be handed to the plain-words rewriter ({error.strerror or error}): {question}\n")
+    except Exception as error:
+        sys.stderr.write(f"factory: warning: this question could not be handed to the plain-words rewriter ({getattr(error, 'strerror', None) or error}): {question}\n")
         return False
     return True
 
@@ -1621,7 +1839,7 @@ def _reply_command(argv):
         return
     if current == "record":
         try:
-            _spawn_worker({"kind": "reply", "reply": text, "pane": pane, "repo": os.getcwd(), "mode": "record"}, text)
+            _spawn_worker({"kind": "reply", "reply": text, "pane": pane, "repo": os.getcwd(), "mode": "record"}, os.path.join(FOLDER, f"{_key(text)}-{os.getpid()}.request.json"))
         except OSError as error:
             sys.stderr.write(f"factory: warning: this reply could not be handed to the plain-words rewriter ({error.strerror or error})\n")
         print(json.dumps({"setting": "record", "text": None, "reason": ""}))
@@ -1664,6 +1882,10 @@ def plain(argv):
         try:
             with open(request, encoding="utf8") as handle:
                 payload = json.load(handle)
+            # The running marker stands before the request file goes, so no reading in
+            # between finds neither and starts a second rewrite of the same question.
+            if payload.get("bead"):
+                _mark_rewrite_started(payload.get("bead"), payload.get("question", ""), payload.get("mode") or mode())
             # The worker has the question in hand now: take its file away at once, so a
             # worker killed halfway through the rewrite leaves no copy of the text behind.
             try:
@@ -1676,7 +1898,7 @@ def plain(argv):
                     end_process_group(process)
             else:
                 rewrite_and_keep(payload)
-        except (OSError, ValueError) as error:
+        except Exception as error:
             sys.stderr.write(f"factory: warning: a background plain-words rewrite could not be kept ({error}): {request}\n")
         finally:
             try:

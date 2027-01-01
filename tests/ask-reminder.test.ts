@@ -195,6 +195,19 @@ void test("a final message showing whole a question that waits in its own name i
 	);
 });
 
+void test("with PLAIN_WORDS on, the waiting-question check reads the original a Manager wrote, not the version he was shown", () => {
+	// As `factory asks --json` lists the Ask on on: `question` is his reworded version, `original` what was written.
+	const asks = [ownWaitingAsk({ question: "Plain words: Move develop onto main? Develop carries the work main does not have yet.", original: WAITING_QUESTION })];
+
+	assert.equal(showsOwnWaitingQuestion(WAITING_QUESTION, asks, "pm-calc"), true, "the Manager's own words still count as its waiting question shown whole");
+	assert.equal(
+		showsOwnWaitingQuestion("Plain words: Move develop onto main? Develop carries the work main does not have yet.", asks, "pm-calc"),
+		false,
+		"his reworded version standing in a Manager's message is not the question that Manager wrote",
+	);
+	assert.deepEqual(answeredAsksNamed("bd close fac-1", [ownWaitingAsk({ status: "answered", question: "Plain words: anything", original: WAITING_QUESTION })]).map((ask) => ask.bead), ["fac-1"], "the close reminder still names the answered Ask from the same listing");
+});
+
 type Step = { text: string } | { bash: string } | { bashes: Array<string> };
 
 type Machine = {
@@ -635,6 +648,27 @@ void test("a Manager closing a Bead that still carries an answered Ask sees one 
 			"the answered list is read once, for the Manager's folder, and nothing else is run through factory",
 		);
 		assert.equal(fs.readFileSync(machine.bdLog, "utf8"), "close fac-1 --reason done\n", "only the Manager's own close ran through bd");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("with PLAIN_WORDS on, a Manager closing a Bead that still carries an answered Ask sees the same line, from a listing whose question is his version and whose original is what was written", async () => {
+	const machine = makeMachine(
+		[{ bash: 'bd close fac-1 --reason "done"' }, { text: "closed" }],
+		"pm-calc",
+		{ asks: [{ ...ANSWERED_ASK, question: "Plain words: Ship it?", original: "Should the writeset land?" }] },
+	);
+
+	const pi = startPi(machine);
+
+	try {
+		pi.prompt("Close fac-1 now that the work is done.");
+		const [, afterClose] = await pi.waitForRequests(2);
+		await pi.waitForSettled(1);
+		const seen = conversation(afterClose);
+
+		assert.ok(seen.includes("factory acted fac-1"), `the line names the command that marks the answer acted on, from the on listing: ${seen}`);
 	} finally {
 		await pi.stop();
 	}

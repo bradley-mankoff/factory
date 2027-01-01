@@ -27,7 +27,7 @@ export default defineConfig({
 			// others its functions, and each value the server sends is looked at where it is shown.
 			files: ["bin/factory_core/page/*.js"],
 			env: { browser: true },
-			globals: { ACTION_KEY: "readonly", appendWithSlashBreaks: "readonly", colorWordClass: "readonly", drawSnapshotSection: "readonly", keepFresh: "readonly", makeButton: "readonly", makeElement: "readonly", markMessage: "readonly", onElement: "readonly", pagePrefix: "readonly", placeAt: "readonly", postAction: "readonly", reloadAfterAction: "readonly", renderSidebar: "readonly", resetText: "readonly", runStepLines: "readonly", sayBeside: "readonly", sayMessage: "readonly", searchInputs: "readonly", showTicking: "readonly", SNAPSHOT_COLORS: "readonly", tickingSpan: "readonly", tickingText: "readonly" },
+			globals: { ACTION_KEY: "readonly", appendWithSlashBreaks: "readonly", colorWordClass: "readonly", drawSnapshotSection: "readonly", keepFresh: "readonly", makeButton: "readonly", makeElement: "readonly", markMessage: "readonly", onElement: "readonly", originalToggle: "readonly", pagePrefix: "readonly", placeAt: "readonly", postAction: "readonly", reloadAfterAction: "readonly", renderSidebar: "readonly", resetText: "readonly", runStepLines: "readonly", sayBeside: "readonly", sayMessage: "readonly", searchInputs: "readonly", showTicking: "readonly", SNAPSHOT_COLORS: "readonly", tickingSpan: "readonly", tickingText: "readonly" },
 			rules: { "anti-slop/no-runtime-typeof": "off", "no-redeclare": "off", "no-unused-vars": "off" },
 		},
 	],

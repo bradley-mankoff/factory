@@ -217,12 +217,15 @@ export function closesBead(command: string): boolean {
 
 /** One Ask as `factory asks --json` lists it, as far as the close notice and the
  * waiting-question check read it: its Bead, kind and status always, and its question
- * and asking pane where the list gave them. */
+ * and asking pane where the list gave them. Under PLAIN_WORDS=on its `question` is the
+ * version he was shown and `original` is what the Manager wrote, which is what the
+ * waiting-question check compares a Manager's own message against. */
 export type ListedAsk = {
 	bead: string;
 	kind: string;
 	status: string;
 	question?: string;
+	original?: string;
 	asking_pane?: string | null;
 };
 
@@ -263,6 +266,8 @@ function isListedAsk(value: unknown): value is ListedAsk {
 	if (!isString(value.bead) || !isString(value.kind) || !isString(value.status)) {return false;}
 
 	if ("question" in value && value.question !== undefined && !isString(value.question)) {return false;}
+
+	if ("original" in value && value.original !== undefined && !isString(value.original)) {return false;}
 
 	if (
 		"asking_pane" in value &&
@@ -329,7 +334,7 @@ export function showsOwnWaitingQuestion(message: string, asks: Array<ListedAsk>,
 	for (const ask of asks) {
 		if (ask.status !== "open" || ask.asking_pane !== ownLabel || ask.question === undefined) {continue;}
 
-		const waiting = comparableWords(ask.question);
+		const waiting = comparableWords(ask.original ?? ask.question);
 
 		if (!waiting || !shown.includes(waiting)) {continue;}
 

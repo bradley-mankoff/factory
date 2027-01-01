@@ -48,6 +48,10 @@ export type Ask = {
 	/** A grilling round's parts and a landing's change, as `factory asks` gives them. */
 	round?: Round;
 	change?: string;
+	/** Under PLAIN_WORDS=on: what was written beside his version, and whether his version is the original itself. */
+	original?: string;
+	original_round?: Round;
+	not_reworded?: boolean;
 	/** What the person judges by: a spec-review Ask's Spec, a landing Ask's closed Beads and branch, and whether those could not be read. */
 	spec?: string;
 	closed_beads?: Array<{ id: string; title: string }>;

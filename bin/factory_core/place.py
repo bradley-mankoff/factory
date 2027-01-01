@@ -214,7 +214,7 @@ def file_value(path, key):
     return file_value_with_trouble(path, key)[0]
 
 
-def login_shell_path():
+def login_shell_path(timeout=None):
     """The PATH the person's login shell prints, or None when it cannot be asked or prints none.
 
     The shell is the caller's SHELL, or the one the person's account names when the caller
@@ -225,7 +225,9 @@ def login_shell_path():
     PATH; a shell that prints no marked line answers nothing, because an unmarked last line
     is any text the shell printed, not a PATH anyone asked for. Fish joins its PATH list
     itself, so it is asked in its own words. Undecodable bytes in what the shell prints are
-    replaced rather than raising, so stray rc output cannot crash the gate answer.
+    replaced rather than raising, so stray rc output cannot crash the gate answer. `timeout`,
+    where a caller gives it, is the seconds the shell may take: a caller counting its own
+    seconds bounds the shell by what is left of them, and one already spent asks nothing.
     """
     shell = os.environ.get("SHELL")
     if not shell:
@@ -233,6 +235,8 @@ def login_shell_path():
             shell = pwd.getpwuid(os.getuid()).pw_shell or None
         except (KeyError, OSError):
             shell = None
+    if timeout is not None and timeout <= 0:
+        return None
     if not shell or not os.path.isabs(shell) or not os.path.exists(shell):
         return None
     marker = "FACTORY-PATH:"
@@ -248,7 +252,7 @@ def login_shell_path():
             capture_output=True,
             text=True,
             errors="replace",
-            timeout=10,
+            timeout=10 if timeout is None else timeout,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -261,7 +265,7 @@ def login_shell_path():
     return None
 
 
-def adopt_person_path():
+def adopt_person_path(timeout=None):
     """Puts the person's full PATH on this process, so a gate answer starts Archon with it.
 
     A resumed Run inherits the PATH of the process that answered its gate, and a screen
@@ -274,7 +278,7 @@ def adopt_person_path():
     shell cannot be asked, the caller's PATH stands as it was. Each folder appears once.
     """
     folders = []
-    from_login_shell = login_shell_path()
+    from_login_shell = login_shell_path(timeout=timeout)
     if from_login_shell:
         folders.extend(from_login_shell.split(":"))
     folders.extend(os.environ.get("PATH", "").split(":"))

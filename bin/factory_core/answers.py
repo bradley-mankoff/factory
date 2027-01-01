@@ -66,7 +66,8 @@ beside its project's other Managers, without waiting for it to be ready. An Ask 
 whose Epic has closed, or that names none, goes to the project's Project Manager. A rejected
 gate goes to the Epic's Owner, who decides the rework. A command run in the very pane the
 Notice would go to leaves none. It also passes --woken, because the answer is his word about
-that very project.
+that very project. On PLAIN_WORDS=on the line also names `factory plain --of <bead id>`, the
+command that prints what he was shown: the one place a line to an agent points to his version.
 
 A Manager that was not brought up never undoes the answer. herdr may refuse it, a Run may not
 start it, or a Manager that never ran may take longer than bin/tell-pm waits after asking to
@@ -98,7 +99,7 @@ import os
 import subprocess
 import sys
 
-from factory_core import managers, news
+from factory_core import managers, news, plain
 from factory_core.asks import (
     APPROVE, GATE, GRILLING, LANDING, REJECT, answer_comment, ask_and_its_answer, bare_yes_or_no,
     gate_ask_id, is_human_gate, latest_ask_in, one_at_a_time, open_question, reading_comment,
@@ -282,9 +283,12 @@ def _tell_answered(bead, said, label, repo, done=""):
     """Tells the Manager named what the Human answered; `done` is given where the Bead has no record of it."""
     done = done or f"recorded the Human's answer on {bead}"
     project = managers.project_of_folder(repo)
+    shown = f" What he was shown is printed by factory plain --of {bead}." if plain.mode() == "on" else ""
     text = f"The Human answered Ask {bead} in {project}: {said}"
+    # The shown-command sentence goes only in the line to the agent; the news feed the
+    # person and his assistant read carries his answer without it.
     news.happened(news.ANSWERED, project, text)
-    _tell(bead, text, done, label, repo)
+    _tell(bead, text + shown, done, label, repo)
 
 
 def _open_ask_fields(ask, ask_id):

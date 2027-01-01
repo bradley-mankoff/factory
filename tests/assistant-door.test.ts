@@ -8,9 +8,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { factoryHome, promised } from "./fixtures/factory-home.ts";
+import { putProgram } from "./fixtures/copy-template.ts";
 import type { Json } from "./fixtures/factory-home.ts";
 import { doorEnv, freeDoorPort, serveDoor } from "./fixtures/door-server.ts";
 import type { LiveWaiting } from "./fixtures/door-server.ts";
@@ -1099,4 +1100,35 @@ void test("the server refuses to listen on any address but the loopback one", as
 
 	const stillClosed = await fetch(`http://127.0.0.1:${port}/`).then(() => true).catch(() => false);
 	assert.equal(stillClosed, false, "nothing is listening after the refusal");
+});
+
+void test("on on, factory_state gives his version of a waiting question with the original beside it, as factory asks JSON does, and repeats no question event beside it in news", async () => {
+	const mac = factoryHome();
+
+	const alpha = mac.project("alpha", { beads: [
+		{ id: "alpha-epic", title: "Alpha epic", issue_type: "epic", priority: 1, parent: "alpha-root" },
+		{ id: "alpha-ask", title: "Ask bead", status: "in_progress", parent: "alpha-epic" },
+	] });
+
+	putProgram(
+		join(dirname(mac.home), "bin", "plain-voice-reword"),
+		readFileSync(join(root, "tests", "fixtures", "stand-in-plain-voice-reword.py"), "utf8"),
+	);
+	mac.profile("PLAIN_WORDS=on\n");
+
+	const asked = mac.run("factory", ["ask", "alpha-ask", "decision", "Which of the two totals should ship?"], { cwd: alpha });
+	assert.equal(asked.status, 0, asked.stderr);
+
+	const door = await serveDoor(mac);
+	const token = await door.signIn();
+	const { status, state, body } = await door.callState(token);
+	assert.equal(status, 200, body);
+	assert.ok(state, "factory_state answered nothing");
+
+	const verbAsks = promised<Array<{ bead: string; question: string; original?: string }>>(mac.run("factory", ["asks", "--open", "--json"]).stdout);
+	assert.deepEqual(state.asks, verbAsks, "the door's asks are the ones factory asks lists, his version and original fields alike");
+
+	const shown = (state.asks ?? []).find((each) => each.bead === "alpha-ask");
+	assert.deepEqual([shown?.question, shown?.original], ["Plain words: Which of the two totals should ship?", "Which of the two totals should ship?"], "the door gives his version, with what was written beside it");
+	assert.equal((state.news ?? []).map((each) => String(each.text)).some((text) => text.includes("New question waiting in alpha (alpha-ask, decision)")), false, "the question event the asks already carry in full is not repeated in news, matched by the original");
 });

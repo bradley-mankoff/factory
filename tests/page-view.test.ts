@@ -1485,3 +1485,50 @@ void test("facts that cannot be loaded are said to be missing, and what was show
 	assert.match(screen.document.getElementById("counts")?.textContent ?? "", /Could not load/);
 	section(screen.body, "alpha ·");
 });
+
+void test("on on, a question shows his version and its Original button opens and closes what was written, at phone width", async () => {
+	const screen = await open(withAsks([ask({ question: "Plain words: Which folder should stand?", original: "Which writeset should land?" })]));
+	const block = withClass(screen.body, "ask")[0];
+	assert.ok(block, "the question stands on the page");
+	assert.ok(seen(block).includes("Plain words: Which folder should stand?"), "his version is what stands");
+	assert.ok(!seen(block).includes("Which writeset should land?"), "the original stays behind its button");
+	assert.ok(!words(block).includes("Not reworded"), "a reworded question carries no mark");
+
+	const original = button(block, "Original");
+	await tap(original);
+	assert.ok(seen(block).includes("Which writeset should land?"), "one tap opens the original");
+	await tap(original);
+	assert.ok(!seen(block).includes("Which writeset should land?"), "the next tap closes it again");
+});
+
+void test("on on, a round shows his version on its cards and each card's Original button opens that card's original", async () => {
+	const plainRound = {
+		heading: "Plain words: Round 2",
+		questions: roundParts.questions.map((one) => ({ ...one, title: `Plain words: ${one.title}`, text: one.text ? `Plain words: ${one.text}` : one.text })),
+	};
+
+	const screen = await open(withAsks([ask({ kind: "grilling", question: "Plain words, in full", round: plainRound, original: roundText, original_round: roundParts })]));
+	const block = withClass(screen.body, "ask")[0];
+	const cards = withClass(block, "grilling-question");
+
+	assert.ok(words(block).includes("Plain words: Round 2"), "the heading carries his version");
+	assert.ok(words(block).includes("Plain words: Which feed ships first?"), "the cards carry his version");
+	assert.equal(cards.length, 3);
+	assert.ok(!seen(cards[0]).includes("The archive has fast set."), "the first card's original stays behind its button until tapped");
+
+	const firstOriginal = the(cards[0], "the first card's Original button", (each) => each.tagName === "BUTTON" && each.textContent === "Original");
+	await tap(firstOriginal);
+	assert.ok(seen(cards[0]).includes("The archive has fast set."), "tapping it opens what was written on that card");
+	await tap(firstOriginal);
+	assert.ok(!seen(cards[0]).includes("The archive has fast set."), "tapping again closes it");
+	assert.ok(!seen(cards[1]).includes("There is room for one name."), "another card's original was not opened with it");
+});
+
+void test("on on, a question that could not be reworded shows the original marked Not reworded, with no Original button", async () => {
+	const screen = await open(withAsks([ask({ question: "Which writeset should land?", original: "Which writeset should land?", not_reworded: true })]));
+	const block = withClass(screen.body, "ask")[0];
+
+	assert.ok(seen(block).includes("Which writeset should land?"), "the original stands");
+	assert.ok(seen(block).includes("Not reworded"), "and is marked as not reworded");
+	assert.equal(all(block).some((each) => each.tagName === "BUTTON" && each.textContent === "Original"), false, "nothing stands behind a button, so none is drawn");
+});

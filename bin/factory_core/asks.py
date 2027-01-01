@@ -86,14 +86,22 @@ round's parts or a landing's change stands one line ahead of the `Question:` lin
 `Parts: <the JSON on one line>` or `Change: <address or branch>`, and everything from
 `Question:` on is the question and is never read as a field, so a question holding lines
 that start `Asked: ` or `Parts: ` is read back whole. `factory asks --json` gives the
-parts as `round` and the change as `change`, beside the readable `question`.
+parts as `round` and the change as `change`, beside the readable `question`. Under
+PLAIN_WORDS=on its JSON is what screens read, so there `question` and `round` hold his
+version and `original` and `original_round` hold what was written, with `not_reworded`
+where his version is the original; the text form, which agents read, stays as written,
+byte for byte. On record and off the JSON carries no original fields and shows the
+question as written, exactly as before (factory_core/plain.py).
 
 Once the Ask is written, `factory ask` prints one line saying the question is to be shown
 in full in the pane, once: not again where it already stands there. The status page keeps
-the question from then on, so no later message need print it again. The question also goes
-into the news (factory_core/news.py), which wakes nobody, and to the plain-words rewriter
-(factory_core/plain.py) under the PLAIN_WORDS setting: on record in the background, on on in
-this call, and on off nowhere — what he sees stays as written either way here. The Ask's
+the question from then on, so no later message need print it again. Before it is written,
+the question also goes to the plain-words rewriter (factory_core/plain.py) under the
+PLAIN_WORDS setting: on on it is reworded in this call before the comment, the label or
+the news exists, so he never sees it unreworded while that runs; on record its rewrite is
+started in the background here; on off nothing is started. The question also goes into
+the news (factory_core/news.py), which wakes nobody, carrying it as written as it always
+did. The Ask's
 comment also records the pane that asked it, from the caller's
 `FACTORY_PM_AGENT` when the caller names one, so the answer can go back to that pane
 (fac-as77.1.1). A caller naming no pane records none, as every caller did before this was
@@ -483,6 +491,11 @@ def ask(argv, asked=None, pane=None):
     with one_at_a_time(bead):
         if kind != GATE and not replace:
             _refuse_a_second_question(bead, kind)
+        # Reworded before it can be seen: on on this runs in the call and no screen can
+        # list the Ask until its version is kept or its ending is; on record the
+        # background worker is started here and this command does not wait for it; on off
+        # nothing is started (factory_core/plain.py).
+        plain.reword_before_writing(bead, kind, question, round_parts, record["repo"])
         # The comment first, so the label never advertises an Ask with no fields to read.
         bd_write(bead, "comments", "add", bead, ask_comment(record))
         if kind != GATE:
@@ -492,10 +505,6 @@ def ask(argv, asked=None, pane=None):
             # history, and this Ask's answer must be asked for again (fac-as77.1.5).
             bd_write(bead, "label", "remove", bead, LANDING_USED)
     news.happened(news.QUESTION, record["project"], question_news_text(record["project"], bead, kind, question))
-    # The plain-words rewriter sees the question as written, once it is written: on record it
-    # runs in the background and this command does not wait for it, on on it runs here, and on
-    # off nothing is started (factory_core/plain.py).
-    plain.question_recorded(bead, kind, question, round_parts, record["repo"])
     delivery = "show the question in full in the pane, once: not again where it already stands there."
     if kind == GATE:
         # A gate waits in Archon's queue, so its record carries no label: a label would make
@@ -809,6 +818,11 @@ def asks_for_group(reader, group, limits, paused_in, gates_only=False, open_only
         bead_asks, asks_unreadable = project_asks(reader, open_only=open_only, limits=limits, beads=beads)
     listed = []
     for ask in gates + bead_asks:
+        # His version, where the setting is on: plain.py alone decides what a screen is
+        # shown, and a still-waiting question with no version kept yet starts its rewrite
+        # in the background there. Off and on record it answers nothing, so the Ask stands
+        # as it was read; the text form prints the original field either way.
+        ask.update(plain.shown_for(ask.get("bead"), ask.get("question", ""), ask.get("round"), reader, ask.get("kind"), waiting=ask.get("status") == "open"))
         ask["project"] = project_name(checkout_for_label(group, ask.get("asking_pane")) or fallback)
         if gates_only:
             # The reader whose queue held the gate, so a caller reading every project's gates in
@@ -831,7 +845,11 @@ def mac_wide_limits():
 
 
 def print_asks(found, as_json):
-    """The Asks found, as JSON or as the verb's text list."""
+    """The Asks found, as JSON or as the verb's text list.
+
+    The text list is what agents read, so it prints the original as written even where the
+    JSON beside it carries his version in `question`.
+    """
     if as_json:
         print(json.dumps(found, indent=2))
         return
@@ -842,7 +860,7 @@ def print_asks(found, as_json):
         if ask.get("asking_pane"):
             heading += f"  asked by {ask['asking_pane']}"
         print(heading)
-        for line in ask["question"].split("\n"):
+        for line in (ask.get("original") or ask["question"]).split("\n"):
             print(f"  {line}")
         if ask.get("video"):
             print(f"  Video: {ask['video']}")

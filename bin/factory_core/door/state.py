@@ -227,14 +227,16 @@ def _already_in_asks(event, asks):
 
     `factory ask` writes the event as asks.question_news_text with the question flattened
     to one line by the feed, so an event is left out only where an open Ask in this answer
-    carries that same project and kind and those same words — never on a near match.
+    carries that same project and kind and those same words — never on a near match. The
+    words compared are the original as written, which the Ask carries beside his version
+    where PLAIN_WORDS is on.
     """
     if event.get("kind") != news_mod.QUESTION or not isinstance(event.get("text"), str):
         return False
     for ask in asks or []:
         if not isinstance(ask, dict):
             continue
-        sentence = asks_mod.question_news_text(ask.get("project"), ask.get("bead"), ask.get("kind"), str(ask.get("question", "")))
+        sentence = asks_mod.question_news_text(ask.get("project"), ask.get("bead"), ask.get("kind"), str(ask.get("original") or ask.get("question", "")))
         if event.get("project") == ask.get("project") and event["text"] == " ".join(sentence.split()):
             return True
     return False

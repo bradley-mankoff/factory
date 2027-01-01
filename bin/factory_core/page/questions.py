@@ -7,6 +7,7 @@ import os
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from factory_core import plain as plain_module
 from factory_core.asks import LABEL, latest_ask_in, named_manager_pane, normalize_round
 from factory_core.epics import epic_branch_of
 from factory_core.page.reading import (
@@ -27,7 +28,10 @@ def shaped_asks(asks):
     them — a slideshow's beside a video's, each only for its kind — when it was
     asked and the pane that asked it, and — a grilling round's
     parts as `round`, a landing's change as `change` — beside its readable
-    question. An Ask list that cannot be read is no Asks here, never a guess at one.
+    question. Under PLAIN_WORDS=on the question and round are his version and `original`,
+    `original_round` and `not_reworded` ride beside them as factory asks gave them, as
+    `bead_asks` adds them for the Asks it reads itself. An Ask list that cannot be read
+    is no Asks here, never a guess at one.
     """
     if not isinstance(asks, list):
         return []
@@ -52,6 +56,14 @@ def shaped_asks(asks):
         round_parts = normalize_round(ask.get("round"))
         if round_parts is not None:
             entry["round"] = round_parts
+        original = ask.get("original")
+        if isinstance(original, str):
+            entry["original"] = original
+        original_round = normalize_round(ask.get("original_round"))
+        if original_round is not None:
+            entry["original_round"] = original_round
+        if ask.get("not_reworded") is True:
+            entry["not_reworded"] = True
         change = text_or_none(ask.get("change"))
         if change:
             entry["change"] = change
@@ -470,6 +482,10 @@ def bead_asks(repo, beads):
                 _LAST_BEAD_ASK.pop((folder, bead_id), None)
             return None
         [entry] = shaped_asks([{**fields, "bead": bead_id, "asking_pane": fields.get("asking_pane") or manager_pane}])
+        # His version where the setting is on, through plain.py alone: an Ask read from its
+        # Bead here carries the same shown and original fields factory asks JSON gives, and
+        # a waiting Ask with no version kept starts its rewrite in the background there.
+        entry.update(plain_module.shown_for(bead_id, entry["question"], entry.get("round"), repo, entry.get("kind"), waiting=True))
         with _LAST_BEAD_ASK_LOCK:
             # A fresh comments entry carries no judging context —
             # ask_context recomputes it from the project's Beads — so
@@ -562,7 +578,11 @@ def ask_demo(ask):
     # from a project could let the two halves name different folders.
     folder = os.path.realpath(FACTORY_DEMOS)
     linked = {kind: ask[kind] for kind in DEMO_ENDINGS}
-    named = {kind: named_demo_in(ask["question"], ending) for kind, ending in DEMO_ENDINGS.items()}
+    # A demo named in the question is found in the original as written, which a reworded
+    # version shown instead may carry differently: the links in a question are read from
+    # the original, as the Shared design says.
+    written = ask.get("original") if isinstance(ask.get("original"), str) and ask.get("original") else ask["question"]
+    named = {kind: named_demo_in(written, ending) for kind, ending in DEMO_ENDINGS.items()}
     for texts in (linked, named):
         found = {kind: at for kind, text in texts.items() if text and (at := demo_at(text, folder))}
         if found:
