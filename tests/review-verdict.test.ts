@@ -232,7 +232,7 @@ void test("a build refusal with no findings briefs the next round as the shell s
 	assert.equal(result.status, 0, result.stderr);
 	const verdict = verdictOf(result.stdout);
 	assert.equal(verdict.next, "rework");
-	assert.equal(verdict.rework_brief, "The spec review withheld approval of your last round: Refused: no test.\n\nBefore you finish, run the narrow check for this Bead: scripts/check --reach\nChange a file for at least one finding that holds. A rework that changes no file ends the Run, and the Epic Owner judges your reasons from the last message.", "the brief holds no blank lines the shell step's command substitutions stripped");
+	assert.equal(verdict.rework_brief, "The spec review withheld approval of your last round: Refused: no test.\n\nBefore you finish, run the narrow check for this Bead: scripts/check --reach\nChange a file for at least one finding that holds. A rework that changes no file ends the Run, and the Epic Manager judges your reasons from the last message.", "the brief holds no blank lines the shell step's command substitutions stripped");
 	assert.ok(verdict.earlier_findings.endsWith("Every other new finding is a note, or small when it is no more than that."), "the earlier findings end where the shell step's ended, with no trailing line ends");
 });
 

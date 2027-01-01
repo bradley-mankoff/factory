@@ -151,6 +151,8 @@ void test("a final message showing whole a question that waits in its own name i
 	assert.equal(showsOwnWaitingQuestion("Move develop onto main?", asks, "pm-calc"), false, "only part of the waiting question shown is not the whole of it");
 	assert.equal(showsOwnWaitingQuestion(WAITING_QUESTION, [ownWaitingAsk({ asking_pane: "pm-other" })], "pm-calc"), false, "a question asked by another Manager is not in its own name");
 	assert.equal(showsOwnWaitingQuestion(WAITING_QUESTION, [ownWaitingAsk({ asking_pane: null })], "pm-calc"), false, "a question naming no asking Manager is not in its own name");
+	assert.equal(showsOwnWaitingQuestion(WAITING_QUESTION, [ownWaitingAsk({ asking_pane: "eo-calc-fac-9" })], "em-calc-fac-9"), true, "a question asked under the eo- label waits in the renamed em- session's own name");
+	assert.equal(showsOwnWaitingQuestion(WAITING_QUESTION, [ownWaitingAsk({ asking_pane: "em-calc-fac-9" })], "eo-calc-fac-9"), true, "and the other way round, while the agent still runs under eo-...");
 	assert.equal(showsOwnWaitingQuestion(WAITING_QUESTION, [ownWaitingAsk({ status: "answered" })], "pm-calc"), false, "an answered question no longer waits");
 	assert.equal(showsOwnWaitingQuestion(WAITING_QUESTION, [], "pm-calc"), false, "no waiting question means nothing is shown");
 	assert.equal(

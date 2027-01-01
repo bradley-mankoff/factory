@@ -339,8 +339,8 @@ void test("plain names are written for the roles a Chains file holds, whatever t
 	const labelOf = (name: string) => data.chains?.roles.find((each) => each.name === name)?.label;
 	assert.equal(labelOf("gm"), "GM", "gm reads GM");
 	assert.equal(labelOf("pm"), "Project Manager", "pm reads Project Manager");
-	assert.equal(labelOf("eo"), "Epic Owner", "eo reads Epic Owner");
 	assert.equal(labelOf("em"), "Epic Manager", "em reads Epic Manager");
+	assert.equal(labelOf("eo"), undefined, "the gone role is not listed even where the file still holds its line");
 	assert.equal(labelOf("spec-review"), "Spec review", "spec-review reads Spec review");
 	assert.equal(labelOf("extra-role"), undefined, "a role the file no longer holds is not listed");
 	const saved = await save(page, { role: "pm", expected: [], entries: [{ model: "test-provider/beta", thinking: "low", seats: [], fast: false }] });
@@ -522,7 +522,7 @@ const workFacts = (): ScreenChains => ({
 });
 
 /** A role's plain name as the Bead writes it, for finding its section by its heading. */
-const headingOf = (name: string): string => ({ gm: "GM", pm: "Project Manager", eo: "Epic Owner", em: "Epic Manager" })[name] ?? name.split("-").map((word, place) => (place === 0 ? word.charAt(0).toUpperCase() + word.slice(1) : word)).join(" ");
+const headingOf = (name: string): string => ({ gm: "GM", pm: "Project Manager", em: "Epic Manager" })[name] ?? name.split("-").map((word, place) => (place === 0 ? word.charAt(0).toUpperCase() + word.slice(1) : word)).join(" ");
 
 const roleSection = (screen: { body: PageElement }, name: string): PageElement =>
 	the(screen.body, `the ${name} role`, (each) => each.className.split(" ").includes("chain-role") && all(each).some((kid) => kid.className.split(" ").includes("chain-role-name") && kid.textContent === headingOf(name)));
@@ -594,14 +594,13 @@ void test("every role is headed by its plain name, never a code, and a hyphenate
 	const facts: ScreenChains = { models: offeredModels, thinking: thinkingLevels, roles: [
 		{ name: "gm", label: "GM", entries: [] },
 		{ name: "pm", label: "Project Manager", entries: [] },
-		{ name: "eo", label: "Epic Owner", entries: [] },
 		{ name: "em", label: "Epic Manager", entries: [] },
 		{ name: "spec-review", label: "Spec review", entries: [] },
 	] };
 
 	const screen = await openScreen("chains", { "data.json": () => screenFacts(facts) }, "http://mac.test/chains/");
-	assert.deepEqual(withClass(screen.body, "chain-role-name").map((each) => each.textContent), ["GM", "Project Manager", "Epic Owner", "Epic Manager", "Spec review"]);
-	assert.doesNotMatch(seen(screen.body).join("\n"), /(^|\n)(gm|pm|eo|em|spec-review)(\n|$)/, "no heading is a code");
+	assert.deepEqual(withClass(screen.body, "chain-role-name").map((each) => each.textContent), ["GM", "Project Manager", "Epic Manager", "Spec review"]);
+	assert.doesNotMatch(seen(screen.body).join("\n"), /(^|\n)(gm|pm|em|spec-review)(\n|$)/, "no heading is a code");
 });
 
 void test("moving, thinking, finding by typing and removing on one role, then saving, sends that role's new Chain with what it held when the page opened", async () => {
@@ -1198,7 +1197,7 @@ void test("folded, the page is a list to read: each role's name, first model and
 				{ model: "test-provider/beta", thinking: "medium", seats: [], fast: false },
 				{ model: "test-provider/gamma", thinking: "low", seats: [], fast: false, unavailable: true },
 			] },
-			{ name: "eo", label: "Epic Owner", entries: [{ model: "gone-provider/old", thinking: "max", seats: [], fast: false, unavailable: true }] },
+			{ name: "em", label: "Epic Manager", entries: [{ model: "gone-provider/old", thinking: "max", seats: [], fast: false, unavailable: true }] },
 			{ name: "pm", label: "Project Manager", entries: [] },
 		],
 	};
@@ -1213,14 +1212,14 @@ void test("folded, the page is a list to read: each role's name, first model and
 	assert.deepEqual(withClass(roleSection(screen, "work"), "chain-summary-unavailable").map((each) => each.textContent), [" · 1 unavailable"], "in the mark's own span, where the refused colour stands");
 	assert.doesNotMatch(workWords, /test-provider\/beta/, "the models after the first are not shown folded");
 	assert.equal(isOpen(roleSection(screen, "work")), false, "every role starts folded");
-	const eoWords = seen(roleSection(screen, "eo")).join("");
-	assert.match(eoWords, /Epic Owner/);
-	assert.match(eoWords, /gone-provider\/old/);
-	assert.match(eoWords, /max/);
-	assert.match(eoWords, /1 unavailable/, "a first model this Mac cannot use is marked in the folded row");
+	const emWords = seen(roleSection(screen, "em")).join("");
+	assert.match(emWords, /Epic Manager/);
+	assert.match(emWords, /gone-provider\/old/);
+	assert.match(emWords, /max/);
+	assert.match(emWords, /1 unavailable/, "a first model this Mac cannot use is marked in the folded row");
 	assert.match(seen(roleSection(screen, "pm")).join(" "), /No models/);
 
-	for (const name of ["work", "eo", "pm"]) {
+	for (const name of ["work", "em", "pm"]) {
 		const words = seen(roleSection(screen, name)).join(" ");
 		assert.doesNotMatch(words, /Add model|Remove|Move up|Move down/, `${name} shows no editing controls while folded`);
 		assert.ok(withClass(roleSection(screen, name), "chain-save").every((each) => each.hidden), `${name} shows no Save while folded`);
@@ -1299,35 +1298,35 @@ void test("the model finder shows only after a tap on the model's name, and an a
 	assert.equal(finderShown(picked), false, "choosing a model puts its finder away");
 });
 
-void test("chains/#eo opens the Epic Owner's role and scrolls to it, and an unknown name opens the page with every role folded", async () => {
+void test("chains/#em opens the Epic Manager's role and scrolls to it, and an unknown name opens the page with every role folded", async () => {
 	const facts: ScreenChains = {
 		models: offeredModels,
 		thinking: thinkingLevels,
 		roles: [
 			{ name: "work", label: "Work", entries: [{ model: "test-provider/alpha", thinking: "high", seats: [], fast: false }] },
-			{ name: "eo", label: "Epic Owner", entries: [{ model: "test-provider/beta", thinking: "xhigh", seats: [], fast: false }] },
+			{ name: "em", label: "Epic Manager", entries: [{ model: "test-provider/beta", thinking: "xhigh", seats: [], fast: false }] },
 			{ name: "pm", label: "Project Manager", entries: [] },
 		],
 	};
 
-	const linked = await openScreen("chains", { "data.json": () => screenFacts(facts) }, "http://mac.test/chains/#eo");
-	assert.ok(isOpen(roleSection(linked, "eo")), "the named role stands open");
+	const linked = await openScreen("chains", { "data.json": () => screenFacts(facts) }, "http://mac.test/chains/#em");
+	assert.ok(isOpen(roleSection(linked, "em")), "the named role stands open");
 	assert.equal(isOpen(roleSection(linked, "work")), false, "and the others stay folded");
 	assert.equal(isOpen(roleSection(linked, "pm")), false);
-	assert.ok(roleSection(linked, "eo").scrolls > 0, "and the page scrolled to it");
-	assert.match(seen(roleSection(linked, "eo")).join(" "), /test-provider\/beta/);
+	assert.ok(roleSection(linked, "em").scrolls > 0, "and the page scrolled to it");
+	assert.match(seen(roleSection(linked, "em")).join(" "), /test-provider\/beta/);
 	const unknown = await openScreen("chains", { "data.json": () => screenFacts(facts) }, "http://mac.test/chains/#nosuchrole");
 
-	for (const name of ["work", "eo", "pm"]) {
+	for (const name of ["work", "em", "pm"]) {
 		assert.equal(isOpen(roleSection(unknown, name)), false, `${name} stays folded for an unknown address`);
 		assert.equal(roleSection(unknown, name).scrolls, 0, "and nothing scrolls");
 	}
 });
 
-void test("in Chrome at 375 by 812, eleven folded roles fit one screen, each showing its first model and thinking level, the three-model role saying how many more follow", async (t) => {
+void test("in Chrome at 375 by 812, ten folded roles fit one screen, each showing its first model and thinking level, the three-model role saying how many more follow", async (t) => {
 	const mac = factoryHome();
-	const roles = factoryRoles().slice(0, 11);
-	assert.equal(roles.length, 11, "the eleven roles this Mac lists");
+	const roles = factoryRoles().slice(0, 10);
+	assert.equal(roles.length, 10, "the ten roles this Mac lists");
 	const scratch = scratchChains(mac, factoryRoles());
 	const held: Record<string, Json> = {};
 	roles.forEach((role, place) => {
@@ -1342,7 +1341,7 @@ void test("in Chrome at 375 by 812, eleven folded roles fit one screen, each sho
 	if (opened === null) {return;}
 
 	const chromePage = opened.page;
-	await until("the eleven folded roles", async () => (await chromePage.locator(".chain-role").count()) === 11);
+	await until("the ten folded roles", async () => (await chromePage.locator(".chain-role").count()) === 10);
 
 	type Measured = { height: number; modelsAt: Array<number>; sections: Array<{ bottom: number; text: string }>; visibleSaves: number };
 
@@ -1368,11 +1367,11 @@ void test("in Chrome at 375 by 812, eleven folded roles fit one screen, each sho
 	assert.match(measured.sections[0]?.text ?? "", /2 more/, "the role with three models says how many more follow");
 	assert.equal(measured.visibleSaves, 0, "and no Save stands anywhere folded");
 	await chromePage.goto("about:blank");
-	await chromePage.goto(`http://127.0.0.1:${page.port}/chains/#eo`);
-	await until("the Epic Owner folded row open", async () => (await chromePage.locator("#eo .chain-fold").evaluate((button) => button.getAttribute("aria-expanded") === "true")) === true);
-	const eoBox = await chromePage.locator("#eo").boundingBox();
-	assert.ok(eoBox && eoBox.y >= 0 && eoBox.y < 812, "chains/#eo lands on the Epic Owner's role in view");
-	assert.ok(await chromePage.locator("#eo .chain-entry .chain-model").first().isVisible(), "its models stand open there");
+	await chromePage.goto(`http://127.0.0.1:${page.port}/chains/#em`);
+	await until("the Epic Manager folded row open", async () => (await chromePage.locator("#em .chain-fold").evaluate((button) => button.getAttribute("aria-expanded") === "true")) === true);
+	const emBox = await chromePage.locator("#em").boundingBox();
+	assert.ok(emBox && emBox.y >= 0 && emBox.y < 812, "chains/#em lands on the Epic Manager's role in view");
+	assert.ok(await chromePage.locator("#em .chain-entry .chain-model").first().isVisible(), "its models stand open there");
 });
 
 void test("in Chrome, an open role with ten models keeps its folded row at the top while its later entries scroll under it", async (t) => {
@@ -1382,27 +1381,27 @@ void test("in Chrome, an open role with ten models keeps its folded row at the t
 	const held: Record<string, Json> = {};
 
 	for (const role of roles) {
-		held[role] = role === "eo"
+		held[role] = role === "em"
 			? Array.from({ length: 10 }, (_each, place) => ({ model: offeredModels[place % offeredModels.length], thinking: "high" }))
 			: [{ model: "test-provider/alpha", thinking: "high" }];
 	}
 
 	writeFileSync(scratch.file, `${JSON.stringify(held, null, 2)}\n`);
 	const { page } = await serveChains(mac, scratch.program);
-	const opened = await openPage(t, `http://127.0.0.1:${page.port}/chains/#eo`);
+	const opened = await openPage(t, `http://127.0.0.1:${page.port}/chains/#em`);
 
 	if (opened === null) {return;}
 
 	const chromePage = opened.page;
-	await until("the Epic Owner's ten models", async () => (await chromePage.locator("#eo .chain-entry").count()) === 10);
-	const seventh = chromePage.locator("#eo .chain-entry").nth(6);
+	await until("the Epic Manager's ten models", async () => (await chromePage.locator("#em .chain-entry").count()) === 10);
+	const seventh = chromePage.locator("#em .chain-entry").nth(6);
 	const seventhBox = await seventh.boundingBox();
 	assert.ok(seventhBox, "the seventh entry stands on the page");
 
 	await chromePage.evaluate((where: string) => window.scrollTo(0, window.scrollY + Number(where)), String(seventhBox.y - 250));
 
 	const foldBox = await until("the open role's row held at the top", async () => {
-		const box = await chromePage.locator("#eo .chain-fold").boundingBox();
+		const box = await chromePage.locator("#em .chain-fold").boundingBox();
 
 		return box && box.y >= 0 && box.y <= 2 ? {y: box.y} : false;
 	}, 5);

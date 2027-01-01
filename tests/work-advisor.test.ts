@@ -310,7 +310,6 @@ const prepareRun = (mode: string, timeout: string, place: (dir: string) => Place
 		WORKFLOW_ID: "run-1",
 		FACTORY_PM_AGENT: "pm-test",
 		FACTORY_EM_EPIC: "fac-test-0",
-		FACTORY_EO_EPIC: "fac-test-0",
 		FACTORY_CHECK: `touch ${checkSentinel}`,
 		FACTORY_BASE_BRANCH: "main",
 		FACTORY_BASE_COMMIT: baseCommit,

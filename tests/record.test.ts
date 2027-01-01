@@ -646,15 +646,15 @@ void test("a sub-agent on a Chain role takes the Chain's role, not its sending M
 	const machine = makeMachine();
 
 	try {
-		// The sending pane is an Owner's, whose role is eo; the sub-agent sits on
+		// The sending pane is a Manager's, whose role is em; the sub-agent sits on
 		// chain/pm, so its role is pm before its answer and after it.
-		const print = runPrintSession(machine, { FACTORY_PM_AGENT: "eo-factory-x" }, chainModelFixture, "chain/pm");
+		const print = runPrintSession(machine, { FACTORY_PM_AGENT: "em-factory-x" }, chainModelFixture, "chain/pm");
 		assert.equal(print.status, 0, print.stderr);
 		assert.match(print.stdout, /answered/);
 
 		const subAgent = await waitForRow(() => sessionRecords(machine, ["--all"]), (row) => row.kind === "helper", "the Chain sub-agent's own row");
-		assert.equal(subAgent.pane, "eo-factory-x", "the row still names the pane that sent it");
-		assert.equal(subAgent.role, "pm", "the Chain's role, not the pane's eo");
+		assert.equal(subAgent.pane, "em-factory-x", "the row still names the pane that sent it");
+		assert.equal(subAgent.role, "pm", "the Chain's role, not the pane's em");
 		assert.equal(subAgent.login, "claude-bridge");
 		assert.equal(subAgent.model, "claude-opus-served");
 		assert.equal(subAgent.thinking_level, "high");
@@ -1083,10 +1083,10 @@ void test("a Chain session records its role with login and model empty until its
 void test("a Chain session with no announcement takes its login, model and thinking level from its answer, and a thinking-level change on the Chain changes nothing", async () => {
 	const machine = makeMachine();
 
-	// The pane is an Owner's (eo), so the Chain's pm is the only place role pm can
+	// The pane is a Manager's (em), so the Chain's pm is the only place role pm can
 	// come from before the answer and after it.
 	const pi = startPi(machine, {
-		FACTORY_PM_AGENT: "eo-factory-x",
+		FACTORY_PM_AGENT: "em-factory-x",
 	}, ["-ne", "-e", chainModelFixture, "-e", extension], "chain/pm");
 
 	try {
@@ -1347,12 +1347,12 @@ void test("leaving a Chain mid-answer keeps the new model in the session row and
 	const machine = makeMachine();
 	fs.writeFileSync(machine.hold, "");
 
-	const pi = startPi(machine, { FACTORY_PM_AGENT: "eo-factory-x" }, ["-ne", "-e", chainModelFixture, "-e", extension], "chain/pm");
+	const pi = startPi(machine, { FACTORY_PM_AGENT: "em-factory-x" }, ["-ne", "-e", chainModelFixture, "-e", extension], "chain/pm");
 
 	try {
 		await pi.ready();
 		const before = await waitForRow(() => sessionRecords(machine), () => true, "the Chain session row");
-		assert.equal(before.role, "pm", "the Chain's role before the answer, not the pane's eo");
+		assert.equal(before.role, "pm", "the Chain's role before the answer, not the pane's em");
 		assert.equal(before.login, "");
 
 		await pi.prompt("a held turn");
@@ -1360,7 +1360,7 @@ void test("leaving a Chain mid-answer keeps the new model in the session row and
 		await pi.setModel("reply-test", "reply");
 		const changed = await waitForRow(() => sessionRecords(machine), (row) => row.model === "reply", "the hand-picked model");
 		assert.equal(changed.login, "reply-test");
-		assert.equal(changed.role, "eo", "a hand-picked Manager takes its pane's role");
+		assert.equal(changed.role, "em", "a hand-picked Manager takes its pane's role");
 
 		fs.rmSync(machine.hold);
 		await pi.idle();
@@ -1368,7 +1368,7 @@ void test("leaving a Chain mid-answer keeps the new model in the session row and
 		const [after] = sessionRecords(machine);
 		assert.equal(after.login, "reply-test", "the held answer does not put the Chain seat back");
 		assert.equal(after.model, "reply");
-		assert.equal(after.role, "eo");
+		assert.equal(after.role, "em");
 		const [call] = await waitForCallRows(machine, 1);
 		assert.equal(call.login, "claude-bridge", "the answer's own call row keeps the seat it ran on");
 		assert.equal(call.model, "claude-opus-served");

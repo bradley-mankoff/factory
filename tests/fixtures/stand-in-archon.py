@@ -27,7 +27,8 @@ it records its Run, prints nothing and hangs; holding anything else, it hangs be
 anything; either way it writes its process number to $STAND_INS/archon-hang.pid first. While
 $STAND_INS/archon-hold-start stands, a start waits until the file is removed, however long that
 takes, which is a test's to decide. Each start's environment and folder are written to
-$STAND_INS/started-<run id>.json.
+$STAND_INS/started-<run id>.json. `archon complete [--force] <branch>` removes the worktree
+standing on that branch and leaves the Run listed, as the real command does.
 """
 import fcntl
 import json
@@ -166,6 +167,8 @@ elif args[:2] in (["workflow", "run"], ["workflow", "resume"]):
         hang()
     if args[1] == "resume":
         run = next((each for each in runs if each["id"] == args[2]), None) or {"id": args[2]}
+        if run.get("status") == "running" and run.get("owner") != "unreachable":
+            sys.exit(f"Run {args[2]} is still running: its owner answers on this host. Resuming it would start a second executor, so run {args[2]} was not changed. Resume it once that process is gone")
         if hanging != "silent":
             print(f"Started 'resume' for run {args[2]} in the background.", flush=True)
     else:

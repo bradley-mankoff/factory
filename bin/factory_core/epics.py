@@ -5,7 +5,8 @@ shell and Python. The names of those labels are this module's alone. A shell ste
 
     factory epic <bead or epic id>                    the Epic that holds it, as data
     factory epic <bead or epic id> <field>            one field: id, title, short_name, status, priority,
-                                                      branch, approved (heads, one a line), landed (yes or "")
+                                                      branch, approved (heads, one a line), landed (yes or ""),
+                                                      building (yes or "")
     factory epic --on <branch>                        the ids of the open Epics whose branch this is; exits 1
                                                       for none, and 2 when the Beads could not be read
     factory epic <epic id> approve <head> --on <base> the final review approved this head against this base
@@ -18,13 +19,22 @@ head or another base never lands anything. One approval lands once: landing mark
 fresh approval clears the mark. Moving an approval puts the new one on before the old comes off, and
 takes it off again when the caller's next step fails, by moving it back.
 """
+import base64
+import hashlib
 import json
 import os
 import subprocess
 import sys
 
-from factory_core.place import verb_usage
+from factory_core.place import BUILDING_FOLDER, verb_usage
+from factory_core.projects import beads_folder, beads_signature
 from factory_core.reads import bd_json, run_bd
+
+
+# The label an Epic carries while `factory build` is building it, put on by that command's start
+# and taken off when it starts the final review or is stopped, so whether an Epic is being built
+# stands on its Bead and nowhere else.
+BUILDING = "building"
 
 
 # The label a landing that happened leaves on the Bead whose approval it used, so one
@@ -428,6 +438,109 @@ def approved_heads(labels):
     return found
 
 
+def is_building(bead):
+    """Whether an Epic's Bead carries the building label. The one reading of that label, for
+    `factory epic`'s field and for factory_core/building.py alike."""
+    return BUILDING in (bead.get("labels") or [])
+
+
+def _kept_building_epics_path(folder):
+    """The kept answer for one project's Beads folder, in the building folder, named for that folder.
+
+    The name is a digest of the folder's own path, so two projects whose folders share a name
+    keep separate answers, and a kept file can be found in the building folder by its ending.
+    """
+    digest = hashlib.sha256(os.path.realpath(folder).encode()).hexdigest()
+    return os.path.join(BUILDING_FOLDER, f"{digest}.building-epics.json")
+
+
+def _kept_building_epics(folder, signature):
+    """The kept marked Epics read from a folder at `signature`, or None where none stands for it.
+
+    A kept file that is missing, cut off, unreadable, written for another folder, or holding
+    another shape or another state answers None, so the caller asks bd: a kept answer that
+    cannot be read is never a failed look.
+    """
+    try:
+        with open(_kept_building_epics_path(folder), encoding="utf8") as handle:
+            held = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(held, dict) or held.get("beads_folder") != os.path.realpath(folder):
+        return None
+    manifests, epics = held.get("manifests"), held.get("epics")
+    if not isinstance(manifests, list) or not isinstance(epics, list) or not all(isinstance(each, str) for each in epics):
+        return None
+    if not all(isinstance(each, list) and len(each) == 2 and all(isinstance(word, str) for word in each) for each in manifests):
+        return None
+    try:
+        kept_signature = tuple(sorted((each[0], base64.b64decode(each[1], validate=True)) for each in manifests))
+    except ValueError:
+        return None
+    return epics if kept_signature == signature else None
+
+
+def _keep_building_epics(folder, signature, epics):
+    """Keeps one answer bd gave, beside the state it was read from, for the next look.
+
+    Written whole under a name of this process's own and moved into place, so a look reading
+    it never sees half of it, and two looks writing at once leave one whole answer or the
+    other. Best effort: a kept file that cannot be written loses only the saving, never the
+    answer this look has just read.
+    """
+    path = _kept_building_epics_path(folder)
+    temporary = f"{path}.{os.getpid()}.new"
+    try:
+        os.makedirs(BUILDING_FOLDER, exist_ok=True)
+        with open(temporary, "w", encoding="utf8") as handle:
+            json.dump(
+                {
+                    "beads_folder": os.path.realpath(folder),
+                    "manifests": [[where, base64.b64encode(bytes_held).decode()] for where, bytes_held in signature],
+                    "epics": epics,
+                },
+                handle,
+            )
+            handle.write("\n")
+        os.replace(temporary, path)
+    except OSError:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+
+
+def building_epics(repo, hard_deadline=None):
+    """The ids of a project's Epics marked as being built, or None where Beads could not answer.
+
+    One listing by the building label, as `root_beads` lists by the root label: the look of
+    bin/run-slots asks it for each project on this Mac, so an Epic being built goes on after a
+    missed ending or a restart, whatever the watchdog's setting. So does the watchdog's own
+    look, every two minutes, so the last answer stands in a file in the building folder beside
+    the state of the project's Beads it was read from (`beads_signature`), and a look whose
+    state is that same answers from there without asking bd. The state is taken before bd is
+    asked, so a write during the read changes it after it was taken and the next look reads
+    the project again. An answer bd did not give is never kept, and a project whose state
+    cannot be named is asked every time."""
+    folder = beads_folder(repo)
+    signature = beads_signature(folder)
+    if signature is not None:
+        kept = _kept_building_epics(folder, signature)
+        if kept is not None:
+            return list(kept)
+    listed = bd_json("-C", repo, "list", "--all", "--label", BUILDING, "--json", "--limit", "0", hard_deadline=hard_deadline)
+    if not isinstance(listed, list):
+        return None
+    found = [
+        str(each["id"])
+        for each in listed
+        if isinstance(each, dict) and each.get("id") and each.get("issue_type") in (None, "epic") and is_building(each)
+    ]
+    if signature is not None:
+        _keep_building_epics(folder, signature, found)
+    return found
+
+
 def as_data(bead):
     """An Epic's facts, from its Bead."""
     labels = bead.get("labels") or []
@@ -436,7 +549,7 @@ def as_data(bead):
         "id": bead.get("id", ""), "title": bead.get("title", ""), "short_name": metadata.get("short_name", ""),
         "status": bead.get("status", ""), "priority": bead.get("priority", 2), "branch": epic_branch_of(bead) or "",
         "approved": [{"head": head, "on": sorted(bases)} for head, bases in approved_heads(labels).items()],
-        "landed": "yes" if LANDING_USED in labels else "",
+        "landed": "yes" if LANDING_USED in labels else "", "building": "yes" if is_building(bead) else "",
     }
 
 

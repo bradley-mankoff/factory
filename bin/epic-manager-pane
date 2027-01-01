@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Which Manager a line about a Bead's Epic belongs with, for the programs that write to one.
+
+    epic-manager-pane --manager <bead id>  the Epic Manager's pane where he qualifies, else nothing
+    epic-manager-pane --hears <bead id> [<starter pane>]
+                                       the Manager that hears of this Epic: that Epic Manager where
+                                       he qualifies, otherwise the project's Project Manager,
+                                       otherwise the starter pane given, else nothing
+    epic-manager-pane --main-checkout    the project's main checkout, from any of its worktrees,
+                                       or the folder this runs in when that is in no repo
+
+He qualifies where a line belongs with him: he runs, or he has run and stopped on an Epic that
+is not closed. A Manager this Mac has no record of does not. --manager prints nothing (and ends
+well) where he does not, as bin/pm-pane --kind prints nothing for a label of no kind, and so
+does a Bead bd names no Epic for. The callers need no second rule for which Manager hears of
+an Epic: bin/finish and the factory-resolver Workflow both ask --hears, and record or address
+a clash question for that one Manager.
+"""
+import os
+import sys
+
+from factory_core.epics import epic_of_bead
+from factory_core.managers import every, label_for
+from factory_core.projects import main_checkout
+
+
+def qualifying_manager(main, bead):
+    """The pane of the Bead's Epic Manager where it qualifies (see the top), else ''."""
+    epic = epic_of_bead(main, bead)
+    named = label_for(main, str(epic["id"]), "em") if epic and epic.get("id") else ""
+    legacy = label_for(main, str(epic["id"]), "eo") if epic and epic.get("id") else ""
+    known = [each for each in every() if each.label in (named, legacy)] if named or legacy else []
+    # A Manager still running under its pre-rename label is named by that label, which is the
+    # file its line belongs in, so that label is tried first; a stopped one is named by the
+    # em label, under which it comes back. The retired agent's records stand under neither
+    # label here: install set them aside under another label and role.
+    for label in (legacy, named):
+        if label and any(each.running and each.label == label for each in known):
+            return label
+    if known and epic.get("status") != "closed":
+        return named or legacy
+    return ""
+
+
+def main(argv):
+    """Runs the one form named: --manager, --hears or --main-checkout."""
+    if len(argv) == 1 and argv[0] == "--main-checkout":
+        print(main_checkout(os.getcwd()))
+        return
+    if argv[:1] == ["--manager"] and len(argv) == 2:
+        pane = qualifying_manager(main_checkout(os.getcwd()), argv[1])
+        if pane:
+            print(pane)
+        return
+    if argv[:1] == ["--hears"] and len(argv) in (2, 3):
+        here = main_checkout(os.getcwd())
+        pane = qualifying_manager(here, argv[1]) or label_for(here) or (argv[2] if len(argv) == 3 else "")
+        if pane:
+            print(pane)
+        return
+    sys.exit("usage: epic-manager-pane --manager <bead id> | --hears <bead id> [<starter pane>] | --main-checkout")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

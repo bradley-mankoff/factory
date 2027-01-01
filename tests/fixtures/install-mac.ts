@@ -107,6 +107,8 @@ export type Mac = {
 		bd: string;
 		// Each `uv tool install` install asks for, so a test sees whether it ensured code-review-graph.
 		uv: string;
+		// Each `herdr` call, so a test sees which panes an install closed.
+		herdr: string;
 		// Each `provider add pi` the Archon stand-in was asked for, so a test sees a retry.
 		providerAdd: string;
 		// When each `provider add pi` attempt began, in epoch milliseconds from the
@@ -371,6 +373,7 @@ const logsIn = (dir: string): Mac["logs"] => ({
 	// the demo folder to the tailnet.
 	tailscale: join(dir, "tailscale.log"),
 	uv: join(dir, "uv.log"),
+	herdr: join(dir, "herdr.log"),
 	providerAdd: join(dir, "provider-add.log"),
 	providerAddStarted: join(dir, "provider-add.started"),
 	providerAddStdin: join(dir, "provider-add.stdin"),
@@ -894,7 +897,8 @@ exit 0`,
 	const herdrStandin = join(dir, "herdr");
 	stub(
 		herdrStandin,
-		`case "$1 $2" in
+		`printf '%s\n' "$*" >> "\${HERDR_LOG:-/dev/null}"
+case "$1 $2" in
 	"integration install")
 		[ "\${HERDR_INTEGRATION_FAILS:-}" = 1 ] && exit 1
 		[ -n "\${PI_CODING_AGENT_DIR-}" ] || exit 0
@@ -1141,6 +1145,7 @@ exit 0`;
 		GH_ACCOUNT: "4242 test-newcomer Test Newcomer",
 		PI_STANDIN: piStandin,
 		HERDR_STANDIN: herdrStandin,
+		HERDR_LOG: logs.herdr,
 		SWIFT_LOG: logs.swift,
 		CODESIGN_LOG: logs.codesign,
 		TAILSCALE_LOG: logs.tailscale,

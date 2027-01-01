@@ -83,8 +83,8 @@ function standInHerdr(bin: string): void {
  * that pane's HERDR_PANE_ID, which start would otherwise rename the live Manager's pane
  * with through the real herdr (fac-v8yg). The Archon home is a scratch one inside the
  * test's temporary HOME, and the Manager launch variables are cleared: a shell in a live
- * Epic Manager or Epic Owner pane exports the live ARCHON_HOME with its FACTORY_EM_EPIC
- * or FACTORY_EO_EPIC and its FACTORY_PM_BRANCH, and start would take the throwaway repo
+ * Epic Manager pane exports the live ARCHON_HOME with its FACTORY_EO_EPIC
+ * and its FACTORY_PM_BRANCH, and start would take the throwaway repo
  * for that Epic and register it in the live Archon through bin/archon-register
  * (fac-as77.41.1). A test that means
  * to start an Epic Manager names those variables itself, over this environment, exactly
@@ -440,8 +440,8 @@ function setLiveManagerEnv(fixture: ReturnType<typeof managerStartFixture>): () 
 
 	process.env.HOME = fixture.liveHome;
 	process.env.ARCHON_HOME = fixture.liveArchonHome;
-	process.env.FACTORY_EM_EPIC = "fac-live-canary";
-	process.env.FACTORY_EO_EPIC = "fac-live-canary-owner";
+	process.env.FACTORY_EM_EPIC = "fac-live-canary-manager";
+	process.env.FACTORY_EO_EPIC = "fac-live-canary-manager";
 	process.env.FACTORY_PM_BRANCH = "live-canary-branch";
 	process.env.FACTORY_NOTICES_FILE = join(fixture.liveHome, "live-notices.md");
 
@@ -476,7 +476,7 @@ function runManagerStart(fixture: ReturnType<typeof managerStartFixture>, extraE
 void test("a Manager start through startEnv carries no live Archon home or Manager launch variables from the calling shell", () => {
 	// The seam is the fixture's child environment and the archon-register call a
 	// start makes (fac-as77.41.1): run from a shell naming the live Archon home and
-	// an Epic Manager's or Owner's launch variables, start must run as a plain Project Manager
+	// an Epic Manager's launch variables, start must run as a plain Project Manager
 	// against a scratch Archon home, or it registers the throwaway repo in the live
 	// Archon. The Profile names no Archon home, so only startEnv can name the scratch
 	// one. This fails before the fixture change: the child inherits the canary home
@@ -491,7 +491,7 @@ void test("a Manager start through startEnv carries no live Archon home or Manag
 		const env = readStartCapture(fixture.capture);
 		assert.equal(env["archon_home"], fixture.scratchArchonHome, "the child carries the scratch Archon home, never the calling shell's live one");
 		assert.equal(env["em_epic"], "<unset>", "no inherited Epic Manager identity reaches the child");
-		assert.equal(env["eo_epic"], "<unset>", "no inherited Epic Owner identity reaches the child");
+		assert.equal(env["eo_epic"], "<unset>", "nor one under the pre-rename name");
 		assert.equal(env["pm_branch"], "<unset>", "no inherited branch reaches the child");
 		assert.equal(
 			env["notices_file"],
@@ -521,10 +521,12 @@ void test("an Epic Manager start through startEnv registers only with the scratc
 	// registers its repo with Archon, but the registration goes to the scratch
 	// Archon home startEnv names. This fails before the fixture change: the
 	// registration goes to the canary Archon stand-in instead.
-	const fixture = managerStartFixture("factory-pm-start-em-isolated-");
+	const fixture = managerStartFixture("factory-pm-start-eo-isolated-");
 
 	try {
-		const result = runManagerStart(fixture, { FACTORY_EM_EPIC: "fac-test-epic" });
+		// Named by the pre-rename environment, as a start command typed by a program of the
+		// version before the rename names it (fac-as77.189.9): the same start, taken canonical.
+		const result = runManagerStart(fixture, { FACTORY_EO_EPIC: "fac-test-epic" });
 		assert.equal(result.status, 0, `start still execs pi: ${result.stderr}`);
 		assert.equal(existsSync(fixture.liveLog), false, "no registration reaches the live-like Archon");
 		assert.match(
@@ -535,6 +537,7 @@ void test("an Epic Manager start through startEnv registers only with the scratc
 		const env = readStartCapture(fixture.capture);
 		assert.equal(env["archon_home"], fixture.scratchArchonHome, "the child carries the scratch Archon home, never the calling shell's live one");
 		assert.equal(env["em_epic"], "fac-test-epic", "the Epic the test means to start stands, the inherited canary does not");
+		assert.equal(env["eo_epic"], "<unset>", "and it stands under the new name only");
 		assert.equal(env["pm_branch"], "main", "the branch is the repo's own, never the inherited canary branch");
 		assert.equal(
 			env["notices_file"],

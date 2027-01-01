@@ -206,12 +206,12 @@ def _patch_project_entry(projects, repo, state, runs_known=None):
     Epic that holds each Bead — the same sorting the full build makes
     (`group_into_epics`), so a new question on an Epic with no section yet
     gives it one here, before the next full build reads its Runs and its
-    Owner's facts whole; a project left with nothing open, up or running
+    Manager's facts whole; a project left with nothing open, up or running
     leaves the page. A project the re-read puts in motion for the first
     time joins it, with no Run lines until the next full build reads them.
     """
     name = project_name(repo)
-    owners = dict(state.get("epic_owners") or {})
+    epic_managers = dict(state.get("epic_managers") or {})
     entry = next((each for each in projects if each.get("project") == name), None)
     if entry is None:
         # `open_epics` None (no Beads read ever finished) joins as not known,
@@ -233,7 +233,7 @@ def _patch_project_entry(projects, repo, state, runs_known=None):
         # derive "known" from no entries at all (fac-as77.24.16).
         gates_incomplete = last_gates_whole(repo) is False
         project_asks, _project_runs, epics = group_into_epics(
-            state["beads"], state["asks"], [], set(state.get("manager_epics") or ()), owners,
+            state["beads"], state["asks"], [], set(state.get("manager_epics") or ()), epic_managers,
             state.get("_bead_asks_incomplete_epics") or frozenset(), gates_incomplete,
         )
         if runs_known is None:
@@ -273,20 +273,20 @@ def _patch_project_entry(projects, repo, state, runs_known=None):
     # none running — so the sections already standing stay held, as a full
     # build that cannot read the record is thrown away and the last one
     # served instead.
-    managers_known = state.get("manager_epics") is not None
+    epic_managers_known = state.get("manager_epics") is not None
     held_epics = (
         set(state["manager_epics"])
-        if managers_known
+        if epic_managers_known
         else {epic.get("id") for epic in entry.get("epics") or [] if epic.get("id")}
     )
-    # A section the build made keeps the Owner facts it was made with, usage
-    # bars and all — where its Owner still runs among the Managers just read,
-    # so a row whose Owner has ended goes at this re-read, not the next full
+    # A section the build made keeps the Manager facts it was made with, usage
+    # bars and all — where its Manager still runs among the Managers just read,
+    # so a row whose Manager has ended goes at this re-read, not the next full
     # build; and where the Managers are not known, as the section itself
     # stays. The re-read's fresher facts fill every other section.
     for epic in entry.get("epics") or []:
-        if epic.get("id") and epic.get("manager") and (not managers_known or epic["id"] in owners):
-            owners[epic["id"]] = epic["manager"]
+        if epic.get("id") and epic.get("manager") and (not epic_managers_known or epic["id"] in epic_managers):
+            epic_managers[epic["id"]] = epic["manager"]
     runs = list(entry.get("runs") or [])
     for epic in entry.get("epics") or []:
         runs += list(epic.get("runs") or [])
@@ -298,7 +298,7 @@ def _patch_project_entry(projects, repo, state, runs_known=None):
     # build still running may already have read gates whole without landing them.
     gates_incomplete = bool(entry.get("gates_incomplete"))
     project_asks, project_runs, epics = group_into_epics(
-        state["beads"], asks, runs, held_epics, owners,
+        state["beads"], asks, runs, held_epics, epic_managers,
         state.get("_bead_asks_incomplete_epics") or frozenset(), gates_incomplete,
     )
     if not runs_known:
@@ -439,7 +439,7 @@ def _refresh_changed_project(repo, folder, signature, generation):
         state = None if beads is None else project_state(repo, None, beads)
         if state is not None:
             # This project's Managers of Epics now: their Epics hold a section
-            # in this re-read as in a build, and an Owner among them gives a
+            # in this re-read as in a build, and a Manager among them gives a
             # section this re-read is the first to show its facts — the build's
             # sections keep the facts they were made with
             # (`_patch_project_entry`), and the next full build reads every
@@ -457,16 +457,16 @@ def _refresh_changed_project(repo, folder, signature, generation):
                 running, panes = None, None
             if panes is None:
                 state["manager_epics"] = None
-                state["epic_owners"] = {}
+                state["epic_managers"] = {}
                 state["_manager_turns"] = {}
             else:
                 state["manager_epics"] = {pane["epic"] for pane in panes if pane["epic"]}
                 turns = latest_manager_turns(running)
                 state["_manager_turns"] = turns
-                state["epic_owners"] = {
+                state["epic_managers"] = {
                     pane["epic"]: manager_fact(pane["label"], turns)
                     for pane in panes
-                    if pane["role"] == "eo"
+                    if pane["role"] in ("em", "eo")
                 }
     except Exception:
         state = None

@@ -2093,7 +2093,7 @@ function render(data) {
       // place counts all of those ahead of them.
       const epicEntry = section(epicKey, projectEntry.section, (epic.name || epic.id) + ' · ' + counted(epic.run_count, 'Run'), 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length + (projectRunsShown ? 1 : 0) + epicPosition++, epic.ask_count, epic.asks_incomplete);
       heldSections.push({ header: epicEntry.header, words: project.project + ' \u203a ' + (epic.name || epic.id), waiting: epic.ask_count, section: epicEntry.section, parentSection: projectEntry.section });
-      // The Epic Owner's own row, where one runs: under the summary, ahead
+      // The Epic Manager's own row, where one runs: under the summary, ahead
       // of the Epic's Asks, as a Manager's row stands in its own section.
       const epicManagerShown = managerBlock(epicKey, epicEntry.section, epic.manager, 1);
       let epicAskPosition = epicManagerShown ? 1 : 0;

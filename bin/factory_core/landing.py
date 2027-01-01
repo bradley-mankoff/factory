@@ -53,7 +53,7 @@ from typing import NamedTuple
 from factory_core.reads import bd_json, branch_head, find_herdr, git_at, has_branch, is_ancestor, run_bounded
 from factory_core.place import BIN, verb_usage
 from factory_core.projects import (
-    is_root_bead, main_checkout, project_landing_branch, project_name, root_beads,
+    epic_worktree, is_root_bead, main_checkout, project_landing_branch, project_name, root_beads,
 )
 from factory_core.epics import (
     BeadRecordUnreadable, CARRIED_ON_DEVELOP, LANDING_USED, after_landing_children, bead_record,
@@ -226,11 +226,11 @@ def require_no_open_ask(repo, epic):
 def require_epic_ready(repo, epic):
     """Ends the command unless factory_core.epic_ready passes for the Epic.
 
-    The check is the one `bin/epic-ready` answers for an Epic Manager
-    before its ready-to-land Notice, so the Manager's word and this landing
-    cannot disagree about whether anything under the Epic still blocks closing
-    it. It runs before any git command moves a branch and before the epic
-    review's approval is spent: a failure prints the check's own lines naming
+    The check is the one `factory_core/building.py` asks before it starts an
+    Epic's final review, so
+    those callers and this landing cannot disagree about whether anything under
+    the Epic still blocks closing it. It runs before any git command moves a
+    branch and before the epic review's approval is spent: a failure prints the check's own lines naming
     each blocking child by id, title and status — or its one sentence when the
     Epic branch's local and origin tips differ, or its one sentence saying origin
     could not be fetched when its fetch from origin fails — and leaves the approval
@@ -545,10 +545,12 @@ def resolver_under_way(project, follows):
 def close_epic_tab(main, epic):
     """Closes the Epic's whole tab through herdr, or says plainly why it did not.
 
-    The tab is the one whose panes carry the Epic Manager's or the Epic Owner's name, found in the one
-    `herdr pane list` its launcher reads panes from: closing that tab closes both
-    panes with it, so neither Manager is left standing over a landed Epic
-    (fac-as77.81.6). Each distinct tab those panes name is closed once; a pane
+    The tab is the one whose pane carries the Epic Manager's name (either of
+    its labels across the rename, where an agent not yet restarted still stands
+    under the old one), found in the one `herdr pane list` its launcher reads
+    panes from: closing that tab closes its pane with it, so no Manager is
+    left standing over a landed Epic
+    (fac-as77.81.6, fac-as77.189.8). Each distinct tab that pane names is closed once; a pane
     herdr named no tab for is closed itself. A tab already gone is no failure:
     the Epic has landed either way, and the line says so. Returns True when every tab
     or pane that stood was closed or was already gone, and False when no herdr was
@@ -557,9 +559,9 @@ def close_epic_tab(main, epic):
     cannot be read is not a tab already gone: herdr may hold the tab open still, so
     it is a failure like a refused close, never evidence the tab stands closed.
     """
-    em_pane = label_for(main, epic)
-    eo_pane = label_for(main, epic, "eo")
-    wanted = [pane for pane in (em_pane, eo_pane) if pane]
+    em_pane = label_for(main, epic, "em")
+    legacy_pane = label_for(main, epic, "eo")
+    wanted = [each for each in dict.fromkeys([em_pane, legacy_pane]) if each]
     pane_names = ", ".join(wanted) or f"none bin/pm-pane could name for {epic}"
     herdr = find_herdr()
     if not herdr:
@@ -587,8 +589,8 @@ def close_epic_tab(main, epic):
         if label in wanted and label not in found:
             found[label] = entry
     if not found:
-        named = " or ".join(pane for pane in (eo_pane, em_pane) if pane) or f"for {epic} that bin/pm-pane could name"
-        print(f"factory: no running Epic Owner or Epic Manager pane named {named}, so no tab was closed.")
+        named = em_pane or f"for {epic} that bin/pm-pane could name"
+        print(f"factory: no running Epic Manager pane named {named}, so no tab was closed.")
         return True
 
     def close_one(kind, target, names):
@@ -746,9 +748,7 @@ def land_epic(epic, onto=None):
         require_target_not_protected(main, onto)
     else:
         require_epic_review_approved(epic, bead, head)
-    worktree = os.path.join(
-        os.path.expanduser("~"), ".local", "share", "factory", "epics", project, epic
-    )
+    worktree = epic_worktree(main, epic)
     if not os.path.exists(os.path.join(worktree, ".git")):
         sys.exit(
             f"factory: approval is recorded, but {epic}'s Epic Manager worktree is gone at "
@@ -775,9 +775,9 @@ def land_epic(epic, onto=None):
     unpushed = commits_origin_does_not_have(worktree)
     # The Run message bin/land reads the Bead from names the Epic Manager's pane before
     # the Epic; where bin/pm-pane names no pane it is the Epic alone.
-    epic_manager_pane = label_for(main, epic)
+    manager_pane = label_for(main, epic, "em")
     landing = run_bin_land(
-        worktree, target, run_message(epic_manager_pane, epic), title=landing_title
+        worktree, target, run_message(manager_pane, epic), title=landing_title
     )
     if landing.status != 0:
         # A landing that does not apply cleanly to the destination's latest tip — the
@@ -804,7 +804,7 @@ def land_epic(epic, onto=None):
                 "of the two passes it by itself. The failing check's whole output is saved at "
                 f"{os.path.join(landing.folder, 'squash-check-output')}"
             ))
-        if misfit and start_resolver(main, epic, branch, target, epic_manager_pane):
+        if misfit and start_resolver(main, epic, branch, target, manager_pane):
             print(
                 f"factory: {epic}'s branch onto {target} {misfit}, so factory land started "
                 f"the factory-resolver Workflow on {branch} against {target}; the Epic stays open with "
