@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Counts the Factory core's lines: what makes the Factory run on a Mac.
 
-    scripts/size [root]             the total
-    scripts/size [root] --by-file   each counted file with its lines, then the total
+    scripts/size [root]             the total, then pi-chains on its own line
+    scripts/size [root] --by-file   each counted Factory file with its lines, then the same two lines
 
 The rule is the Human's, 2026-11-29: the count covers what the Factory needs in order to work and
 no other tool is. So it counts what scripts/install.sh copies or links into place, minus comments,
@@ -10,6 +10,15 @@ docstrings and blank lines. What only serves building and maintaining the Factor
 AGENTS.md, the READMEs other than the one an Epic Manager picks a Workflow from, docs/, tests/,
 reference/, the Beads files, this script and scripts/check. Untracked files that git does not
 ignore count, so new work counts before it is committed.
+
+Under the total, pi-chains (the add-on that moves an agent to another model when a login runs out) has a line of
+its own, never added to the Factory's (the Human, 2027-01-01): what a person with one API key that never runs
+out, paying per token, would not need is not core, because juggling logins is an edge case such a person never
+meets. Its lines are those of its program files in bin/, extensions/ and lib/, without comments or blank lines,
+counted as the Factory's are, .mts files taking comments as .ts files do; its tests, lint rules and documents do
+not count. The copy counted is the one installed for the Managers under ~/.local/share/factory/pm-agent, or for
+the Runs under ~/.local/share/factory/pi-agent where the Managers have none; with neither, the line says
+pi-chains is not installed.
 
 Python loses its docstrings through its syntax tree, and JavaScript and TypeScript their // lines
 and /* */ blocks. A # heading in Markdown counts, and so does a line of code with a comment after it.
@@ -24,8 +33,12 @@ SHIPPED = (
     "scripts/install.sh", "scripts/install-version", "scripts/install-workflows", "scripts/setup", "scripts/install-command",
     "config/", "GLOSSARY.md", "bin/", "project-manager/", "prompts/", "skills/", "workflows/", "pi-agent/",
 )
-C_LIKE = (".js", ".mjs", ".cjs", ".ts")
+C_LIKE = (".js", ".mjs", ".cjs", ".ts", ".mts")
 KEPT_README = "workflows/factory/README.md"
+# pi-chains stands apart from the Factory (see the rule at the top): the program folders counted for it, and where
+# pi installs the package under each pi folder, the Managers' first.
+PI_CHAINS_FOLDERS = ("bin", "extensions", "lib")
+PI_CHAINS_PACKAGE = os.path.join("git", "github.com", "bradley-mankoff", "pi-chains")
 
 
 def repo_files(root):
@@ -121,6 +134,27 @@ def count_file(root, path):
     return sum(1 for raw in lines if raw.strip() and not raw.strip().startswith("#"))
 
 
+def pi_chains_copy():
+    """The installed pi-chains package folder to count: the Managers' where they have one, else the Runs'."""
+    home = os.path.expanduser("~")
+    for agent in ("pm-agent", "pi-agent"):
+        folder = os.path.join(home, ".local", "share", "factory", agent, PI_CHAINS_PACKAGE)
+        if os.path.isdir(folder):
+            return folder
+    return None
+
+
+def count_pi_chains(folder):
+    """pi-chains' counted lines: its program files in bin/, extensions/ and lib/, counted as the Factory's are."""
+    total = 0
+    for area in PI_CHAINS_FOLDERS:
+        for dirpath, _dirnames, filenames in os.walk(os.path.join(folder, area)):
+            for name in filenames:
+                if os.path.splitext(name)[1].lower() in C_LIKE:
+                    total += count_file(folder, os.path.relpath(os.path.join(dirpath, name), folder))
+    return total
+
+
 def main(argv):
     rest = [each for each in argv if each != "--by-file"]
     if len(rest) > 1 or any(each.startswith("-") for each in rest):
@@ -132,6 +166,11 @@ def main(argv):
         for path, lines in counted:
             print(f"{lines}\t{path}")
     print(sum(lines for _path, lines in counted))
+    folder = pi_chains_copy()
+    if folder is None:
+        print("pi-chains is not installed")
+    else:
+        print(f"pi-chains: {count_pi_chains(folder)}")
 
 
 if __name__ == "__main__":
