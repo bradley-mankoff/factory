@@ -23,6 +23,8 @@
 #                          review of an Epic names no attempt, and a Bead whose comments cannot be
 #                          read names no number.
 #   spec-notes             how many notes an approved spec review left on the Bead or Epic.
+#                          In a resolver Run that count holds its small things and its
+#                          notes together.
 #   no-commits             a task that changed no file.
 #   review-only            why an approved final review landed nothing: this Mac protects that branch.
 #   epic-*                 what a final review judged: the base branch, its commit, the Epic head and

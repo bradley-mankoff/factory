@@ -4,7 +4,9 @@ resolver-target: "Epic: fac-9\nEpic branch: fac-9-epic-work\nEpic branch head: 0
 resolve: {outcome: resolved, question: "", summary: "Resolved epic.txt keeping both sides' work."}
 checks: "CHECKS PASSED"
 code-map: "Analyzed 1 changed file(s):\n  - Overall risk score: 0.10"
-review: {approved: true, feedback: "The resolution keeps both sides' behaviour and adds nothing else."}
+review: {approved: true, feedback: "The resolution keeps both sides' behaviour and adds nothing else.", findings: [{class: small, needs_manager: false, text: "epic.txt:1 names the old setting."}, {class: note, needs_manager: false, text: "The destination may want the merged prompt wording settled in its own Bead."}]}
+review-next: "done"
+review-notes: ""
 git-config: "git-config-guard: no guarded shared git config key changed."
 approve-epic: "epic-review-approved:0789abc"
 land-epic: "factory: landed fac-9 on develop (squashed onto develop and pushed it), closed the Epic Bead, and removed its worktree."
