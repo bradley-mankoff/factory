@@ -246,7 +246,7 @@ void test("an Epic in place of a Bead is printed as bd shows it, with its pages 
 			{ id: "app-1.2", title: "First draft", issue_type: "task", parent: "app-1", status: "closed" },
 		],
 		tools,
-		"eo-app-app-1 · app-1",
+		"em-app-app-1 · app-1",
 	);
 
 	assert.equal(status, 0, stderr);

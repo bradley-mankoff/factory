@@ -176,6 +176,21 @@ void test("the short answer at the top names OpenCode Go", () => {
 	assert.ok(shortest.includes("OpenCode Go"), "the short answer names OpenCode Go");
 });
 
+void test("the short answer at the top names Meta", () => {
+	const shortest = section(page(), "## The shortest true answer", "## What starts at login");
+	assert.ok(shortest.includes("Meta"), "the short answer names Meta");
+});
+
+void test("what leaves this Mac names @pipod/pi-muse-subscription", () => {
+	const leaves = section(page(), "## What leaves this Mac, and when", "## What is recorded, and where");
+	assert.ok(leaves.includes("@pipod/pi-muse-subscription"), "what leaves this Mac names @pipod/pi-muse-subscription");
+});
+
+void test("what is recorded names ~/.local/share/factory/pm-agent/bd-capture-waiting/", () => {
+	const recorded = section(page(), "## What is recorded, and where", "### Whether you are at the Mac");
+	assert.ok(recorded.includes("~/.local/share/factory/pm-agent/bd-capture-waiting/"), "what is recorded names ~/.local/share/factory/pm-agent/bd-capture-waiting/");
+});
+
 void test("what leaves this Mac names git ls-remote, sharkdp/fd and BurntSushi/ripgrep", () => {
 	const leaves = section(page(), "## What leaves this Mac, and when", "## What is recorded, and where");
 

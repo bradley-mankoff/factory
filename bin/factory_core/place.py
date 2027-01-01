@@ -47,6 +47,12 @@ FACTORY_ROOT = os.path.join(os.path.expanduser("~"), ".local", "share", "factory
 FACTORY_DEMOS = os.path.join(FACTORY_ROOT, "demos")
 
 
+# The building folder: the locks and marks `factory build` keeps for each Epic, the moment
+# bin/run-slots last looked for Epics being built, and the last list of marked Epics each
+# project gave, kept under the state of its Beads by factory_core/epics.py.
+BUILDING_FOLDER = os.path.join(FACTORY_ROOT, "building")
+
+
 # The guided setup's command on a Mac with no clone: the setup step in the installed
 # release tree, which install keeps (fac-y6zb.1). Refusals that need the person to
 # connect GitHub name this command, never a path in a repo the Mac does not keep.
@@ -64,7 +70,7 @@ SETUP_MODELS_COMMAND = "~/.local/share/factory/release/scripts/setup models --ye
 # one table (verb_usage), so the two cannot drift apart (fac-as77.179.10).
 VERBS = {
     "ask": ("asks", "ask", "<bead id> <kind> [--replace] <question> | <bead id> grilling [--replace] --round | <bead id> landing [--replace] [--change <address or branch>] <question>", "put an Ask on a Bead"),
-    "answer": ("answers", "answer", "[--ask <ask id>] [--yes|--no] <ask> <words> | [--ask <ask id>] <bead id> --answers | [--ask <ask id>] <run id> approve|reject <words>", "record the Human's answer"),
+    "answer": ("answers", "answer", "[--ask <ask id>] <ask> <words> | [--ask <ask id>] --yes|--no <ask> [<words>] | [--ask <ask id>] <bead id> --answers | [--ask <ask id>] <run id> approve|reject <words>", "record the Human's answer"),
     "acted": ("asks", "acted", '[--all] <bead id> [--close "<reason>"]', "mark an answer acted on"),
     "asks": ("asks", "asks", "[--json] [--open] [--gates] [--project <repo>]", "every open Ask on this Mac"),
     "quiet": ("quiet", "quiet", "--project <repo>", "whether a turn's end may stay quiet"),
@@ -75,6 +81,7 @@ VERBS = {
     "managers": ("managers", "managers", "[--json]", "the Managers running, how each is, and on which model"),
     "restart": ("managers", "restart", "<label>|--all [<why>]", "ask Managers to restart themselves once quiet"),
     "epic": ("epics", "epic", "--on <branch> | <id> [<field>] | <id> approve|is-approved <head> --on <base> | <id> move-approval <old> <new> --on <base>", "an Epic's branch, approval and state"),
+    "build": ("building", "build", "<epic id> [--stop|--next] [--ignore-run <run id>]", "start or stop the building of an Epic, or do its next thing"),
     "place": ("projects", "place", "<epic id> <P0-P4> [--first | --after <epic id>]", "put an Epic at its place in a level, on the Human's word"),
     "wake": ("waking", "wake", "[--dry-run | <project>...]", "set the next projects going, or the ones named"),
     "pause": ("upkeep", "pause", '["<why>"]', "start no new Run and wake no project"),

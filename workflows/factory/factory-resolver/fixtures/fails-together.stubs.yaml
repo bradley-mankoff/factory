@@ -4,7 +4,9 @@ resolver-target: "Epic: fac-9\nEpic branch: fac-9-epic-work\nEpic branch head: 0
 resolve: {outcome: resolved, question: "", summary: "The Epic's page now reads the name the landed work gave the setting; both sides' tests pass."}
 checks: "CHECKS PASSED"
 code-map: "Analyzed 1 changed file(s):\n  - Overall risk score: 0.10"
-review: {approved: true, feedback: "The resolution settles the one failure the two made together and keeps both sides' behaviour."}
+review: {approved: true, feedback: "The resolution settles the one failure the two made together and keeps both sides' behaviour.", findings: []}
+review-next: "done"
+review-notes: ""
 git-config: "git-config-guard: no guarded shared git config key changed."
 approve-epic: "epic-review-approved:0789abc"
 land-epic: "factory: landed fac-9 on develop (squashed onto develop and pushed it), closed the Epic Bead, and removed its worktree."

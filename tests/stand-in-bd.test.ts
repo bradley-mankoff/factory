@@ -58,7 +58,7 @@ const makeSide = (prepare: (bin: string) => void): Side => {
 };
 
 /** Fields a database fills in for itself, so that only their form can be the same on both. */
-const ownWords = new Set(["owner", "created_by", "author", "revision", "id of a comment"]);
+const ownWords = new Set(["owner", "created_by", "author", "revision", "assignee", "id of a comment"]);
 
 /** A guard that checks a printed value before its words are read. */
 function isText(value: Json): value is string {
@@ -265,6 +265,7 @@ void test("the stand-in bd answers every read and write as bd does", () => {
 	sameHeading("heir");
 	same("update", "$heir", "-s", "open");
 	sameReads();
+	same("update", "$heir", "--claim");
 });
 
 void test("the stand-in bd refuses a Bead that is not there as bd does", () => {

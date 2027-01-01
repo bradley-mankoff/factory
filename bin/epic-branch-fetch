@@ -2,8 +2,9 @@
 # epic-branch-fetch <epic branch>: fetches the Epic branch from origin into its
 # remote-tracking ref (fac-as77.75.2).
 #
-# The one fetch bin/epic-ready, factory-epic-review's epic-target node and
-# factory-resolver's resolver-target node share, so the three cannot disagree
+# The one fetch the ready check in factory_core/epic_ready.py,
+# factory-epic-review's epic-target node and factory-resolver's resolver-target
+# node share, so the three cannot disagree
 # about whether origin was fetched fresh: a stale remote-tracking tip left by
 # an earlier fetch must never be compared or reviewed
 # as if it were fresh. It exits 0 when the branch was fetched fresh, when origin

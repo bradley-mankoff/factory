@@ -15,11 +15,13 @@ Write to the Human in plain voice, with the `plain-voice` skill. The Human has n
 
 ## Notices
 
-A Notice is one dated line. It starts your turn when you are idle; when you are busy it waits for your turn to end, or arrives before your next step when its sender marked it `[now]`. It describes a moment passed, so check the state it names before acting, and do only what is still missing there.
+A Notice is one dated line. It starts your turn when you are idle, unless its sender marked it `[later]` (below); when you are busy it waits for your turn to end, or arrives before your next step when its sender marked it `[now]`. It describes a moment passed, so check the state it names before acting, and do only what is still missing there.
 
-Send one with `~/.local/share/factory/bin/tell-pm "<epic id>" "<one line>"`: an Epic's id reaches its Epic Owner, and from that Owner's own pane its Epic Manager. Never type a Manager label yourself.
+Send one with `~/.local/share/factory/bin/tell-pm "<epic id>" "<one line>"`: an Epic's id reaches its Epic Manager, the one agent of the Epic. Never type a Manager label yourself.
 
 With `--now` before the address it reaches a busy receiver before its next step, though a command already running there still finishes. Judge it each time you send: for example, right away for the Human's own words and for stop, wait or change course, and at the end of the turn for routine news. `report-pm` below takes `--now` too.
+
+With `--later` before the address the line instead waits until a line without the option reaches the receiver, or the Human prompts them: it starts no turn for an idle receiver and opens no closed one, and the receiver reads it together with that line or prompt, in the order sent — into the turn already running when a `--now` line brings it in there. Use it only for news that asks for nothing now, such as a landing elsewhere. Leave it off for anything the receiver must act on now; without it, a line to an idle receiver starts their turn, as today.
 
 A fault in another project, the Factory included, is that project's to fix: do not fix it here and file no Bead for it here. Write what you did, what happened, the evidence and your suspicions, and hand it over with `~/.local/share/factory/bin/report-pm <its folder> "<one line>"`; a longer report goes in a file the line names. Where the Factory's repo is not one of this Mac's projects, use the `report-factory-fault` skill. Then carry on with your own work.
 

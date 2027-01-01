@@ -33,6 +33,20 @@ const pi = [join(process.env.HOME ?? "", ".local", "share", "factory", "commands
 	}
 });
 
+/** A guard that checks a parsed value is a request the test provider recorded. */
+function isRequest(value: unknown): value is { messages: Array<string> } {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * How long a PTY scenario may run before the test stops it: an outer guard only. The
+ * scenarios carry minutes of fixed waits of their own (quiet periods scaled to seconds),
+ * and under the full check many suites run at once, so a scenario starved of the
+ * processor for minutes still finishes its stages -- its own polls check what they wait
+ * for whenever they are scheduled. 210 seconds was not enough under that load.
+ */
+const PTY_TIMEOUT_MS = 900_000;
+
 /** One Manager record row the fixture saw. */
 type Row = { pid: number; started_at: string; state: string };
 
@@ -41,7 +55,7 @@ void test("a Manager told that what it runs on has changed restarts in its own p
 	const home = realpathSync(scratchDir("factory-restart-"));
 
 	const seen: { rows: Record<string, Row>; args: Record<string, string>; child?: number; said?: string; requests_left?: Array<string>; close_requests_after_the_stale_one?: Array<string>; close_requests_with_words_in_its_box?: Array<string>; close_requests_after_closing?: Array<string>; close_requests_after_agent_start?: Array<string>; close_requests_while_queued_and_idle?: Array<string> } = JSON.parse(
-		execFileSync("python3", [join(root, "tests", "fixtures", "manager-in-a-pty.py"), root, join(home, "home"), pi, join(root, "tests", "fixtures", "reply-test-provider.ts"), join(home, "home", "projects"), `gm=${join(home, "home")}=`, "restart"], { encoding: "utf8", timeout: 210_000 }),
+		execFileSync("python3", [join(root, "tests", "fixtures", "manager-in-a-pty.py"), root, join(home, "home"), pi, join(root, "tests", "fixtures", "reply-test-provider.ts"), join(home, "home", "projects"), `gm=${join(home, "home")}=`, "restart"], { encoding: "utf8", timeout: PTY_TIMEOUT_MS }),
 	);
 
 	const at = (when: string): Row => {
@@ -122,7 +136,7 @@ void test("two Managers in one folder report two different resume commands to he
 		execFileSync(
 			"python3",
 			[join(root, "tests", "fixtures", "manager-in-a-pty.py"), root, join(home, "home"), pi, join(root, "tests", "fixtures", "reply-test-provider.ts"), folder, `gm=${join(home, "home")}=p1`, `start=${folder}=p2`, "two"],
-			{ encoding: "utf8", timeout: 180_000, env: { ...process.env, PATH: mac.env.PATH, STAND_INS: mac.env.STAND_INS } },
+			{ encoding: "utf8", timeout: PTY_TIMEOUT_MS, env: { ...process.env, PATH: mac.env.PATH, STAND_INS: mac.env.STAND_INS } },
 		),
 	);
 
@@ -133,4 +147,40 @@ void test("two Managers in one folder report two different resume commands to he
 	assert.notEqual(first, second, "herdr starts only one of two panes with the same folder and command");
 	assert.ok(seen.reports.some((report) => report.endsWith("manager-resume gm")), "the GM's command holds its label");
 	assert.ok(seen.reports.some((report) => report.endsWith("manager-resume pm-shared")), "the Project Manager's command holds its label");
+});
+
+void test("the planning agent open at the install restarts itself in its own process and reads both unread old-file lines, each once", () => {
+	assert.ok(pi, "this Mac has a pi to start");
+	const mac = factoryHome();
+	const folder = mac.project("repo", { beads: [{ id: "fac-123", issue_type: "epic" }] });
+	const home = realpathSync(scratchDir("factory-rename-"));
+
+	const seen: { rows: Record<string, Row & { label: string }>; requests: string; child: number } = JSON.parse(
+		execFileSync("python3", [join(root, "tests", "fixtures", "manager-in-a-pty.py"), root, join(home, "home"), pi, join(root, "tests", "fixtures", "reply-test-provider.ts"), join(home, "home", "projects"), `old-start=${folder}=`, "rename"], { encoding: "utf8", timeout: PTY_TIMEOUT_MS }),
+	);
+
+	assert.equal(seen.rows.started.label, "eo-repo-fac-123", "the planning agent stood open under its old label");
+	assert.equal(seen.rows.restarted.label, "em-repo-fac-123", "and came back under its new label");
+	assert.equal(seen.rows.restarted.pid, seen.child, "in its own process, as factory-manager.ts restarts it");
+	assert.notEqual(seen.rows.restarted.started_at, seen.rows.started.started_at, "started afresh by its own restart");
+
+	// Each request logs the whole conversation it was sent, so a line delivered on the first
+	// turn stands in every later request's history too: count it among the messages of the
+	// last request, where a second handing-over would stand as a second message.
+	// The reply provider writes one JSON object a line holding {messages: string[]}, the text
+	// of each message it was sent (tests/fixtures/reply-test-provider.ts).
+	const requests = seen.requests.split("\n").filter(Boolean).map((line) => {
+		const parsed: unknown = JSON.parse(line);
+
+		assert.ok(isRequest(parsed), "the provider recorded a request");
+
+		return parsed;
+	});
+
+	const lastMessages = requests.at(-1)?.messages ?? [];
+
+	const inConversation = (marker: string): number => lastMessages.filter((message) => message.includes(marker)).length;
+
+	assert.equal(inConversation("waited unread in the old file"), 1, "the unread line of its eo- file reached it once, and no second time");
+	assert.equal(inConversation("retired agent left unread"), 1, "the line the retired agent left in the em- file reached it once, and no second time");
 });

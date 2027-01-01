@@ -14,7 +14,7 @@ The agent that does the work and the agent that reviews it are given this same p
 **What is listed and sends nothing back:**
 
 - `small`: a name, a comment or a sentence in a document that is wrong or incomplete, where mending it changes nothing the program does, even where a criterion or a written rule speaks of it. Words that are the work itself, such as an agent's instructions or what a page shows, are behaviour and never small.
-- `note`: every other judgment about how the code is built, and anything else the Epic Owner should know, such as behaviour nobody asked for or a seam the Spec did not decide.
+- `note`: every other judgment about how the code is built, and anything else the Epic Manager should know, such as behaviour nobody asked for or a seam the Spec did not decide.
 
 **An input nobody named** counts only when a person, or the project's real source, can produce it, and it is said where it would come from. Otherwise it is a `note`. Where a criterion says something must stay as it is, a check in the project's own check has to fail if that changed; look for no new inputs there.
 

@@ -1,13 +1,15 @@
 """The one writer of the Human's answers, and who hears of each one.
 
-    factory answer [--yes|--no] <bead id> "<the person's words>"     an Ask on a Bead
+    factory answer <bead id> "<the person's words>"                    a waiting Ask, in his words
+    factory answer --yes|--no <bead id> ["<the person's words>"]     the same, marked; or, with no question waiting, a reading of its answer already recorded
     factory answer <run id> approve | reject "<the person's words>"  a Human gate
     factory answer --ask <ask id> ...                                any of these, for that question alone
 
 An answer goes into state first: the dated comment on the Bead, then the label, so an answer
 whose Notice goes missing is still where every screen and the asking Manager's next check find
-it. An Ask that is no longer open is refused and nothing is written, so a late relay or a second
-tap changes nothing. Neither does one sent at the same moment: answers to one Bead, or to one Run's
+it. An answer sent to an Ask that is no longer open is refused and nothing is written, so a late
+relay or a second tap changes nothing — apart from the reading below, where --yes or --no without
+--ask says what the answer already recorded means. Neither does one sent at the same moment: answers to one Bead, or to one Run's
 gate, take turns from the first check until all is written (asks.one_at_a_time), and the telling
 comes after, because it may take minutes to bring a Manager back. A question bd cannot read is not
 answered, since nobody could say who asked it.
@@ -19,7 +21,20 @@ question is the one waiting. A Manager that asked in its own pane knows its ques
 A yes stays a yes. A screen's button passes --yes or --no, and so does a Manager that has read
 the person's sentence, because reading a sentence is a model's work and no list of words here
 does it. The mark stands in the comment beside the words. Only the bare words yes and no need no
-flag. A promotion moves main on a marked yes and on nothing else.
+flag. A promotion moves main on a yes marked with the answer or read after it, and on nothing else.
+
+The same --yes and --no also read an answer already recorded, where no question waits on the
+Bead: `factory answer --yes <bead id>` (or --no), with the person's words repeated after the
+id where the Manager repeats them, writes one dated reading comment on the Bead saying
+whether his words mean yes or no and, where the caller named one, which pane read them. His
+words stay as typed beside it, and no second question or answer is written; from then on the
+answer counts as that yes or no wherever the Factory asks, a promotion included. It works
+only where the latest question's answer carries no mark and no reading, has not been marked
+acted on, and is no grilling round's answer; words that differ from the recorded ones are
+refused with them shown, and nothing is written in any refusal. A command naming its question
+with --ask never writes a reading. While a question waits, --yes and --no answer that question
+as they always have. A reading sends no Notice and adds no news, because the answer already
+did both, and it is not an answer still to be acted on.
 
 A grilling round's answers come back by number: `factory answer <bead id> --answers` reads a
 JSON list on standard input, each entry a question's number with `yes` true or with the
@@ -49,7 +64,7 @@ person's own word: tell-pm writes the line first -- `[now]` after its date, so a
 takes it in before its next step -- and then opens a stopped Manager on its own conversation,
 beside its project's other Managers, without waiting for it to be ready. An Ask from a Manager
 whose Epic has closed, or that names none, goes to the project's Project Manager. A rejected
-gate goes to the Epic's Owner, who decides the rework. A command run in the very pane the
+gate goes to the Epic's Manager, who decides the rework. A command run in the very pane the
 Notice would go to leaves none. It also passes --woken, because the answer is his word about
 that very project.
 
@@ -85,13 +100,14 @@ import sys
 
 from factory_core import managers, news
 from factory_core.asks import (
-    APPROVE, LANDING, REJECT, answer_comment, ask_and_its_answer, bare_yes_or_no, gate_ask_id,
-    is_human_gate, one_at_a_time, open_question, record_answer,
+    APPROVE, GATE, GRILLING, LANDING, REJECT, answer_comment, ask_and_its_answer, bare_yes_or_no,
+    gate_ask_id, is_human_gate, latest_ask_in, one_at_a_time, open_question, reading_comment,
+    record_answer, unacted_answers,
 )
 from factory_core.epics import epic_of_bead
 from factory_core.place import adopt_person_path, verb_usage
 from factory_core.projects import main_checkout
-from factory_core.reads import archon_json, bd_json, run_bd
+from factory_core.reads import archon_json, bd_json, bd_write, run_bd
 from factory_core.runs import run_details
 
 
@@ -247,12 +263,12 @@ def _answer_gate(run, decision, words):
         if decision == REJECT:
             try:
                 epic = epic_of_bead(repo, bead)
-                owner = managers.owner_of(main_checkout(repo), str(epic["id"])) if epic and epic.get("id") else None
+                manager = managers.epic_manager_of(main_checkout(repo), str(epic["id"])) if epic and epic.get("id") else None
             except Exception:
                 # Archon has the answer; a lookup that fails here must not undo the telling
                 # to the pane that started the Run, which is the fallback below anyway.
-                owner = None
-            label = owner.label if owner else starter
+                manager = None
+            label = manager.label if manager else starter
         _tell_answered(bead, said, label, repo, f"gave Archon the Human's answer for {bead}" if written.returncode != 0 else "")
         if written.returncode != 0:
             # Archon has the answer and the Manager was told; only the Bead's record is
@@ -377,11 +393,67 @@ def _answer_waiting_gate(ask, ask_id, decision, words):
     return _answer_gate(ask, decision, words)
 
 
+def _read_recorded_answer(ask, mark, given_words):
+    """Reads the answer already recorded on a Bead as `mark`; hands back the telling, which
+    only says what was read: a reading sends no Notice and adds no news.
+
+    No question waits on the Bead — the caller has read that — so this is the reading, never a
+    second answer: the person's words stay as typed, and one dated reading comment stands
+    beside them. Every refusal writes nothing: no answer recorded, a grilling round's or a
+    gate's answer, words given that differ from the recorded ones (shown in the refusal), an
+    answer already carrying a mark or a reading, and one already marked acted on.
+    """
+    def refuse(reason=""):
+        ending = f": {reason}" if reason else ""
+        sys.exit(f"factory: {ask} carries no open Ask, so nothing was recorded{ending}")
+
+    comments = bd_json("comments", ask, "--json")
+    if not isinstance(comments, list):
+        sys.exit(f"factory: could not read the question on {ask}, so nothing was recorded")
+    fields, _place = latest_ask_in(comments)
+    answer = ask_and_its_answer(comments, fields.get("kind"))[1] if fields else None
+    if answer is None:
+        refuse()
+    if fields.get("kind") == GRILLING:
+        refuse("a grilling round's answers are not read this way")
+    if fields.get("kind") == GATE:
+        refuse("a gate is answered in Archon, not read this way")
+    if given_words and given_words != answer.words:
+        sys.exit(
+            f"factory: the words given are not the Human's answer on {ask}, so nothing was written. "
+            f"The Human answered: {answer.words}"
+        )
+    if answer.reading:
+        refuse(f"its latest answer was already read as {answer.reading}")
+    if answer.mark:
+        refuse(f"its latest answer was already marked {answer.mark}")
+    pending, _named = unacted_answers(comments)
+    if (answer.date, answer.words) not in pending:
+        refuse("its latest answer has already been marked acted on")
+    pane = (os.environ.get("FACTORY_PM_AGENT") or "").strip() or None
+    bd_write(ask, "comments", "add", ask, reading_comment(answer.date, mark, pane))
+
+    def tell():
+        by = f", by {pane}" if pane else ""
+        print(f"factory: read {ask}'s answer ({answer.date}) as {mark}{by}.")
+
+    return tell
+
+
 def _answer_in_words(ask, ask_id, words, mark):
-    """Records the answer to a Bead's question; hands back the telling."""
+    """Records the answer to a Bead's question, or reads the answer already recorded where
+    --yes or --no was given with no question waiting; hands back the telling."""
+    given_words = words
+    explicit_mark = mark
     if not mark:
         mark = bare_yes_or_no(words)
+    words = words or mark
     repo = os.getcwd()
+    # No question waits: an explicit --yes or --no naming no question by its id reads the
+    # answer already recorded. Otherwise _open_ask_fields is the one check, as it is for a
+    # round's answers, and a reading is never written for a question named with --ask.
+    if explicit_mark and not ask_id and open_question(ask) is None:
+        return _read_recorded_answer(ask, explicit_mark, given_words)
     fields = _open_ask_fields(ask, ask_id)
     labelled = record_answer(ask, words, mark)
     said = f'{mark}: {words}' if mark and bare_yes_or_no(words) != mark else words
@@ -414,8 +486,8 @@ def answer(argv):
         return
     if len(argv) < 2 and not (argv and mark):
         sys.exit(f"factory: answer needs an Ask and the Human's answer\n{verb_usage('answer')}")
-    ask, words = argv[0], " ".join(argv[1:]).strip() or mark
-    if not words:
+    ask, given_words = argv[0], " ".join(argv[1:]).strip()
+    if not given_words and not mark:
         sys.exit(f"factory: answer needs the Human's words for {ask}\n{verb_usage('answer')}")
     # An id says whether its question is this Run's gate, so an answer to a Bead's never waits for Archon.
     at_a_gate = len(argv) > 1 and argv[1] in (APPROVE, REJECT) and (not ask_id or ask_id.startswith(gate_ask_id(ask, "")))
@@ -424,5 +496,5 @@ def answer(argv):
     with one_at_a_time(ask):
         tell = _answer_waiting_gate(ask, ask_id, argv[1], " ".join(argv[2:]).strip()) if at_a_gate else None
         # Where Archon knows no Run by this id it is a Bead, whose answer may begin with either word.
-        tell = tell or _answer_in_words(ask, ask_id, words, mark)
+        tell = tell or _answer_in_words(ask, ask_id, given_words, mark)
     tell()

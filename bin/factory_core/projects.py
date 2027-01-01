@@ -54,7 +54,7 @@ import time
 from factory_core.build_order import place_name, priority_level
 from factory_core.reads import bd_json, has_branch, run_bd, run_bounded
 from factory_core import settings
-from factory_core.place import BIN, file_value, verb_usage
+from factory_core.place import BIN, FACTORY_ROOT, file_value, verb_usage
 
 
 # The label naming a project's root Bead, the Epic standing for the project itself.
@@ -80,6 +80,11 @@ def project_name(repo):
     link or a trailing slash, or from the folder the command runs in.
     """
     return os.path.basename(os.path.realpath(repo))
+
+
+def epic_worktree(repo, epic):
+    """An Epic's own worktree: where its Manager and its builds stand, one composition for them all."""
+    return os.path.join(FACTORY_ROOT, "epics", project_name(repo), epic)
 
 
 def listed_repos():

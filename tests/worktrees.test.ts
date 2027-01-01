@@ -852,7 +852,7 @@ void test("a DEAD archon/ worktree carries --force so the status check removes i
 
 	const row = mac.row(wt);
 	assert.equal(row.verdict, "DEAD");
-	assert.match(row.reason, /the status check removes it without asking when no Epic Manager for its Epic is running/, "the DEAD archon/ row says it goes without asking only when no Epic Manager for its Epic is running");
+	assert.match(row.reason, /the status check removes it without asking; the daily tidying removes it too/, "the DEAD archon/ row says it goes without asking on a status check");
 	assert.equal(
 		row.command,
 		"archon complete --force archon/task-factory-build-1795000000030",

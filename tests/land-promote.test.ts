@@ -6,7 +6,9 @@
  * through `bin/full-check`, on the shared Mac in tests/fixtures/land-mac.ts. The landing
  * Ask is put in with the real `factory ask` and answered with the real `factory answer`,
  * so a test reads the gate back through the same state those commands wrote. Nothing here
- * looks inside bin/factory.
+ * looks inside bin/factory. bin/factory_core/landing.py is named here so scripts/reach,
+ * which picks a test by the names in its text, runs this test for a change to the landing
+ * module alone.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -16,6 +18,7 @@ import { test } from "node:test";
 import { recordManager } from "./fixtures/factory-home.ts";
 import { epic, rootBead, git, ref, fileAt, lastLandingLine, countingCheck, checkRuns, concurrentWriter, makeMac, landedMac, askLanding, namedSavedOutput } from "./fixtures/land-mac.ts";
 import type { Mac } from "./fixtures/land-mac.ts";
+import { installGitThatLosesThePushAnswer } from "./fixtures/lost-push.ts";
 
 void test("factory ask accepts the landing kind for a promotion and labels the root Bead waiting on the Human", () => {
 	const mac = makeMac();
@@ -120,6 +123,86 @@ for (const { words, then, ...given } of promotionAnswers) {
 		}
 	});
 }
+
+void test("a landing question answered in the person's own words with no mark refuses the promotion, showing his words and both readings", () => {
+	const { mac, result: landed } = landedMac();
+
+	try {
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
+		askLanding(mac, rootBead, "Yes I thought we already did that");
+		const before = ref(mac, "main");
+
+		const result = mac.run(["land", "--promote"]);
+
+		assert.notEqual(result.status, 0, "the promotion is refused on an answer with no mark");
+		assert.match(result.stderr, /Yes I thought we already did that/, "the refusal shows the person's words");
+		assert.match(result.stderr, new RegExp(`factory answer --yes ${rootBead}`), "the refusal shows the yes reading");
+		assert.match(result.stderr, new RegExp(`factory answer --no ${rootBead}`), "the refusal shows the no reading");
+		assert.match(result.stderr, /ask again only where the words are neither a clear yes nor a clear no/, "the refusal says to ask again only where the words are neither");
+		assert.equal(ref(mac, "main"), before, "main does not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("reading a typed landing answer as yes moves main, leaving his words, one dated reading naming its pane, and no second question or answer", () => {
+	const { mac, result: landed } = landedMac();
+
+	try {
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
+		askLanding(mac, rootBead, "Yes I thought we already did that");
+		assert.notEqual(mac.run(["land", "--promote"]).status, 0, "the promotion is refused before the reading");
+		const before = ref(mac, "main");
+
+		const reading = mac.run(["answer", "--yes", rootBead]);
+
+		assert.equal(reading.status, 0, reading.stderr);
+		const comments = mac.comments(rootBead);
+		assert.equal(comments.filter((text) => text.startsWith("Ask: landing")).length, 1, "one question stands on the Bead");
+		assert.equal(comments.filter((text) => text.startsWith("The Human's answer")).length, 1, "one answer stands on the Bead");
+		assert.match(comments.find((text) => text.startsWith("The Human's answer")) ?? "", /^The Human's answer, \d{4}-\d{2}-\d{2} \d{2}:\d{2}: Yes I thought we already did that$/, "his words stand as typed, with no mark beside them");
+		const readings = comments.filter((text) => /as yes|as no/.test(text));
+		assert.equal(readings.length, 1, "one reading stands on the Bead");
+		assert.match(readings[0], /^Read \d{4}-\d{2}-\d{2} \d{2}:\d{2}'s answer as yes, \d{4}-\d{2}-\d{2} \d{2}:\d{2}, by pm-repo$/, "the dated reading says it means yes and names the pane that read it");
+
+		const promoted = mac.run(["land", "--promote"]);
+
+		assert.equal(promoted.status, 0, promoted.stderr || promoted.stdout);
+		assert.notEqual(ref(mac, "main"), before, "main moves on the reading");
+		assert.equal(fileAt(mac, "main", "epic.txt"), "the Epic's work\n", "develop's work reached main");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("reading a typed landing answer as no refuses the promotion as rejected, with main unmoved", () => {
+	const { mac, result: landed } = landedMac();
+
+	try {
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
+		askLanding(mac, rootBead, "Yes I thought we already did that");
+		const before = ref(mac, "main");
+
+		const reading = mac.run(["answer", "--no", rootBead]);
+
+		assert.equal(reading.status, 0, reading.stderr);
+		const comments = mac.comments(rootBead);
+		assert.equal(comments.filter((text) => text.startsWith("Ask: landing")).length, 1, "one question stands on the Bead");
+		assert.equal(comments.filter((text) => text.startsWith("The Human's answer")).length, 1, "one answer stands on the Bead");
+		assert.match(comments.find((text) => text.startsWith("The Human's answer")) ?? "", /^The Human's answer, \d{4}-\d{2}-\d{2} \d{2}:\d{2}: Yes I thought we already did that$/, "his words stand as typed, with no mark beside them");
+		const readings = comments.filter((text) => /as yes|as no/.test(text));
+		assert.equal(readings.length, 1, "one reading stands on the Bead");
+		assert.match(readings[0], /^Read \d{4}-\d{2}-\d{2} \d{2}:\d{2}'s answer as no, \d{4}-\d{2}-\d{2} \d{2}:\d{2}, by pm-repo$/, "the dated reading says it means no and names the pane that read it");
+
+		const refused = mac.run(["land", "--promote"]);
+
+		assert.notEqual(refused.status, 0, "the promotion is refused on a no reading");
+		assert.match(refused.stderr, /rejected/, "the refusal reads the answer as a rejection");
+		assert.equal(ref(mac, "main"), before, "main does not move");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
 
 void test("factory land --promote uses its approval once: a fresh approved landing Ask promotes the next develop work", () => {
 	const { mac, result } = landedMac();
@@ -799,30 +882,6 @@ const logLines = (path: string): Array<string> =>
 const loggedAs = (order: Array<string>, name: string): string =>
 	order.find((line) => line.startsWith(`${name} `))?.slice(name.length + 1) ?? "";
 
-/**
- * A git stand-in at the edge: the promotion's atomic push really pushes, then reports failure, as a
- * connection dropping before git hears the answer does. `afterwards` is shell run before every other
- * call, which then passes through to the real git.
- */
-const installGitThatLosesThePushAnswer = (mac: Mac, afterwards = ""): void => {
-	const realGit = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
-	writeFileSync(
-		join(mac.dir, "bin", "git"),
-		`#!/bin/sh
-case " $* " in
-*" --atomic "*)
-'${realGit}' "$@"
-: > '${join(mac.dir, "pushed")}'
-exit 1
-;;
-esac
-${afterwards}
-exec '${realGit}' "$@"
-`,
-		{ mode: 0o755 },
-	);
-};
-
 /** The environment a promotion under a stand-in release script and peer runs with. */
 type ReleaseEnvironment = Record<string, string>;
 
@@ -1162,7 +1221,7 @@ void test("factory land --promote where origin took the push and its answer was 
 	try {
 		installReleaseScript(mac);
 		tagRelease(mac);
-		installGitThatLosesThePushAnswer(mac);
+		installGitThatLosesThePushAnswer(mac.dir);
 		askLanding(mac, rootBead, "approve", "yes");
 		const before = ref(mac, "main");
 
@@ -1188,7 +1247,7 @@ void test("factory land --promote where the push's answer was lost and origin st
 		installReleaseScript(mac);
 		tagRelease(mac);
 		// The read-back of both branches fails too, as while the connection is still down.
-		installGitThatLosesThePushAnswer(mac, `if [ -e '${join(mac.dir, "pushed")}' ]; then
+		installGitThatLosesThePushAnswer(mac.dir, `if [ -e '${join(mac.dir, "pushed")}' ]; then
 case "$*" in
 *"refs/heads/main:refs/remotes/origin/main"*"refs/heads/develop:refs/remotes/origin/develop"*) exit 1 ;;
 esac

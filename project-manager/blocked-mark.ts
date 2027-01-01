@@ -16,8 +16,7 @@
  * command itself. With no open Ask left the extension emits `active: false`. One lookup
  * runs at a time in a session: a check asked for while one runs starts nothing and is
  * answered by exactly one follow-up lookup when it ends, each lookup stops at 150 seconds,
- * each short call (a `herdr` call for the tab, and naming the other Manager through
- * bin/epic-owner-pane and bin/pm-pane) stops at 5 seconds so one that hangs cannot hold
+ * each short call (a `herdr` call for the tab) stops at 5 seconds so one that hangs cannot hold
  * back later lookups, and a failed or stopped lookup leaves the mark as it stood — save
  * that a chain of lookups ending in failure raises the mark from the newest good answer a
  * follow-up overtook, only ever raising it and never clearing it (fac-as77.141,
@@ -40,16 +39,13 @@
  * Only Asks this pane asked mark its pane. An Ask records the pane that asked it, and this pane
  * counts only its own: an Epic Manager's Ask blocks the Epic Manager's pane, not the
  * Project Manager's, so the Project Manager's view stays clean of minute-to-minute
- * questions (fac-as77.1.1). An Ask naming no
+ * questions (fac-as77.1.1). The Epic agent's own Asks are its under either of its two
+ * labels (who.ts's `isOwnAsk`): a question put in as eo-... before the rename still
+ * blocks the pane once the agent restarts as em-... (fac-as77.189.9). An Ask naming no
  * asking pane still counts, as every Ask did before asking panes were recorded;
  * `factory asks` names the project's Project Manager for such an Ask, so a list from the
- * current command leaves no Epic Manager counting another pane's old Ask.
- *
- * The tab mark is wider than the pane mark (fac-as77.179.7): an Epic Owner and its Epic
- * Manager share one tab, each under its own pane name (bin/pm-pane), so the tab keeps its
- * hand while either of them has an open Ask, and a Manager takes the hand off only when
- * the other Manager of the same Epic has none either. An Ask from another Epic's Manager,
- * or from the Project Manager in its own tab, holds nothing here.
+ * current command leaves no Epic Manager counting another pane's old Ask. An Epic has one
+ * agent and its pane stands alone in its tab, so the tab mark follows this pane's own Asks.
  *
  * The mark is checked at four points: when a session starts, so a Manager brought back with a
  * question of its own open shows it before any turn; when a run starts (`agent_start`), so the Notice
@@ -65,9 +61,8 @@
  * end would run the command once per tool call, many per turn.
  */
 import { execFile } from "node:child_process";
-import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { programs, whoAmI } from "./who.ts";
+import { isOwnAsk, whoAmI } from "./who.ts";
 
 /** The mark a blocked Manager's tab label starts with: a hand raised for the Human's attention (fac-as77.20.1). */
 const WAITING_MARK = "✋";
@@ -124,8 +119,7 @@ function millisecondsFromEnv(name: string, fallback: number): number {
  * ends a slow lookup first and this one only stops a command that never answers at all. */
 const lookupTimeoutMs = (): number => millisecondsFromEnv("FACTORY_BLOCKED_MARK_TIMEOUT_MS", 150_000);
 
-/** How long one short call for the tab (a `herdr` call, and naming the counterpart through
- * bin/epic-owner-pane and bin/pm-pane) may run before it is stopped, in milliseconds:
+/** How long one short call for the tab (a `herdr` call) may run before it is stopped, in milliseconds:
  * 5 seconds. These run inside the one-lookup-at-a-time loop, so a call that never answers
  * would otherwise hold that loop — and every later check for an answer given meanwhile —
  * for the rest of the session. */
@@ -232,7 +226,7 @@ function markedTabLabel(label: string): string {
 }
 
 /**
- * Puts the waiting mark on this session's tab label while anyone sharing the tab waits,
+ * Puts the waiting mark on this session's tab label while this pane waits,
  * and takes it off when none does, keeping the rest of the label as it was. The label is read from
  * herdr each time, so a name the Human gave the tab by hand is the name kept beside the
  * mark. A session naming no tab and a herdr that cannot be reached leave the tab
@@ -271,46 +265,6 @@ export default function blockedMark(pi: ExtensionAPI): void {
 
 	/** This session's pane name, when it is a Manager's: the pane its Asks are read against. */
 	const ownPane = who.kind === "manager" ? who.label : undefined;
-	/** The role sharing this session's tab, for an Epic Owner or Epic Manager: the other of
-	 * the pair, by who.ts's role. Undefined for any other session, which shares its tab with
-	 * no second Manager. */
-	const otherRole = who.kind === "manager" && who.role === "eo" ? "em" : who.kind === "manager" && who.role === "em" ? "eo" : undefined;
-	/** The Epic this session leads, when it leads one, by who.ts. */
-	const ownEpic = who.kind === "manager" ? who.epic : "";
-	/** The counterpart label already named, by the folder it was asked from: bin/pm-pane
-	 * names it once for a folder and the answer stands for the session. A failure to name
-	 * one caches nothing, so the next check asks again, as a refused tab rename is retried
-	 * at the next check. */
-	let counterpartNamed: { repo: string; label: string } | undefined;
-
-	/** The exact pane name of the other Manager sharing this tab, from bin/pm-pane -- the one
-	 * place that knows the label grammar, hashed long form included -- asked with this Epic's
-	 * main checkout (bin/epic-owner-pane --main-checkout, run in the session's folder), the
-	 * role the other way round and this session's Epic. Undefined when this session shares
-	 * its tab with no second Manager or leads no Epic, so no Ask can be the counterpart's.
-	 * Null when the name could not be read -- either program missing, failing or stopped at
-	 * its limit -- which is not word that nobody waits: the caller leaves the tab as it
-	 * stands then, and the next check asks again. */
-	async function counterpartLabel(repo: string, signal: AbortSignal): Promise<string | undefined | null> {
-		if (otherRole === undefined || ownEpic === "") {return undefined;}
-
-		if (counterpartNamed?.repo === repo) {return counterpartNamed.label;}
-
-		const mainNamed = await shortOutput(join(programs(), "epic-owner-pane"), ["--main-checkout"], signal, repo);
-		const main = mainNamed?.split("\n")[0]?.trim();
-
-		if (!main) {return null;}
-
-		const named = await shortOutput(join(programs(), "pm-pane"), [main, ownEpic, otherRole], signal);
-		const first = named?.split("\n")[0]?.trim();
-
-		if (!first) {return null;}
-
-		counterpartNamed = { repo, label: first };
-
-		return first;
-	}
-
 	/** Whether the extension has told herdr's integration the pane is blocked, so the
 	 * integration's count is raised once and lowered once. */
 	let marked = false;
@@ -332,13 +286,11 @@ export default function blockedMark(pi: ExtensionAPI): void {
 	let running: AbortController | null = null;
 
 	/** Moves the pane and tab marks to what one answered lookup read. An undefined answer
-	 * — a lookup that failed or was stopped at its limit — moves nothing. The pane mark follows
-	 * this pane's own Asks; the tab mark also stands for the other Manager sharing the tab
-	 * (fac-as77.179.7). With `raiseOnly`, an answer with no Ask waiting in the tab also moves
+	 * — a lookup that failed or was stopped at its limit — moves nothing. Both marks follow
+	 * this pane's own Asks. With `raiseOnly`, an answer with no Ask of its own also moves
 	 * nothing: it is the kept answer of a chain ending in failure, which may be older than a
 	 * new question, so it may raise either mark but must never clear one and hide that question
-	 * (fac-as77.141.8). An answer whose other Manager could not be named moves the pane mark
-	 * and then leaves the tab as it stands, for the same reason. */
+	 * (fac-as77.141.8). */
 	async function applyAsks(asks: Array<Ask> | undefined, repo: string, signal: AbortSignal, raiseOnly = false): Promise<void> {
 		if (asks === undefined || signal.aborted) {return;}
 
@@ -347,7 +299,7 @@ export default function blockedMark(pi: ExtensionAPI): void {
 		// Ask naming no asking pane, or a session naming no pane, keeps the old count of every
 		// open Ask in the project.
 		const ownAsks = ownPane
-			? asks.filter((ask) => ask.asking_pane === null || ask.asking_pane === undefined || ask.asking_pane === ownPane)
+			? asks.filter((ask) => ask.asking_pane === null || ask.asking_pane === undefined || isOwnAsk(ownPane, ask.asking_pane))
 			: asks;
 
 		if (ownAsks.length > 0) {
@@ -356,10 +308,8 @@ export default function blockedMark(pi: ExtensionAPI): void {
 				pi.events.emit("herdr:blocked", { active: true, label: askLabel(ownAsks[0]) });
 			}
 
-			// This pane's own Ask already holds the tab's hand up, so the other Manager's name
-			// cannot matter here and is not asked for. The tab mark follows the pane mark, but
-			// never holds it up: it is placed after the event above, and a tab herdr cannot
-			// reach leaves the pane mark standing.
+			// The tab mark follows the pane mark, but never holds it up: it is placed after
+			// the event above, and a tab herdr cannot reach leaves the pane mark standing.
 			await syncTabMark(true, signal);
 
 			return;
@@ -370,27 +320,13 @@ export default function blockedMark(pi: ExtensionAPI): void {
 			pi.events.emit("herdr:blocked", { active: false });
 		}
 
-		// No tab to sync, so the other Manager's name cannot matter either.
-		if (!process.env.HERDR_TAB_ID) {return;}
-
-		// The other Manager of this pane's tab, where it has one: its open Asks hold the tab's
-		// hand up here too, although they mark no pane in this session. Asked after the pane
-		// mark above, so naming it never holds that mark up; the answer is cached per folder.
-		const counterpart = await counterpartLabel(repo, signal);
-
-		if (signal.aborted) {return;}
-
-		// The name could not be read: that is not word that nobody waits in this tab, so the
-		// tab is left exactly as it stands, as a failed lookup leaves both marks.
-		if (counterpart === null) {return;}
-
-		const waitingInTab = counterpart !== undefined && asks.some((ask) => ask.asking_pane === counterpart);
-
-		if (raiseOnly && !waitingInTab) {return;}
+		// No tab to sync, and this pane has no Ask of its own: with `raiseOnly` the kept
+		// answer may only raise, never clear, so the tab is left as it stands then too.
+		if (!process.env.HERDR_TAB_ID || raiseOnly) {return;}
 
 		// Syncing to no hand takes a mark left from before a restart off as well, because the
 		// label is read from herdr each time.
-		await syncTabMark(waitingInTab, signal);
+		await syncTabMark(false, signal);
 	}
 
 	/** Runs lookups one at a time until no check was asked for meanwhile. A check asked

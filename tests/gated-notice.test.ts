@@ -53,7 +53,7 @@ type BeadFixture = {
 /** The three sentences the gate's message is made from, for the Bead below. */
 const footerSentences = "The bottom line of pi, on your Mac. It names the sign-in your next message will use. Is that the right amount of text in that corner?";
 
-/** A Bead whose demo section holds Where, Now and Judge, as the Epic Owner writes them. */
+/** A Bead whose demo section holds Where, Now and Judge, as the Epic Manager writes them. */
 const footerBead: BeadFixture = {
 	title: "The footer names the sign-in",
 	description: `## What to build
@@ -245,6 +245,27 @@ void test("a Profile that names no DEMOS_URL leaves the Notice naming the slides
 		assert.doesNotMatch(notice, /https?:\/\/\S*\/demos\/run-123\.html/, "no link to the slideshow is named");
 	} finally {
 		rmSync(run.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a gate of a piece in an Epic being built sends its Manager no line, and the Human's question stands as the gate's Ask", () => {
+	// The Run asks the Human itself at the taste gate, so while the Epic is being built the
+	// demo's waiting is not also told to the Manager that started the Run: no Notice is left,
+	// and the gate's message is still the Bead's Where, Now and Judge sentences.
+	const mac = makeMac("# This Mac names no DEMOS_URL.\n");
+	writeFileSync(join(mac.demos, "run-123.html"), "<html>the slideshow</html>");
+	writeFileSync(join(mac.dir, ".beads", "stand-in.json"), JSON.stringify([
+		{ id: "fac-9", title: "An Epic", issue_type: "epic", labels: ["building"] },
+		{ id: "fac-1", ...footerBead, parent: "fac-9" },
+	]));
+
+	try {
+		const run = runGate(mac);
+		assert.equal(run.status, 0, run.stderr);
+		assert.equal(run.sentNotice(), false, "no line was left for the Manager while the demo waits");
+		assert.equal(run.gateMessage(), footerSentences, "the gate's Ask still carries the question");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });
 

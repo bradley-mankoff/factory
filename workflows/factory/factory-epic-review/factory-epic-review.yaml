@@ -9,9 +9,10 @@ description: |
   mends only those and commits them on the joined commit, and then the full check runs on exactly the
   commit that would land. On an approval and a passed full check the approval is recorded on the Epic and
   `factory land` lands it on that base, unless this Mac's Profile protects the base: then the Run ends
-  with its verdict. Three rounds without an approval and a passed check, or a finding the Epic Owner
-  must decide, end the Run with nothing landed and every refusal on the Epic. The Epic's Owner starts
-  it when the Epic Manager says the Epic is ready to land:
+  with its verdict. Three rounds without an approval and a passed check, or a finding the Epic Manager
+  must decide, end the Run with nothing landed and every refusal on the Epic. The building program
+  starts it when nothing blocks the landing; the Epic Manager starts it again with
+  `factory build <epic id>` after a rework:
   archon workflow run factory-epic-review --from <epic branch> --base <landing target> [--input check_command='<command>'] --detach "$FACTORY_PM_AGENT · <epic id>"
   The person is asked nothing here: what he judges by looking, he judged at each piece's demo.
 provider: pi
@@ -141,7 +142,7 @@ nodes:
   # settled by bin/review-verdict into the next round's repair brief, and this Run
   # repairs it itself: at most three rounds run, and the loop ends when a round
   # approves with its check passed, or when a finding needs the Spec or a Bead changed
-  # and goes to the Epic Owner at once. Running out of rounds approves nothing: the
+  # and goes to the Epic Manager at once. Running out of rounds approves nothing: the
   # loop completes with the last verdict's refusal standing, which bin/review-verdict
   # already commented on the Epic in the round it happened. Steps after the loop
   # cannot read a step inside it, so they read the verdict the loop's last step
@@ -216,7 +217,7 @@ nodes:
             your last message and change nothing; that ends the Run with your reasons on
             the Epic. If settling a finding
             would change something the person approved at a demo, change nothing for it and
-            say so in your last message; that too goes to the Epic Owner.
+            say so in your last message; that too goes to the Epic Manager.
 
             For this pass that replaces the work page's test-first loop and its instruction
             to read the whole diff and mend what you find: settle only what the brief
@@ -318,13 +319,17 @@ nodes:
             Open each one whole (`bd show <child id>`) and
             judge the diff criterion by criterion against the Spec and every child's
             acceptance criteria together: no less than the Spec asks, no more than it asks,
-            and nothing left half-done in one Bead that another was to finish.
+            and nothing left half-done in one Bead that another was to finish. Also read the
+            notes the earlier reviews left as comments on the pieces (`bd show <child id>`
+            shows each one's comments): make a finding of each note that holds in the tree
+            under review, judged by the same rules as any other finding, so nothing an
+            earlier review saw is lost because nobody was woken for it.
 
             You are the only reviewer of this Epic, and you change nothing: approve or refuse
             the Epic as it stands, broken written rules included. A fault you find is listed,
             never repaired here. A finding whose repair would change something the person
             approved at a demo -- a Bead he judged by looking at it and approved -- goes to
-            the Epic Owner at once: give it needs_manager=true, because his yes was to what
+            the Epic Manager at once: give it needs_manager=true, because his yes was to what
             he saw.
 
             No check ran before this review, in any project, and the missing check is no
@@ -385,7 +390,7 @@ nodes:
             findings=$spec.output.findings
             printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" small
 
-        # The rest an approved review noticed goes on the Epic, for its Owner to decide on.
+        # The rest an approved review noticed goes on the Epic, for its Epic Manager to decide on.
         - id: spec-notes
           depends_on: [spec, round-next]
           when: "$round-next.output == 'done'"

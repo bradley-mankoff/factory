@@ -140,7 +140,7 @@ export const runBd = (mac: Mac, ...args: Array<string>): void => {
 };
 
 /** The choices one temporary Mac is made with. */
-type MacOptions = { develop?: boolean; pullRequest?: boolean; strayRootLabel?: boolean; landingBranch?: string; noHerdr?: boolean; ownerPane?: boolean };
+type MacOptions = { develop?: boolean; pullRequest?: boolean; strayRootLabel?: boolean; landingBranch?: string; noHerdr?: boolean };
 
 /**
  * One temporary Mac, and its folder: a repo on main (and develop, where asked), an Epic
@@ -197,10 +197,8 @@ const buildMac = (options: MacOptions): string => {
 	// answer and factory land wrote through it.
 	putStandInBd(bin);
 
-	// An Epic Owner pane for this Epic, in the Epic's tab, where a test asks
-	// for one: the tab an Epic opened with an Owner holds both panes (fac-as77.81.6).
-	const ownerPaneNoTab = options.ownerPane ? `,{"label":"eo-repo-${epic}","agent":"pi","pane_id":"w1:p8","workspace_id":"w1"}` : "";
-	const ownerPaneWithTab = options.ownerPane ? `,{"label":"eo-repo-${epic}","agent":"pi","pane_id":"w1:p8","workspace_id":"w1","tab_id":"w1:t9"}` : "";
+	// The Epic Manager's one pane for this Epic stands in herdr's list below, in
+	// its own tab (w1:t9), or with no tab id where HERDR_NO_TAB_ID is set.
 
 	// With noHerdr, no stand-in herdr stands in bin and the PATH below names none either,
 	// and the scratch HOME holds no ~/.local/bin/herdr for bin/factory's fallback to find.
@@ -223,9 +221,9 @@ if [ "$1 $2" = "pane list" ] && [ "$HERDR_FAIL_PANE_LIST" = "1" ]; then
 fi
 if [ "$1 $2" = "pane list" ]; then
 	if [ "$HERDR_NO_TAB_ID" = "1" ]; then
-		printf '{"result":{"panes":[{"label":"pm-repo","agent":"pi","pane_id":"w1:p1","workspace_id":"w1","tab_id":"w1:t1"}${ownerPaneNoTab},{"label":"em-repo-${epic}","agent":"pi","pane_id":"w1:p9","workspace_id":"w1"}]}}\\n'
+		printf '{"result":{"panes":[{"label":"pm-repo","agent":"pi","pane_id":"w1:p1","workspace_id":"w1","tab_id":"w1:t1"},{"label":"em-repo-${epic}","agent":"pi","pane_id":"w1:p9","workspace_id":"w1"}]}}\\n'
 	else
-		printf '{"result":{"panes":[{"label":"pm-repo","agent":"pi","pane_id":"w1:p1","workspace_id":"w1","tab_id":"w1:t1"}${ownerPaneWithTab},{"label":"em-repo-${epic}","agent":"pi","pane_id":"w1:p9","workspace_id":"w1","tab_id":"w1:t9"}]}}\\n'
+		printf '{"result":{"panes":[{"label":"pm-repo","agent":"pi","pane_id":"w1:p1","workspace_id":"w1","tab_id":"w1:t1"},{"label":"em-repo-${epic}","agent":"pi","pane_id":"w1:p9","workspace_id":"w1","tab_id":"w1:t9"}]}}\\n'
 	fi
 fi
 exit 0
@@ -365,7 +363,6 @@ export const finishMac = (dir: string, options: MacOptions): Mac => {
 	delete inherited.WORKFLOW_ID;
 	delete inherited.ARGUMENTS;
 	delete inherited.ARTIFACTS_DIR;
-	delete inherited.ADOPTED_RUN_DIR;
 	delete inherited.FACTORY_LANDING;
 
 	const env: NodeJS.ProcessEnv = {

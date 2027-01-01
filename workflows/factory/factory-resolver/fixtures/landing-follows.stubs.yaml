@@ -1,7 +1,7 @@
 fixture:
   inputs:
     follows: develop
-  reached: [resolver-target, resolve, checks, review, approve-epic, land-epic, tell-project-manager]
+  reached: [resolver-target, resolve, checks, review, review-next, review-notes, approve-epic, land-epic, tell-project-manager]
   resolved-text-contains:
     resolve: "at the start head named below"
     review: "The two sides and their heads are:"
@@ -11,7 +11,9 @@ resolver-target: "Kind: the landing branch follows develop, and the two clash be
 resolve: {outcome: resolved, question: "", summary: "Merged develop into base, keeping both sides' work in the one file they both changed."}
 checks: "CHECKS PASSED"
 code-map: "Analyzed 1 changed file(s):\n  - Overall risk score: 0.10"
-review: {approved: true, feedback: "The resolution keeps both sides' behaviour and adds nothing else."}
+review: {approved: true, feedback: "The resolution keeps both sides' behaviour and adds nothing else.", findings: []}
+review-next: "done"
+review-notes: ""
 git-config: "git-config-guard: no guarded shared git config key changed."
 approve-epic: "settled the merge of develop into base at 0789abc"
 land-epic: "landed the merge of develop into base, so Epic fac-9 can be opened"

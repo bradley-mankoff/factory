@@ -268,7 +268,6 @@ const runIn = (dir: string): Run => {
 		BD_STATE: stateFile,
 	};
 
-	delete env.ADOPTED_RUN_DIR;
 	delete env.BASE_BRANCH;
 	delete env.FACTORY_CHECK;
 	delete env.FACTORY_BEAD_CHECK;

@@ -93,7 +93,7 @@ function makeHarness(options: { gmModel?: string | null; omitFolderLines?: boole
   printf 'env.FACTORY_MANAGER_STARTED_MODEL=%s\\n' "\${FACTORY_MANAGER_STARTED_MODEL-<unset>}"
   printf 'env.LIBRARY=%s\\n' "\${LIBRARY-<unset>}"
   printf 'env.ARCHON_HOME=%s\\n' "\${ARCHON_HOME-<unset>}"
-  printf 'env.FACTORY_EM_EPIC=%s\\n' "\${FACTORY_EM_EPIC-<unset>}"
+  printf 'env.FACTORY_EO_EPIC=%s\\n' "\${FACTORY_EO_EPIC-<unset>}"
   printf 'env.FACTORY_NOTICES_FILE=%s\\n' "\${FACTORY_NOTICES_FILE-<unset>}"
   printf 'env.FACTORY_CHECK=%s\\n' "\${FACTORY_CHECK-<unset>}"
   printf 'env.FACTORY_BEAD_CHECK=%s\\n' "\${FACTORY_BEAD_CHECK-<unset>}"
@@ -386,7 +386,7 @@ void test("the pane is named gm, with the shared file, the GM's file and the glo
     path.join(h.home, ".local", "share", "factory", "archon"),
     "the GM carries the scratch Archon home, never the calling shell's live one",
   );
-  assert.equal(launch.env.FACTORY_EM_EPIC, "<unset>", "no inherited Epic Manager identity reaches the GM");
+  assert.equal(launch.env.FACTORY_EO_EPIC, "<unset>", "no inherited Epic Manager identity reaches the GM");
   assert.equal(launch.env.FACTORY_CHECK, "<unset>", "no project's full check reaches the GM");
   assert.equal(launch.env.FACTORY_BEAD_CHECK, "<unset>", "no project's Bead check reaches the GM");
   assert.equal(launch.env.BEADS_BOARD_PORT, "3917");

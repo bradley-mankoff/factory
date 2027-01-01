@@ -7,7 +7,10 @@ Each <manager> is <launcher>=<folder>=<pane>, a launcher in project-manager/, th
 it in, and its herdr pane, or nothing when it stands in no pane. The GM always stands in
 <projects dir>, which the profile written here names. It prints one JSON object. In `two` the test
 has put factoryHome's stand-in herdr first on PATH and named STAND_INS, and the object holds the
-resume command each Manager reported to it. In `restart` it holds what the Factory's record said of
+resume command each Manager reported to it. In `rename` the one Manager is the planning agent
+of an Epic open at the install (fac-as77.189.9): started by its old launcher under its eo label
+with unread lines in both its Notice files, it restarts itself on the stamp change in its own
+process, and the object holds its record rows and what the test provider was sent. In `restart` it holds what the Factory's record said of
 the one Manager after each thing done to it, under `rows`, and the logged arguments of every pi
 start under `args`, plus `child`, `said` (what `factory restart` said) and `requests_left` (the
 restart requests left behind).
@@ -37,12 +40,14 @@ for folder in ("bin", "project-manager", "skills"):
 shutil.copy(os.path.join(repo, "GLOSSARY.md"), factory)
 with open(os.path.join(home, ".config", "factory", "profile"), "w") as handle:
     handle.write(f"GM_MODEL=reply-test/reply\nPM_MODEL=reply-test/reply\nPROJECTS_DIR={projects}\n")
+    if scenario == "rename":
+        handle.write("EM_MODEL=reply-test/reply\n")
 with open(os.path.join(factory, "commands", "pi"), "w") as handle:
     # Each start begins with a `start` line, so a test can read the arguments of the last one.
     handle.write(f'#!/bin/sh\n{{ printf "start\\n"; for arg in "$@"; do printf "arg=%s\\n" "$arg"; done; }} >> "{home}/pi-args.log"\nexec "{pi}" "$@"\n')
 os.chmod(os.path.join(factory, "commands", "pi"), 0o755)
 extensions = os.path.join(factory, "pm-agent", "extensions")
-for name in ("factory-manager", "record"):
+for name in ("factory-manager", "record") + (("notices",) if scenario == "rename" else ()):
     os.symlink(os.path.join(factory, "project-manager", f"{name}.ts"), os.path.join(extensions, f"{name}.ts"))
 shutil.copy(provider, os.path.join(extensions, "zz-test-provider.ts"))
 shutil.copy(os.path.join(repo, "tests", "fixtures", "chain-model.ts"), os.path.join(extensions, "zz-test-chain.ts"))
@@ -65,6 +70,42 @@ env = {
     "REPLY_TEST_HOLD": os.path.join(home, "hold-reply"),
     "PI_SKIP_VERSION_CHECK": "1", "PI_OFFLINE": "1", "PI_TELEMETRY": "0",
 }
+if scenario == "rename":
+    env["FACTORY_NOTICES_READ_EVERY_MS"] = "15000"
+    env["REPLY_TEST_LOG"] = os.path.join(home, "requests.log")
+    # The planning agent as the install found it: started by the old launcher under its eo
+    # label, reading the eo Notice file, its environment naming the Epic in FACTORY_EO_EPIC.
+    # The unread lines stand in both files already: its own eo file's, and the retired
+    # agent's em file's, which no session has taken in. Its first read is long past the
+    # restart the stamp change below asks for, so both lines wait for the renamed session.
+    rename_folder = sys.argv[6].split("=", 2)[1]
+    rename_labels = {}
+    for role in ("eo", "em"):
+        named = subprocess.run([os.path.join(factory, "bin", "pm-pane"), rename_folder, "fac-123", role], capture_output=True, text=True)
+        rename_labels[role] = named.stdout.strip()
+    notices_dir = os.path.join(factory, "notices")
+    os.makedirs(notices_dir, exist_ok=True)
+    with open(os.path.join(notices_dir, rename_labels["eo"] + ".md"), "w") as handle:
+        handle.write("2026-12-31 09:00 A line that waited unread in the old file.\n")
+    with open(os.path.join(notices_dir, rename_labels["em"] + ".md"), "w") as handle:
+        handle.write("2026-12-31 09:05 A line the retired agent left unread in the new file.\n")
+    old_start = [
+        "#!/bin/sh",
+        'factory=$(cd "$(dirname "$0")/.." && pwd)',
+        'export FACTORY_PM_AGENT="' + rename_labels["eo"] + '"',
+        "export FACTORY_EO_EPIC=fac-123",
+        "export FACTORY_PM_BRANCH=fac-123-work",
+        'export FACTORY_NOTICES_FILE="$factory/notices/' + rename_labels["eo"] + '.md"',
+        'export PI_CODING_AGENT_DIR="$factory/pm-agent"',
+        "export FACTORY_MANAGER_PID=$$",
+        '"$factory/bin/record" manager-started "$FACTORY_PM_AGENT" eo fac-123 fac-123-work "$PWD" "$$" || true',
+        'exec "$factory/commands/pi" --model reply-test/reply',
+        "",
+    ]
+    with open(os.path.join(factory, "project-manager", "old-start"), "w") as handle:
+        handle.write("\n".join(old_start))
+    os.chmod(os.path.join(factory, "project-manager", "old-start"), 0o755)
+
 children = []
 screens = []
 
@@ -195,6 +236,38 @@ def stage(key, before, words=None):
     seen[key] = row
     return row
 
+
+if scenario == "rename":
+    seen = {"child": child}
+    try:
+        first = seen["started"] = idle_row()
+        stamp("two")
+        seen["restarted"] = restarted(wait_for(lambda found: found["label"].startswith("em-") and found["started_at"] != first["started_at"] and found["state"] == "idle"), first, "at the install")
+        # Both unread lines reach the renamed session: poll the provider's log, letting the
+        # terminal run so nothing blocks, then a little longer so a second handing-over
+        # would show in it before the test counts each line once.
+        requests = ""
+        until = time.time() + 60
+        while time.time() < until:
+            try:
+                with open(os.path.join(home, "requests.log")) as handle:
+                    requests = handle.read()
+            except OSError:
+                requests = ""
+            if "waited unread in the old file" in requests and "retired agent left unread" in requests:
+                break
+            look(0.5)
+        look(3)
+        try:
+            with open(os.path.join(home, "requests.log")) as handle:
+                requests = handle.read()
+        except OSError:
+            pass
+        seen["requests"] = requests
+    finally:
+        kill_started()
+    print(json.dumps({"rows": {key: value for key, value in seen.items() if isinstance(value, dict)}, "requests": seen.get("requests", ""), "child": child}))
+    sys.exit(0)
 
 seen = {"child": child}
 args = {}

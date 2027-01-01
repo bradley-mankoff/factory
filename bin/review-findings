@@ -10,7 +10,7 @@ text quotes a printed line is still one finding; empty input then prints 0.
 
 Given `next <approved>`, the review's own true or false, it prints what a build does after that
 review: `done` when it approved and no finding that withholds approval stands in its list;
-`withheld` when such a finding needs the Bead or the Spec changed, which is the Epic Owner's
+`withheld` when such a finding needs the Bead or the Spec changed, which is the Epic Manager's
 to decide; and otherwise `rework`. A review that says it approves while listing such a finding
 is a refusal either way, so the finding is never lost.
 

@@ -229,7 +229,7 @@ void test("the Runs page puts every Run under its Epic and project, whichever pa
 	mac.runs([
 		going("run-1", "em-alpha-alpha-1 · alpha-1.1", { ...graph, active_nodes: ["review"] }),
 		going("run-2", "em-alpha-alpha-1 · alpha-1.2", { ...graph, status: "paused", question: "Right?" }),
-		going("run-3", "eo-alpha-alpha-1 · alpha-1", { ...graph, workflow_name: "factory-epic-review" }),
+		going("run-3", "em-alpha-alpha-1 · alpha-1", { ...graph, workflow_name: "factory-epic-review" }),
 		going("run-4", "em-alpha-alpha-1 · Which feed?\nLook at both.", { ...graph, workflow_name: "factory-research" }),
 		going("run-5", "pm-alpha · alpha-2", graph),
 		going("run-6", "Compare one · two", { ...graph, workflow_name: "other" }),
@@ -457,7 +457,7 @@ void test("a resumed Run that waits for its turn is named as Runs are, with its 
 	const stopped = { working_path: folder, status: "failed" };
 	mac.runs([
 		going("11111111-build", "em-alpha-alpha-1 · alpha-1.1", stopped),
-		going("22222222-review", "eo-alpha-alpha-1 · alpha-1", { ...stopped, workflow_name: "factory-epic-review" }),
+		going("22222222-review", "em-alpha-alpha-1 · alpha-1", { ...stopped, workflow_name: "factory-epic-review" }),
 	]);
 	mac.run("factory", ["pause", "the Mac is needed"]);
 

@@ -67,6 +67,6 @@ Take one Bead at a time, the one the Human names or else the first that is ready
 
 ## When the way is clear
 
-No Bead is open and nothing stands under **Not yet specified**. For each Spec in the Destination, ask your Project Manager, with `tell-pm`, to open its Epic with an Owner, and say what that Spec is to carry and that its Spec must name this Map, where the Spec checker finds the Human's answers. The new Owner writes it. Then close the Map with a reason that names those Epics.
+No Bead is open and nothing stands under **Not yet specified**. For each Spec in the Destination, ask your Project Manager, with `tell-pm`, to open its Epic with an Epic Manager, and say what that Spec is to carry and that its Spec must name this Map, where the Spec checker finds the Human's answers. The new Epic Manager writes it. Then close the Map with a reason that names those Epics.
 
 In everything the Human reads, name a Bead by its title with its id after it in brackets.

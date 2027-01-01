@@ -55,10 +55,15 @@ def git(*arguments):
 
 
 def name_the_base():
-    """Puts the base in the check's environment, unless the caller already named it."""
+    """Puts the base in the check's environment, unless the caller already named it.
+
+    The branch is $BASE_BRANCH, which Archon sets for every Run, an adopting one
+    included, so no earlier Run is asked (fac-as77.177.7). Where it is empty the
+    check goes on without a named base, as it did for a Run with none.
+    """
     if os.environ.get("FACTORY_BASE_BRANCH"):
         return
-    base = subprocess.run([os.path.join(BIN, "base")], capture_output=True, text=True).stdout.strip()
+    base = (os.environ.get("BASE_BRANCH") or "").strip()
     if base:
         os.environ["FACTORY_BASE_BRANCH"] = base
         os.environ["FACTORY_BASE_COMMIT"] = git("merge-base", "HEAD", base) or git("merge-base", "HEAD", f"origin/{base}")

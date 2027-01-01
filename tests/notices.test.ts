@@ -352,6 +352,58 @@ void test("a line an earlier version left in a held file beside the Notice file 
 	}
 });
 
+void test("lines a Run started before the rename left in the eo Notice file reach the renamed agent's session, acted-on ones do not, and neither reaches the next session again", async (t) => {
+	// A Run finishes on the version it started with (ADR 008): its last node still writes
+	// the pane it started from by the eo label, after this install renamed that pane to em.
+	// The renamed agent's session therefore takes the eo file beside its own on its reads,
+	// moving only the lines no session acted on (by the eo file's own status) into its file,
+	// as for a kept `.held` file above. This drives that seam: a real pi session with this
+	// extension, its Notice file the em one, the old lines beside it.
+	const base = makeMachine();
+	const dir = path.dirname(base.noticeFile);
+	const machine: Machine = { ...base, noticeFile: path.join(dir, "em-calc-calc-1.md") };
+	fs.mkdirSync(dir, { recursive: true });
+	const acted = "2026-11-18 09:00 A Run ended before the rename, already acted on.";
+	const unread = "2026-11-18 10:00 A Run started before the rename ended after it.";
+	fs.writeFileSync(path.join(dir, "eo-calc-calc-1.md"), `${acted}\n${unread}\n`);
+	fs.writeFileSync(path.join(dir, "eo-calc-calc-1.status"), `${JSON.stringify({ id: idOf(acted), status: "acted on", at: Date.now() })}\n`);
+
+	const pi = startPi(machine, {}, t);
+
+	try {
+		await pi.ready();
+		const delivered = await waitForLines(machine.log, [unread], 15_000);
+
+		assert.ok(delivered.includes(unread), `the unread old-label line reaches the renamed session: ${delivered}`);
+		await pi.idle();
+		await sleep(QUIET_MS);
+		assert.ok(!readRequests(machine.log).map(conversation).join("\n").includes(acted), "the acted-on old-label line is not delivered again");
+		assert.equal(fs.existsSync(path.join(dir, "eo-calc-calc-1.md")), false, "the old file is taken up");
+		assert.deepEqual(fs.readFileSync(machine.noticeFile, "utf8").split("\n").filter(Boolean), [unread], "only the waiting line stands in the renamed agent's file");
+
+		// And while that session stands, another old Run writes the old file again.
+		const later = "2026-11-18 11:00 Another ending from a Run started before the rename.";
+		fs.writeFileSync(path.join(dir, "eo-calc-calc-1.md"), `${later}\n`);
+		const deliveredLater = await waitForLines(machine.log, [later], 15_000);
+
+		assert.ok(deliveredLater.includes(later), `the later old-label line reaches the standing renamed session: ${deliveredLater}`);
+		await pi.idle();
+	} finally {
+		await pi.stop();
+	}
+
+	const nextLog = logFile(machine, "next-legacy");
+	const next = startPi(machine, { log: nextLog }, t);
+
+	try {
+		await next.ready();
+		await sleep(QUIET_MS * 2);
+		assert.equal(readRequests(nextLog).length, 0, "neither old-label line is delivered again to the next session");
+	} finally {
+		await next.stop();
+	}
+});
+
 void test("a Notice arrives even when the platform tells the session nothing changed", async (t) => {
 	// The watcher pi-notices used went silent in one pane with nothing to show it, and three
 	// Notices never arrived (fac-8xl). The line below is written while the platform's change
@@ -417,6 +469,19 @@ const tellNow = (machine: Machine, words: string): string => {
 	return fs.readFileSync(machine.noticeFile, "utf8").trim().split("\n").at(-1) ?? "";
 };
 
+/** Leaves a line with bin/tell-pm under the options given (none for an ordinary line), as an agent does, and returns it as it stands in the Notice file. */
+const tellWith = (machine: Machine, words: string, options: Array<string>): string => {
+	const told = spawnSync(path.join(import.meta.dirname, "..", "bin", "tell-pm"), [...options, "pm-calc", words], {
+		cwd: machine.dir,
+		encoding: "utf8",
+		env: { ...process.env, HOME: machine.home },
+	});
+
+	assert.equal(told.status, 0, told.stderr);
+
+	return fs.readFileSync(machine.noticeFile, "utf8").trim().split("\n").at(-1) ?? "";
+};
+
 /** A reply plan whose first answer runs a command that stays under way until `release`, and what the model then reads of it. */
 const longCommand = (machine: Machine) => {
 	const replyScript = path.join(machine.dir, "replies.json");
@@ -438,6 +503,186 @@ const longCommand = (machine: Machine) => {
 };
 
 const timesIn = (request: Request | undefined, line: string): number => (request ? conversation(request).split(line).length - 1 : 0);
+
+void test("a line left with tell-pm --later to an idle Manager starts no turn and stands in its Notice file", async (t) => {
+	const machine = makeMachine();
+	const pi = startPi(machine, {}, t);
+
+	try {
+		await pi.ready();
+		const line = tellWith(machine, "The landing in calc is done.", ["--later"]);
+		assert.ok(line.includes("[later] The landing in calc is done."), `the line stands in the Notice file as a later line: ${line}`);
+		await sleep(QUIET_MS * 2);
+		assert.equal(readRequests(machine.log).length, 0, "the idle Manager was given no turn by the later line");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("the next ordinary line brings an earlier --later line in the same turn, in the order they were sent", async (t) => {
+	const machine = makeMachine();
+	const pi = startPi(machine, {}, t);
+
+	try {
+		await pi.ready();
+		const later = tellWith(machine, "The landing in calc is done.", ["--later"]);
+		await sleep(QUIET_MS);
+		assert.equal(readRequests(machine.log).length, 0, "nothing has woken the Manager yet");
+		const ordinary = tellWith(machine, "Run 61bf65f6 ended merged and asks for a decision.", []);
+		await waitForLines(machine.log, [later, ordinary], 15_000);
+		const requests = readRequests(machine.log);
+		const at = requests.findIndex((request) => conversation(request).includes(ordinary));
+		assert.ok(at >= 0, "the ordinary line arrived");
+		const request = requests[at];
+		assert.deepEqual([timesIn(request, later), timesIn(request, ordinary)], [1, 1], `the turn holding the ordinary line holds the earlier later line too: ${conversation(request)}`);
+		assert.ok(conversation(request).indexOf(later) < conversation(request).indexOf(ordinary), "the earlier line stands first");
+		await pi.idle();
+		await sleep(QUIET_MS);
+		assert.equal(readRequests(machine.log).length, at + 1, "the later line started no turn of its own afterwards");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a session opened while only --later lines wait in the Notice file starts no turn", async (t) => {
+	const machine = makeMachine();
+	const line = "2026-12-30 09:00 [later] The landing elsewhere is done.";
+	writeNotice(machine, line);
+	const pi = startPi(machine, {}, t);
+
+	try {
+		await pi.ready();
+		await sleep(QUIET_MS * 2);
+		assert.equal(readRequests(machine.log).length, 0, "opening the pane without a message gave the later lines no turn");
+		assert.deepEqual(fs.readFileSync(machine.noticeFile, "utf8").trim().split("\n"), [line], "the later line still stands in the file");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a --later line already waiting joins the turn the person's prompt starts", async (t) => {
+	const machine = makeMachine();
+	const pi = startPi(machine, {}, t);
+
+	try {
+		await pi.ready();
+		const later = tellWith(machine, "The landing in calc is done.", ["--later"]);
+		await sleep(QUIET_MS);
+		await pi.request({ type: "prompt", message: "what should I do next?" });
+		const [request] = await waitForRequests(machine.log, 1);
+		assert.equal(timesIn(request, later), 1, `the prompt's turn holds the waiting line: ${conversation(request)}`);
+		assert.ok(conversation(request).includes("what should I do next?"), "and the person's prompt");
+		await pi.idle();
+		await sleep(QUIET_MS);
+		assert.equal(readRequests(machine.log).length, 1, "the later line started no second turn");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("an ordinary line sent to a busy Manager brings an earlier --later line in the same turn, in order", async (t) => {
+	const machine = makeMachine();
+	const command = longCommand(machine);
+	const pi = startPi(machine, { replyScript: command.replyScript }, t);
+
+	try {
+		await pi.ready();
+		await pi.request({ type: "prompt", message: "run the long command" });
+		await command.underWay();
+		const later = tellWith(machine, "Later one: the landing in calc is done.", ["--later"]);
+		await sleep(QUIET_MS);
+		const ordinary = tellWith(machine, "Ordinary one: Run 61bf65f6 ended merged.", []);
+		command.release();
+		await waitForLines(machine.log, [later, ordinary], 15_000);
+		await pi.idle();
+		const requests = readRequests(machine.log);
+		const withOrdinary = requests.find((request) => conversation(request).includes(ordinary));
+		assert.ok(withOrdinary !== undefined, `the ordinary line arrived: ${requests.map(conversation).join("\n")}`);
+		assert.equal(timesIn(withOrdinary, later), 1, "the same turn holds the earlier later line");
+		assert.ok(conversation(withOrdinary).indexOf(later) < conversation(withOrdinary).indexOf(ordinary), "in the order they were sent");
+		assert.equal(timesIn(withOrdinary, ordinary), 1, "each line stands once in that request");
+	} finally {
+		await pi.stop();
+	}
+});
+
+void test("a --now line sent to a busy Manager brings an earlier --later line into the running turn, in order", async (t) => {
+	const machine = makeMachine();
+	const command = longCommand(machine);
+	const pi = startPi(machine, { replyScript: command.replyScript }, t);
+
+	try {
+		await pi.ready();
+		await pi.request({ type: "prompt", message: "run the long command" });
+		await command.underWay();
+		const later = tellWith(machine, "Later one: the landing in calc is done.", ["--later"]);
+		await sleep(QUIET_MS);
+		const nowLine = tellNow(machine, "Stop: the person changed his mind.");
+		command.release();
+		const [, next] = await waitForRequests(machine.log, 2);
+		assert.deepEqual([timesIn(next, later), timesIn(next, nowLine)], [1, 1], `the running turn's next request holds both: ${conversation(next)}`);
+		assert.ok(conversation(next).indexOf(later) < conversation(next).indexOf(nowLine), "in the order they were sent");
+		await pi.idle();
+		await sleep(QUIET_MS);
+		assert.equal(timesIn(readRequests(machine.log).at(-1), later), 1, "the later line arrived once, in that turn");
+	} finally {
+		await pi.stop();
+	}
+});
+
+for (const [starter, begin] of [
+	["an ordinary Notice", async (machine: Machine) => {writeNotice(machine, "2026-12-30 09:00 Run aaaaa020 ended merged.");}],
+	["a --now Notice", async (machine: Machine) => {tellNow(machine, "Run aaaaa020 ended merged.");}],
+] as const) {
+	void test(`a --now line sent while a turn started by ${starter} is running brings an earlier --later line into that turn, in order`, async (t) => {
+		const machine = makeMachine();
+		const command = longCommand(machine);
+		const pi = startPi(machine, { replyScript: command.replyScript }, t);
+
+		try {
+			await pi.ready();
+			await begin(machine);
+			await command.underWay();
+			const later = tellWith(machine, "Later one: the landing in calc is done.", ["--later"]);
+			await sleep(QUIET_MS);
+			const nowLine = tellNow(machine, "Stop: the person changed his mind.");
+			command.release();
+			const [, next] = await waitForRequests(machine.log, 2);
+			assert.deepEqual([timesIn(next, later), timesIn(next, nowLine)], [1, 1], `the running turn's next request holds both: ${conversation(next)}`);
+			assert.ok(conversation(next).indexOf(later) < conversation(next).indexOf(nowLine), "in the order they were sent");
+			await pi.idle();
+			await sleep(QUIET_MS);
+			assert.equal(timesIn(readRequests(machine.log).at(-1), later), 1, "the later line arrived once, in that turn");
+		} finally {
+			await pi.stop();
+		}
+	});
+}
+
+void test("a session opened with an ordinary line, a --later line and another ordinary line waiting reads them in file order", async (t) => {
+	const machine = makeMachine();
+	const first = "2026-12-30 09:00 First ordinary line.";
+	const second = "2026-12-30 09:01 [later] Second later line.";
+	const third = "2026-12-30 09:02 Third ordinary line.";
+
+	for (const line of [first, second, third]) {writeNotice(machine, line);}
+
+	const pi = startPi(machine, {}, t);
+
+	try {
+		await pi.ready();
+		await waitForLines(machine.log, [first, second, third], 15_000);
+		await pi.idle();
+		const joined = readRequests(machine.log).map(conversation).join("\n");
+		const places = [first, second, third].map((line) => joined.indexOf(line));
+		assert.ok(places.every((place) => place >= 0), `every line arrived: ${joined}`);
+		assert.deepEqual(places, [...places].sort((a, b) => a - b), "each line first stands in the order sent");
+		const withThird = readRequests(machine.log).find((request) => conversation(request).includes(third));
+		assert.ok(withThird !== undefined && conversation(withThird).indexOf(first) < conversation(withThird).indexOf(second) && conversation(withThird).indexOf(second) < conversation(withThird).indexOf(third), "the turn holding the last line holds all three in order");
+	} finally {
+		await pi.stop();
+	}
+});
 
 void test("a line left with tell-pm --now while a tool call is under way stands in that turn's next model request", async (t) => {
 	const machine = makeMachine();

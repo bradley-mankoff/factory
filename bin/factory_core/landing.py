@@ -33,7 +33,12 @@ the news. An Epic on develop carries `carried-on-develop` until it reaches main.
 
 `--promote` moves develop onto main, on the Human's marked yes to a landing question on the project's
 root Bead, and names the Epics it carries. That yes, too, is good for once, and a refusal leaves it
-unused. How the two branches move is told at the top of bin/land, under --promote. Where main holds a
+unused. An answer typed in the person's own words carries no mark: the promotion is then refused,
+showing his words and both readings (`factory answer --yes <bead id>` and `--no`), and the Manager
+reads those words once as yes or no himself — no program looks for "yes" inside a sentence — or asks
+again only where the words are neither a clear yes nor a clear no. A reading so written counts as
+the mark here, as everywhere `ask_and_its_answer` is asked. How the two branches move is told at
+the top of bin/land, under --promote. Where main holds a
 release script, moving it also cuts its release from main and brings the other Mac to it where one
 is named, as factory_core/release.py tells it; `--release <version>` names that version instead of
 the next minor one.
@@ -48,7 +53,7 @@ from typing import NamedTuple
 from factory_core.reads import bd_json, branch_head, find_herdr, git_at, has_branch, is_ancestor, run_bounded
 from factory_core.place import BIN, verb_usage
 from factory_core.projects import (
-    is_root_bead, main_checkout, project_landing_branch, project_name, root_beads,
+    epic_worktree, is_root_bead, main_checkout, project_landing_branch, project_name, root_beads,
 )
 from factory_core.epics import (
     BeadRecordUnreadable, CARRIED_ON_DEVELOP, LANDING_USED, after_landing_children, bead_record,
@@ -103,9 +108,30 @@ def require_landing_approved(repo, bead):
     if state == "other":
         sys.exit(
             f"factory: {bead}'s landing Ask was answered '{answer}', neither a yes nor a no, so nothing was landed. "
-            "The Manager should ask again with a fresh landing Ask."
+            f"Read it as yes or no: factory answer --yes {bead} or factory answer --no {bead}; "
+            "ask again only where the words are neither a clear yes nor a clear no."
         )
     sys.exit(f"factory: {bead}'s landing Ask could not be read, so nothing was landed.")
+
+
+def _protected_target_answer(*args):
+    """(yes, warning, reason) for one bin/protected-target ask, under one time limit.
+
+    yes is True or False where it answered, with warning holding any settings warning
+    bin/protected-target put on stderr beside its answer ("" where it said none), and
+    None where it could not — no answer within the limit included — with reason then
+    saying why."""
+    try:
+        done = run_bounded([os.path.join(BIN, "protected-target"), *args], default_timeout=30)
+    except OSError as failure:
+        return None, "", str(failure)
+    if done is None:
+        return None, "", "bin/protected-target did not answer within 30 seconds"
+    if done.returncode == 0:
+        return True, done.stderr.strip(), ""
+    if done.returncode == 1:
+        return False, done.stderr.strip(), ""
+    return None, "", done.stderr.strip()
 
 
 def protected_for(project, branch):
@@ -113,19 +139,29 @@ def protected_for(project, branch):
 
     protected is True or False when bin/protected-target, the one owner of that rule, could
     read the Profile, and None when it could not, with reason saying why. Callers make
-    their own one sentence of it, so land and develop share the rule, not the words.
+    their own one sentence of it, so land and develop share the rule, not the words. A
+    settings warning beside an answer is not handed back here: callers proceed on the
+    answer, as landings have, on a last good value or the default.
     """
-    try:
-        done = subprocess.run(
-            [os.path.join(BIN, "protected-target"), project, branch], capture_output=True, text=True
-        )
-    except OSError as failure:
-        return None, str(failure)
-    if done.returncode == 0:
-        return True, ""
-    if done.returncode == 1:
-        return False, ""
-    return None, done.stderr.strip()
+    protected, _warning, reason = _protected_target_answer(project, branch)
+    return protected, reason
+
+
+def named_in_protected_targets(project):
+    """Whether the Profile's PROTECTED_TARGETS names project at all: (named, reason).
+
+    named is True or False when bin/protected-target --named, the one owner of that rule,
+    could read the Profile, and None when it could not, with reason saying why: a bare
+    entry names its repo, as does one naming branches it protects, and a repo with no
+    entry is not named. An answer carrying a settings warning counts as could not be
+    read here — the value beside a warning is a last good one or a default, never
+    taken as the answer, so a caller names its project as skipped instead of acting
+    on it in silence. Callers make their own one sentence of it, as protected_for.
+    """
+    named, warning, reason = _protected_target_answer("--named", project)
+    if warning:
+        return None, warning
+    return named, reason
 
 
 def require_target_not_protected(repo, onto):
@@ -190,11 +226,11 @@ def require_no_open_ask(repo, epic):
 def require_epic_ready(repo, epic):
     """Ends the command unless factory_core.epic_ready passes for the Epic.
 
-    The check is the one `bin/epic-ready` answers for an Epic Manager
-    before its ready-to-land Notice, so the Manager's word and this landing
-    cannot disagree about whether anything under the Epic still blocks closing
-    it. It runs before any git command moves a branch and before the epic
-    review's approval is spent: a failure prints the check's own lines naming
+    The check is the one `factory_core/building.py` asks before it starts an
+    Epic's final review, so
+    those callers and this landing cannot disagree about whether anything under
+    the Epic still blocks closing it. It runs before any git command moves a
+    branch and before the epic review's approval is spent: a failure prints the check's own lines naming
     each blocking child by id, title and status — or its one sentence when the
     Epic branch's local and origin tips differ, or its one sentence saying origin
     could not be fetched when its fetch from origin fails — and leaves the approval
@@ -222,10 +258,13 @@ def land_main_checkout():
     return main_checkout(top.stdout.strip())
 
 
-# What bin/land exits with where the commits do not apply cleanly, and where the check ran
-# on the joined tree and failed.
+# What bin/land exits with where the commits do not apply cleanly, where the check ran
+# on the joined tree and failed, and where either a push's destination could not be
+# read back from origin or a pull request's merge could not be checked at its commit,
+# so whether the work landed could not be checked.
 LAND_CLASH_STATUS = 76
 LAND_CHECK_FAILED_STATUS = 77
+LAND_COULD_NOT_BE_CHECKED_STATUS = 78
 
 
 class Landing(NamedTuple):
@@ -258,9 +297,12 @@ def run_bin_land(worktree, base, arguments, extra=(), title=""):
     left a check's whole output there (`squash-check-output`, which every landing's
     check leaves) keeps that folder standing, at the path the refusal
     names, for the caller to read the failure from (fac-as77.67.2). This returns a
-    Landing: that line — the merged pull request or the squash — and the
-    steps bin/land itself left after the landing (the merged branch left on origin
-    when deleting it was refused, in bin/land's own sentence with git's reason).
+    Landing: that line — the merged pull request or the squash — with an empty note
+    where bin/land refused, since nothing reads a refused landing's line off this
+    result (a refusal that could not be checked is told apart by its status 78) —
+    and the steps bin/land itself left after the landing
+    (the merged branch left on origin when deleting it was refused, in bin/land's own
+    sentence with git's reason).
     Its output is passed through to this
     command's own, so a caller reads the landing as bin/land told it.
     The note is the wording a Run's Bead record and an
@@ -282,7 +324,6 @@ def run_bin_land(worktree, base, arguments, extra=(), title=""):
 
     env = dict(os.environ)
     env.pop("WORKFLOW_ID", None)
-    env.pop("ADOPTED_RUN_DIR", None)
     env["ARGUMENTS"] = arguments
     caller_artifacts = env.get("ARTIFACTS_DIR", "")
     if caller_artifacts:
@@ -504,10 +545,12 @@ def resolver_under_way(project, follows):
 def close_epic_tab(main, epic):
     """Closes the Epic's whole tab through herdr, or says plainly why it did not.
 
-    The tab is the one whose panes carry the Epic Manager's or the Epic Owner's name, found in the one
-    `herdr pane list` its launcher reads panes from: closing that tab closes both
-    panes with it, so neither Manager is left standing over a landed Epic
-    (fac-as77.81.6). Each distinct tab those panes name is closed once; a pane
+    The tab is the one whose pane carries the Epic Manager's name (either of
+    its labels across the rename, where an agent not yet restarted still stands
+    under the old one), found in the one `herdr pane list` its launcher reads
+    panes from: closing that tab closes its pane with it, so no Manager is
+    left standing over a landed Epic
+    (fac-as77.81.6, fac-as77.189.8). Each distinct tab that pane names is closed once; a pane
     herdr named no tab for is closed itself. A tab already gone is no failure:
     the Epic has landed either way, and the line says so. Returns True when every tab
     or pane that stood was closed or was already gone, and False when no herdr was
@@ -516,9 +559,9 @@ def close_epic_tab(main, epic):
     cannot be read is not a tab already gone: herdr may hold the tab open still, so
     it is a failure like a refused close, never evidence the tab stands closed.
     """
-    em_pane = label_for(main, epic)
-    eo_pane = label_for(main, epic, "eo")
-    wanted = [pane for pane in (em_pane, eo_pane) if pane]
+    em_pane = label_for(main, epic, "em")
+    legacy_pane = label_for(main, epic, "eo")
+    wanted = [each for each in dict.fromkeys([em_pane, legacy_pane]) if each]
     pane_names = ", ".join(wanted) or f"none bin/pm-pane could name for {epic}"
     herdr = find_herdr()
     if not herdr:
@@ -546,8 +589,8 @@ def close_epic_tab(main, epic):
         if label in wanted and label not in found:
             found[label] = entry
     if not found:
-        named = " or ".join(pane for pane in (eo_pane, em_pane) if pane) or f"for {epic} that bin/pm-pane could name"
-        print(f"factory: no running Epic Owner or Epic Manager pane named {named}, so no tab was closed.")
+        named = em_pane or f"for {epic} that bin/pm-pane could name"
+        print(f"factory: no running Epic Manager pane named {named}, so no tab was closed.")
         return True
 
     def close_one(kind, target, names):
@@ -705,9 +748,7 @@ def land_epic(epic, onto=None):
         require_target_not_protected(main, onto)
     else:
         require_epic_review_approved(epic, bead, head)
-    worktree = os.path.join(
-        os.path.expanduser("~"), ".local", "share", "factory", "epics", project, epic
-    )
+    worktree = epic_worktree(main, epic)
     if not os.path.exists(os.path.join(worktree, ".git")):
         sys.exit(
             f"factory: approval is recorded, but {epic}'s Epic Manager worktree is gone at "
@@ -734,9 +775,9 @@ def land_epic(epic, onto=None):
     unpushed = commits_origin_does_not_have(worktree)
     # The Run message bin/land reads the Bead from names the Epic Manager's pane before
     # the Epic; where bin/pm-pane names no pane it is the Epic alone.
-    epic_manager_pane = label_for(main, epic)
+    manager_pane = label_for(main, epic, "em")
     landing = run_bin_land(
-        worktree, target, run_message(epic_manager_pane, epic), title=landing_title
+        worktree, target, run_message(manager_pane, epic), title=landing_title
     )
     if landing.status != 0:
         # A landing that does not apply cleanly to the destination's latest tip — the
@@ -763,13 +804,19 @@ def land_epic(epic, onto=None):
                 "of the two passes it by itself. The failing check's whole output is saved at "
                 f"{os.path.join(landing.folder, 'squash-check-output')}"
             ))
-        if misfit and start_resolver(main, epic, branch, target, epic_manager_pane):
+        if misfit and start_resolver(main, epic, branch, target, manager_pane):
             print(
                 f"factory: {epic}'s branch onto {target} {misfit}, so factory land started "
                 f"the factory-resolver Workflow on {branch} against {target}; the Epic stays open with "
                 "its approval unused, and nothing was landed"
             )
             return
+        if landing.status == LAND_COULD_NOT_BE_CHECKED_STATUS:
+            # bin/land could not prove whether its push arrived or its pull
+            # request merged, and has already said so in its own sentence above:
+            # this command adding that nothing was landed would say what neither
+            # knows (fac-as77.177.2, fac-as77.177.3).
+            sys.exit(1)
         sys.exit(f"factory: bin/land refused to land {epic}'s branch {branch} on {target}, so nothing was landed")
     # The landing happened, so every step below runs even when an earlier one fails: a
     # failure is named in the last line as a step left for the Manager that started the review, and never

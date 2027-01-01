@@ -9,7 +9,7 @@ listed whatever its Bead's status, closed Beads included, so an open question ne
 when its Bead closes. --open leaves the answered ones out. --project limits the list to one project. A Project Manager runs in the checkout
 pm was typed in and the projects file can list linked checkouts beside main checkouts, so
 --project matches either spelling and resolves a linked worktree to its main checkout before
-matching, in the way an EM leading its Epic's worktree reads the same Asks as its project's
+matching, in the way an Epic Manager in its Epic's worktree reads the same Asks as its project's
 Project Managers; checkouts sharing one Beads database are read once, grouped by
 bin/beads-groups (fac-uf8d.1, fac-uf8d.3). A gate is listed while its
 project's Archon queue lists the Run paused at it, with the Run's id and the Bead the Run's
@@ -132,6 +132,17 @@ closed`, while an answered Ask still stands gets one line in that command's outp
 conversation, naming the Bead, the Ask's kind and `factory acted <bead id>`; nothing is
 refused or cleared there, and `factory asks` keeps listing the Ask until the Manager runs
 `factory acted` (fac-as77.126.2).
+
+An answer the person typed in his own words carries no mark, and no program guesses at it.
+The Manager that reads it can say how it read it, once, with `factory answer --yes` or
+`--no` on the Bead where no question waits (factory_core.answers): that writes one dated
+reading comment here — `Read <the answer's date>'s answer as yes|no, <now>[, by <pane>]` —
+beside his words as typed, never a second question or answer. `ask_and_its_answer` reads
+that reading back as the answer's mark where the answer has none, so the answer counts as
+that yes or no wherever the Factory asks, moving develop onto main included. A reading is
+neither an Ask nor an answer: `unacted_answers` does not count it, so `factory acted` still
+marks the one answer, and a reading is refused where the answer already carries a mark or
+a reading, has been marked acted on, or belongs to a grilling round.
 """
 from collections import namedtuple
 from contextlib import contextmanager
@@ -190,6 +201,12 @@ ANSWERED = "answered"
 ACTED_ON_PREFIX = "Acted on "
 
 
+# How a reading comment opens on the Bead, written by reading an answer already recorded
+# (factory_core.answers). The opening alone never counts: only the exact whole-comment
+# shape below is a reading, as for an acted-on comment.
+READING_PREFIX = "Read "
+
+
 # The date every dated comment carries, named once so the comments `factory acted`
 # writes and the patterns that read them back cannot drift apart.
 _DATE_STAMP = r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}"
@@ -220,6 +237,18 @@ ACTED_ON_PATTERN = re.compile(
 
 # The dates one acted-on comment names, in the order it names them.
 ACTED_ON_NAMED_DATE = re.compile(r"(" + _DATE_STAMP + r")'s answer")
+
+
+# One reading comment in the exact whole-comment shape reading an answer writes: the answer
+# it reads named by its date, whether it means yes or no, then the reading date, then
+# ", by <pane>" when the caller named one, and nothing else. Prose beginning "Read" is
+# not this shape and reads no answer.
+READING_PATTERN = re.compile(
+    r"^" + re.escape(READING_PREFIX)
+    + r"(?P<answer_date>" + _DATE_STAMP + r")'s answer as (?P<mark>yes|no)"
+    + r", (?P<date>" + _DATE_STAMP + r")"
+    + r"(?:, by \S+)?$"
+)
 
 
 # The prefix each field of an Ask's comment starts with, apart from the first line, which
@@ -1213,7 +1242,9 @@ def latest_ask_occurrence(repo, bead, hard_deadline=None):
     return fields, True, index, len(comments)
 
 
-Answer = namedtuple("Answer", "date mark words")
+# An answer's mark is the yes or no written with it, or "" where it has none; where a
+# reading was written after it, the mark is that reading's yes or no and `reading` says so.
+Answer = namedtuple("Answer", "date mark words reading", defaults=[""])
 
 
 def read_answer(text):
@@ -1231,6 +1262,9 @@ def ask_and_its_answer(comments, kind):
     so a yes to a later question of another kind neither answers this Ask nor is read as its
     answer. Both are None where the Bead carries no Ask of the kind, and the answer is None
     where this Ask is still open or where a later question covered it before it was answered.
+    The answer's mark is the yes or no written with it or, where there was none, the reading
+    written after it: an answer read as yes counts as yes, and `reading` on the answer says
+    where the mark came from. This stays the one reader of whether an answer is a yes or a no.
     """
     fields = None
     place = None
@@ -1240,14 +1274,23 @@ def ask_and_its_answer(comments, kind):
             fields, place = found, index
     if fields is None:
         return None, None
+    answer = None
+    reading = ""
     for comment in comments[place + 1:]:
         text = comment_text(comment)
         if parse_ask(text):
             break
-        answer = read_answer(text)
-        if answer:
-            return fields, answer
-    return fields, None
+        if answer is None:
+            answer = read_answer(text)
+            continue
+        # The reading written after the answer, where there is one before the next Ask:
+        # this loop stops there, and the reading must name this answer's date besides.
+        parsed = parse_reading(text)
+        if parsed and parsed[0] == answer.date and not reading:
+            reading = parsed[1]
+    if answer is None:
+        return fields, None
+    return fields, Answer(answer.date, answer.mark or reading, answer.words, reading)
 
 
 def parse_answer(text):
@@ -1271,6 +1314,33 @@ def parse_acted_on(text):
     if not found:
         return None
     return ACTED_ON_NAMED_DATE.findall(found.group("named"))
+
+
+def parse_reading(text):
+    """The answer date and the yes or no one genuine reading comment gives, or None.
+
+    Only the exact whole-comment shape reading an answer writes counts (READING_PATTERN):
+    the answer named by its date, its yes or no, the reading date, and the reading pane
+    when the caller named one. Any other comment names nothing and reads no answer.
+    """
+    found = READING_PATTERN.match(text)
+    if not found:
+        return None
+    return found.group("answer_date"), found.group("mark")
+
+
+def reading_comment(answer_date, mark, pane):
+    """The one dated comment reading an answer already recorded writes.
+
+    It names the answer read by its date and whether it means yes or no, when it was read,
+    and the pane that read it when the caller named one, so the Bead's history shows how
+    the person's words were read and by whom, beside the words as he typed them.
+    """
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    text = f"{READING_PREFIX}{answer_date}'s answer as {mark}, {stamp}"
+    if pane:
+        text += f", by {pane}"
+    return text
 
 
 def unacted_answers(comments):

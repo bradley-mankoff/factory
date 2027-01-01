@@ -9,7 +9,8 @@
  * by squash onto the bare remote — its full check run through `bin/full-check`, skipped
  * where the pass record `bin/full-check-record` holds a pass for the same tree and
  * command — on the shared Mac in tests/fixtures/land-mac.ts. Nothing here looks inside
- * bin/factory.
+ * bin/factory. bin/factory_core/landing.py is named here so scripts/reach, which picks a
+ * test by the names in its text, runs this test for a change to the landing module alone.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -18,6 +19,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { root, epic, epicBranch, git, ref, fileAt, lastLandingLine, concurrentWriter, makeMac, landedMac, askLanding, namedSavedOutput } from "./fixtures/land-mac.ts";
 import type { Mac } from "./fixtures/land-mac.ts";
+import { installGitThatLosesThePushAnswer, realGit } from "./fixtures/lost-push.ts";
 
 /** The subject of a branch's tip commit on the remote. */
 const subjectAt = (mac: Mac, branch: string): string =>
@@ -432,8 +434,9 @@ void test("a fresh epic review approving a new head lands an Epic again after it
 		writeFileSync(join(mac.epicWorktree, "epic-again.txt"), "more Epic work\n");
 		git(mac.epicWorktree, "add", "epic-again.txt");
 		git(mac.epicWorktree, "commit", "-qm", "more Epic work");
-		// Pushed, as a reviewed Epic's branch is: bin/epic-ready now refuses a landing
-		// whose Epic branch tips differ, unpushed commits included (fac-as77.75). The
+		// Pushed, as a reviewed Epic's branch is: the ready check factory land
+		// runs first refuses a landing whose Epic branch tips differ, unpushed
+		// commits included (fac-as77.75). The
 		// branch was reset onto the develop the first landing moved to above, so the
 		// push force-updates origin's copy of this scratch branch to that new head.
 		git(mac.epicWorktree, "push", "-qf", "origin", epicBranch);
@@ -575,7 +578,7 @@ void test("factory land keeps the EM's worktree when it holds an untracked file,
 
 void test("factory land refuses an Epic branch holding a commit origin does not have, and the EM's worktree stands with its commit", () => {
 	// The kept-worktree landing this test used to prove is now stopped earlier, at
-	// the gate that reads before any branch moves: bin/epic-ready fails when the
+	// the gate that reads before any branch moves: the ready check fails when the
 	// Epic branch's local and origin tips differ (fac-as77.75), so an unpushed
 	// commit is pushed first and reviewed, never landed holding work origin lacks.
 	const mac = makeMac();
@@ -868,9 +871,9 @@ void test("factory land names a failed Epic pane close in its last line as a ste
 	}
 });
 
-/** Lands the Epic from a Mac whose one tab holds an Epic Owner and an Epic Manager, asserts the landing itself (it ends well, develop moves, the Epic closes), then hands the Mac and the result to `check` for what each test is about. */
-function landEpicHeldByOwnerAndManager(env: Record<string, string>, check: (mac: Mac, result: { stdout: string }) => void): void {
-	const mac = makeMac({ ownerPane: true });
+/** Lands the Epic on a Mac whose Epic Manager has its one pane (in its own tab, unless `env` says herdr names none), asserts the landing itself (it ends well, develop moves, the Epic closes), then hands the Mac and the result to `check` for what each test is about. */
+function landEpic(env: Record<string, string>, check: (mac: Mac, result: { stdout: string }) => void): void {
+	const mac = makeMac();
 
 	try {
 		mac.approveEpicReview();
@@ -887,32 +890,29 @@ function landEpicHeldByOwnerAndManager(env: Record<string, string>, check: (mac:
 	}
 }
 
-void test("factory land on an Epic whose tab holds an Epic Owner and an Epic Manager closes the tab once, both panes with it", () => {
-	// An Epic opened with an Owner holds the Owner in the top pane and the Epic Manager
-	// below it in one tab: landing closes that whole tab, not the Epic Manager's pane
-	// alone, so no idle Owner is left behind (fac-as77.81.6).
-	landEpicHeldByOwnerAndManager({}, (mac, result) => {
+void test("factory land closes the Epic Manager's tab once, its one pane with it", () => {
+	// The Epic Manager is the Epic's one agent, in one pane in one tab: landing
+	// closes that tab once, not a pane alone (fac-as77.81.6).
+	landEpic({}, (mac, result) => {
 		assert.deepEqual(
 			mac.herdrCalls().filter((call) => call.startsWith("tab close") || call.startsWith("pane close")),
 			["tab close w1:t9"],
-			"herdr is asked once to close the tab holding both panes, and no pane alone",
+			"herdr is asked once to close the tab holding the Epic Manager's pane, and no pane alone",
 		);
 		assert.match(result.stdout, /closed the Epic's tab w1:t9/, "the output names the closed tab");
 		assert.ok(!existsSync(mac.epicWorktree), "the clean worktree is removed");
 	});
 });
 
-void test("factory land closes both the Epic Owner's pane and the Epic Manager's pane when herdr names no tab for them", () => {
-	// Neither pane carries a tab id in herdr's list, so there is no tab to close by id:
-	// both panes standing in the Epic's tab are closed themselves, where closing only
-	// the Epic Manager's pane would leave its Epic Owner standing (fac-as77.81.6).
-	landEpicHeldByOwnerAndManager({ HERDR_NO_TAB_ID: "1" }, (mac, result) => {
+void test("factory land closes the Epic Manager's pane when herdr names no tab for it", () => {
+	// The Epic Manager's one pane carries no tab id in herdr's list, so there is no
+	// tab to close by id: its pane is closed itself (fac-as77.81.6, fac-as77.189.8).
+	landEpic({ HERDR_NO_TAB_ID: "1" }, (mac, result) => {
 		assert.deepEqual(
 			new Set(mac.herdrCalls().filter((call) => call.startsWith("tab close") || call.startsWith("pane close"))),
-			new Set(["pane close w1:p8", "pane close w1:p9"]),
-			"herdr is asked to close the Epic Owner's pane and the Epic Manager's pane, and no tab by an id herdr never named",
+			new Set(["pane close w1:p9"]),
+			"herdr is asked to close the Epic Manager's one pane, and no tab by an id herdr never named",
 		);
-		assert.match(result.stdout, /closed the Epic's pane w1:p8 \(eo-repo-fac-9\)/, "the output names the Epic Owner's closed pane");
 		assert.match(result.stdout, /closed the Epic's pane w1:p9 \(em-repo-fac-9\)/, "the output names the Epic Manager's closed pane");
 	});
 });
@@ -1194,13 +1194,16 @@ exit 0
 	}
 });
 
-void test("factory land refused when origin cannot be reached at the squash push carries git's reason, not a moved base, and leaves the approval unused", () => {
+void test("factory land refused when origin cannot be reached at the squash push says whether the work reached the branch could not be checked, carries git's reason not a moved base, and leaves the approval unused", () => {
 	// A push that cannot reach origin at all — here origin is repointed at a folder
 	// that is not there after the landing fetched its tip, which the check stands in
-	// for — is not a base that changed after its fetch. Git ends that output with
-	// its help text ("Please make sure you have the correct access rights / and the
-	// repository exists"), so the refusal carries git's first fatal line as its
-	// reason, never the help text's last line and never a moved base (fac-as77.118).
+	// for — is not a base that changed after its fetch, and the destination cannot
+	// be read back from that origin either, so the refusal says whether the work
+	// reached the branch could not be checked and never that nothing was pushed
+	// (fac-as77.177.2). It still carries git's first fatal line as its reason: git
+	// ends that output with its help text ("Please make sure you have the correct
+	// access rights / and the repository exists"), so the reason is never the help
+	// text's last line (fac-as77.118).
 	const mac = makeMac();
 
 	try {
@@ -1215,8 +1218,10 @@ void test("factory land refused when origin cannot be reached at the squash push
 
 		assert.notEqual(result.status, 0, "the landing is refused when origin cannot be reached at the push");
 		assert.doesNotMatch(result.stderr, /changed after it was fetched/, "the refusal does not blame a base that never moved");
-		assert.match(result.stderr, /the squash was not pushed to develop: [^\n]*does not appear to be a git repository/, "the refusal carries git's first fatal line as its reason");
-		assert.doesNotMatch(result.stderr, /the squash was not pushed to develop: and the repository exists/, "the refusal does not quote the end of git's help text");
+		assert.match(result.stderr, /whether the work reached develop could not be checked/, "the refusal says whether the work reached the branch could not be checked");
+		assert.doesNotMatch(result.stderr, /nothing was landed|not pushed/, "the refusal never says nothing landed or was not pushed");
+		assert.match(result.stderr, /failed \([^)]*does not appear to be a git repository\)/, "the refusal carries git's first fatal line as its reason");
+		assert.doesNotMatch(result.stderr, /and the repository exists/, "the refusal does not quote the end of git's help text");
 		assert.equal(ref(mac, "develop"), base, "the destination stays where it stood");
 		assert.ok(!mac.bead(epic).labels.includes("landing-used"), "the approval is left unused");
 		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
@@ -1408,6 +1413,88 @@ void test("factory land refuses an Epic with a deferred child before any push or
 	}
 });
 
+void test("factory land refuses an Epic branch whose local tip stands behind origin's, naming both tips, and leaves the approval unused", () => {
+	// The other way the two tips can differ from the unpushed case above: origin
+	// holds a commit this copy lacks, so the copy that would land is not the copy
+	// origin holds (fac-as77.75). These are the cases the deleted ready
+	// command's own test held before factory land became the seam (fac-as77.189.10).
+	const mac = makeMac();
+
+	try {
+		writeFileSync(join(mac.epicWorktree, "epic-extra.txt"), "more Epic work\n");
+		git(mac.epicWorktree, "add", "epic-extra.txt");
+		git(mac.epicWorktree, "commit", "-qm", "Epic work, pushed");
+		git(mac.epicWorktree, "push", "-q", "origin", epicBranch);
+		const originTip = ref(mac, epicBranch);
+		git(mac.epicWorktree, "reset", "-q", "--hard", "HEAD~1");
+		const localTip = execFileSync("git", ["-C", mac.epicWorktree, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+		assert.notEqual(localTip, originTip, "the setup leaves the local tip behind origin's");
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic]);
+
+		assert.notEqual(result.status, 0, "an Epic branch behind origin does not land");
+		assert.match(result.stderr, new RegExp(epicBranch), "the refusal names the Epic branch");
+		assert.ok(result.stderr.includes(localTip), "the refusal names the local tip");
+		assert.ok(result.stderr.includes(originTip), "the refusal names origin's tip");
+		assert.match(result.stderr, /push or pull/, "the refusal says to make the two tips match");
+		assert.equal(ref(mac, "develop"), before, "develop does not move");
+		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land refuses when origin cannot be fetched, saying so in one sentence, and leaves the approval unused", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		const before = git(mac.repo, "rev-parse", "develop");
+		rmSync(mac.remote, { recursive: true });
+
+		const result = mac.run(["land", epic]);
+
+		assert.notEqual(result.status, 0, "an Epic whose branch cannot be fetched from origin is not ready, however stale a remote-tracking tip stands");
+		assert.match(result.stderr, /origin could not be fetched/, "the refusal says origin could not be fetched");
+		assert.equal(git(mac.repo, "rev-parse", "develop"), before, "develop does not move");
+		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land refuses naming each child still in the way by id, title and status, and names neither a closed nor an after-landing child", () => {
+	const mac = makeMac();
+
+	try {
+		const inTheWay: Array<[string, string, string]> = [["fac-10", "open", "open"], ["fac-11", "in_progress", "in progress"], ["fac-12", "blocked", "blocked"], ["fac-13", "deferred", "deferred"]];
+
+		for (const [id, status] of inTheWay) {
+			mac.addBead(id, epic, { status });
+		}
+
+		mac.addBead("fac-14", epic, { status: "closed" });
+		mac.addBead("fac-15", epic, { labels: ["after-landing"] });
+		mac.approveEpicReview();
+
+		const result = mac.run(["land", epic]);
+
+		assert.notEqual(result.status, 0, "an Epic with children still in the way is refused");
+
+		for (const [id, , said] of inTheWay) {
+			assert.match(result.stderr, new RegExp(`${id} ${id} work \\(${said}\\)`), `${id} is named by id, title and status`);
+		}
+
+		assert.ok(!result.stderr.includes("fac-14"), "a closed child is not named");
+		assert.ok(!result.stderr.includes("fac-15"), "an after-landing child is not named");
+		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
 void test("an Epic's squash landing commit is titled after the Epic and the Run that landed it", () => {
 	const mac = makeMac();
 
@@ -1539,6 +1626,120 @@ void test("factory land fast-forwards the main checkout and runs the project's A
 
 		assert.equal(waitForFileToHold(join(mac.repo, "after-land-ran.txt"), ["ran\n"]), "ran\n", "AFTER_LAND ran in the main checkout");
 		assert.match(result.stdout, /logging to \S+after-land\.log/, "the landing names the file AFTER_LAND logs to");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+/** How many commits on a remote branch name this Epic as their landing, by subject. */
+const epicCommitsOn = (mac: Mac, branch: string): number =>
+	execFileSync("git", ["-C", mac.remote, "log", "--format=%s", branch], { encoding: "utf8" })
+		.split("\n")
+		.filter((subject) => subject.startsWith(`Epic ${epic}:`)).length;
+
+void test("factory land of an Epic by squash where the push arrives and its answer is lost ends as landed", () => {
+	const mac = makeMac();
+
+	try {
+		installGitThatLosesThePushAnswer(mac.dir);
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.ok(existsSync(join(mac.dir, "pushed")), "the stand-in pushed and then failed, so only the answer was lost");
+		assert.notEqual(ref(mac, "develop"), before, "develop moved");
+		assert.equal(epicCommitsOn(mac, "develop"), 1, "develop holds one commit for the Epic");
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the Epic's work reached develop");
+		assert.ok(mac.bead(epic).labels.includes("landing-used"), "the approval is used");
+		assert.equal(mac.bead(epic).status, "closed", "the Epic is closed");
+		assert.ok(!existsSync(mac.epicWorktree), "the Epic's worktree is gone");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land of an Epic by squash where its push arrived and another commit was pushed on top before the read-back also ends as landed", () => {
+	const mac = makeMac();
+
+	try {
+		const writer = concurrentWriter(mac, "develop");
+		// Once the stand-in's push has really landed, the next git call it sees — the
+		// landing's read-back — first puts another writer's commit on top of it on the
+		// remote, through the real git so the stand-in is not recursed into.
+		installGitThatLosesThePushAnswer(
+			mac.dir,
+			`if [ -e '${join(mac.dir, "pushed")}' ] && [ ! -e '${join(mac.dir, "topped")}' ]; then
+: > '${join(mac.dir, "topped")}'
+'${realGit}' -C '${writer}' fetch -q origin
+'${realGit}' -C '${writer}' reset -q --hard origin/develop
+printf 'another landing on top\\n' > '${join(writer, "top.txt")}'
+'${realGit}' -C '${writer}' add top.txt
+'${realGit}' -C '${writer}' commit -qm 'Another landing on top'
+'${realGit}' -C '${writer}' push -q origin develop
+fi`,
+		);
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic]);
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.ok(existsSync(join(mac.dir, "pushed")), "the stand-in pushed and then failed, so only the answer was lost");
+		assert.ok(existsSync(join(mac.dir, "topped")), "another commit stood on top before the read-back");
+		assert.notEqual(ref(mac, "develop"), before, "develop moved");
+		assert.equal(epicCommitsOn(mac, "develop"), 1, "develop holds one commit for the Epic, below the other landing");
+		assert.equal(subjectAt(mac, "develop"), "Another landing on top", "the other landing stands on top");
+		assert.equal(fileAt(mac, "develop", "epic.txt"), "the Epic's work\n", "the Epic's work reached develop");
+		assert.ok(mac.bead(epic).labels.includes("landing-used"), "the approval is used");
+		assert.equal(mac.bead(epic).status, "closed", "the Epic is closed");
+		assert.ok(!existsSync(mac.epicWorktree), "the Epic's worktree is gone");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land of an Epic by squash where origin cannot be read back refuses saying it could not be checked, and the next try ends as landed", () => {
+	const mac = makeMac();
+
+	try {
+		// The push really lands, then fails; every read-back of develop after that
+		// fails too, as while the connection is still down.
+		installGitThatLosesThePushAnswer(
+			mac.dir,
+			`if [ -e '${join(mac.dir, "pushed")}' ]; then
+case "$*" in
+*"refs/heads/develop:refs/remotes/origin/develop"*) exit 1 ;;
+esac
+fi`,
+		);
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const refused = mac.run(["land", epic]);
+
+		assert.notEqual(refused.status, 0, "the landing is refused while origin cannot be read back");
+		assert.ok(existsSync(join(mac.dir, "pushed")), "the stand-in pushed and then failed");
+		assert.notEqual(ref(mac, "develop"), before, "origin did take the push");
+		assert.equal(epicCommitsOn(mac, "develop"), 1, "develop holds the one commit for the Epic");
+		assert.match(`${refused.stdout}${refused.stderr}`, /whether the work reached develop could not be checked/, "the refusal says whether the work reached the branch could not be checked");
+		assert.doesNotMatch(`${refused.stdout}${refused.stderr}`, /nothing was landed|nothing landed|not pushed/, "the refusal never says nothing landed or was not pushed");
+		assert.equal(mac.bead(epic).status, "open", "the Epic stays open");
+		assert.ok(!mac.bead(epic).labels.includes("landing-used"), "the approval is unused");
+		assert.ok(existsSync(mac.epicWorktree), "the Epic's worktree stands");
+
+		// The connection is back: the next try finds nothing left to add, recognises
+		// its own earlier landing on develop, and goes on as landed without a second
+		// commit for the Epic.
+		rmSync(join(mac.dir, "bin", "git"), { force: true });
+		const landed = mac.run(["land", epic]);
+
+		assert.equal(landed.status, 0, landed.stderr || landed.stdout);
+		assert.equal(epicCommitsOn(mac, "develop"), 1, "develop still holds one commit for the Epic");
+		assert.ok(mac.bead(epic).labels.includes("landing-used"), "the approval is used");
+		assert.equal(mac.bead(epic).status, "closed", "the Epic is closed");
+		assert.ok(!existsSync(mac.epicWorktree), "the Epic's worktree is gone");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
