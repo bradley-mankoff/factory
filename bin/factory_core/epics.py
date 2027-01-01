@@ -303,14 +303,15 @@ def read_bead_record(repo, bead, timeout=None):
 
     bd answers an absent Bead plainly: exit 1, its not-found line on stderr and an
     error object on stdout naming no issues found, and that answer gives (None,
-    True): the Bead is absent, which ends a parent walk. Any other failure (no Beads
+    True): the Bead is absent, which ends a parent walk. That plain answer prints
+    nothing of Beads' own here. A command that looks up another project's Bead, or
+    is given an id nobody has, therefore stays quiet about it; where it must tell
+    the person, it says so in a line of its own. Any other failure (no Beads
     database, say), or an answer that is not bd's JSON, gives (None, False): the
     record is unreadable, which refuses a walk that must not guess (fac-as77.34.2).
     Given a timeout, a bd that does not answer within it is unreadable the same way.
     """
     result = run_bd("-C", repo, "show", bead, "--json", timeout=timeout)
-    if result.returncode != 0 and result.stderr:
-        sys.stderr.write(result.stderr)
     parsed = True
     try:
         shown = json.loads(result.stdout)
@@ -320,6 +321,8 @@ def read_bead_record(repo, bead, timeout=None):
     error = shown.get("error") if isinstance(shown, dict) else None
     if isinstance(error, str) and "no issues found" in error:
         return None, True
+    if result.returncode != 0 and result.stderr:
+        sys.stderr.write(result.stderr)
     if result.returncode != 0 or not parsed:
         return None, False
     row = shown[0] if isinstance(shown, list) and shown else shown
