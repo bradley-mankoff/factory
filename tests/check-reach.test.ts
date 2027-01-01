@@ -6,10 +6,12 @@
  * on each Epic shows.
  *
  * A change to scripts/check, scripts/reach, scripts/check-reporter.mjs, bin/full-check,
- * bin/shared-deps or bin/factory_core/reads.py picks this file: the scratch repo copies
- * scripts/check and scripts/reach and the reporter whole, runs scripts/check through
- * bin/full-check's slot with Node loading that reporter, prepares its lint tools through
- * bin/shared-deps, and scripts/reach imports factory_core.reads.
+ * bin/shared-deps, bin/factory_core/reads.py, bin/factory_core/landing.py or
+ * tests/em.test.ts picks this file: the scratch repo copies scripts/check and scripts/reach
+ * and the reporter whole, runs scripts/check through bin/full-check's slot with Node loading
+ * that reporter, prepares its lint tools through bin/shared-deps, scripts/reach imports
+ * factory_core.reads, and this file names bin/factory_core/landing.py and tests/em.test.ts
+ * for the landing-module test described below.
  *
  * The sample programs, modules and fixtures below have invented names no file in this repo has
  * (bin/zorpland stands for a program like the real land), so a real change to a program they stand
@@ -18,10 +20,10 @@
  * them — naming one would make every change in that folder pick this test.
  *
  * Two tests here do not use only the invented samples: the landing-module test copies the four
- * real landing tests into the scratch repo, commits them there, and changes the landing module
- * alone, so it reads whether scripts/reach lists those four by name; the processor-time test runs
- * the one line scripts/check prints that sum on, with a fixed times file, because two whole
- * checks never report the same times.
+ * real landing tests and tests/em.test.ts into the scratch repo, commits them there, and changes
+ * the landing module alone, so it reads whether scripts/reach lists those five by name; the
+ * processor-time test runs the one line scripts/check prints that sum on, with a fixed times
+ * file, because two whole checks never report the same times.
  *
  * A stand-in for Node writes down each test file it is handed, end as well as start, in every
  * test but the three that are about how Node itself runs files: how many run at once, every
@@ -435,11 +437,11 @@ void test("a check that cannot remove an ended check's folder says nothing about
 	}
 });
 
-void test("a change to the landing module alone lists the landing tests that name it", () => {
+void test("a change to the landing module alone lists the tests that name it", () => {
 	const repo = scratchRepo();
-	const landingTests = ["land-epic", "land-promote", "land-resolver", "factory-acted"];
+	const namingLanding = ["land-epic", "land-promote", "land-resolver", "factory-acted", "em"];
 
-	for (const name of landingTests) {copyFileSync(join(root, "tests", `${name}.test.ts`), join(repo.dir, "tests", `${name}.test.ts`));}
+	for (const name of namingLanding) {copyFileSync(join(root, "tests", `${name}.test.ts`), join(repo.dir, "tests", `${name}.test.ts`));}
 
 	// Committed first, so the copies count as standing here and not as changed: what changed since this base is the landing module alone.
 	const base = repo.commit();
@@ -449,7 +451,7 @@ void test("a change to the landing module alone lists the landing tests that nam
 
 	assert.equal(status, 0, output);
 
-	for (const name of landingTests) {assert.ok(ran.includes(name), `${name}.test.ts is listed for a landing-module change alone (ran: ${ran.join(", ")})`);}
+	for (const name of namingLanding) {assert.ok(ran.includes(name), `${name}.test.ts is listed for a landing-module change alone (ran: ${ran.join(", ")})`);}
 });
 
 void test("the processor-time line holds a decimal point and the same sum under a comma-decimal language as under C, for the same times", () => {

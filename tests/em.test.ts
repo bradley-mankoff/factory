@@ -2,6 +2,10 @@
  * Opening an Epic's Managers (project-manager/em): where each one starts, the worktree and branch it is
  * given, and what is refused before anything is made. Git is real, with a real origin; herdr and pi
  * are stand-ins, and the launcher between them is the real project-manager/start.
+ * bin/factory_core/landing.py is named here so scripts/reach, which picks a test by the names in
+ * its text, runs this test for a change to the landing module alone: its tests judge
+ * `resolver_under_way` there, whether a resolver for the same clash already under way, running
+ * or waiting for a place, counts, and whether an ordinary resolver, running or waiting, does not.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
