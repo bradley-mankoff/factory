@@ -14,11 +14,11 @@ ignore count, so new work counts before it is committed.
 Under the total, pi-chains (the add-on that moves an agent to another model when a login runs out) has a line of
 its own, never added to the Factory's (the Human, 2027-01-01): what a person with one API key that never runs
 out, paying per token, would not need is not core, because juggling logins is an edge case such a person never
-meets. Its lines are those of its program files in bin/, extensions/ and lib/, without comments or blank lines,
-counted as the Factory's are, .mts files taking comments as .ts files do; its tests, lint rules and documents do
-not count. The copy counted is the one installed for the Managers under ~/.local/share/factory/pm-agent, or for
-the Runs under ~/.local/share/factory/pi-agent where the Managers have none; with neither, the line says
-pi-chains is not installed.
+meets. Its lines are those of its .js, .mjs, .cjs, .ts and .mts program files in bin/, extensions/ and lib/, without
+comments or blank lines, counted as the Factory's are, .mts files taking comments as .ts files do; its tests, lint
+rules and documents do not count. The copy counted is the one installed for the Managers under
+~/.local/share/factory/pm-agent, or for the Runs under ~/.local/share/factory/pi-agent where the Managers have
+none; with neither, the line says pi-chains is not installed.
 
 Python loses its docstrings through its syntax tree, and JavaScript and TypeScript their // lines
 and /* */ blocks. A # heading in Markdown counts, and so does a line of code with a comment after it.
@@ -27,6 +27,10 @@ import ast
 import os
 import subprocess
 import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "bin"))
+from factory_core.place import FACTORY_ROOT  # noqa: E402
 
 # What install ships. A path ending in "/" is a folder.
 SHIPPED = (
@@ -136,9 +140,8 @@ def count_file(root, path):
 
 def pi_chains_copy():
     """The installed pi-chains package folder to count: the Managers' where they have one, else the Runs'."""
-    home = os.path.expanduser("~")
     for agent in ("pm-agent", "pi-agent"):
-        folder = os.path.join(home, ".local", "share", "factory", agent, PI_CHAINS_PACKAGE)
+        folder = os.path.join(FACTORY_ROOT, agent, PI_CHAINS_PACKAGE)
         if os.path.isdir(folder):
             return folder
     return None

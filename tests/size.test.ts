@@ -95,9 +95,10 @@ echo hi
 } satisfies Record<string, string>;
 
 // A stand-in pi-chains, as pi installs it: program files in bin/, extensions/ and lib/
-// count without comments or blank lines, .mjs, .ts and .mts alike; its tests, lint rules
-// and documents do not count, wherever they stand. bin/tool.mjs counts 2 and
-// extensions/chains.ts 1 and lib/rules.mts 2, so the stand-in counts 5.
+// count without comments or blank lines, .mjs, .ts and .mts alike; its tests/ and lint/
+// folders stand outside the counted folders, and a document does not count even in a
+// counted folder (lib/notes.md), because only program files are counted.
+// bin/tool.mjs counts 2 and extensions/chains.ts 1 and lib/rules.mts 2, so the stand-in counts 5.
 const piChains = {
 	"bin/tool.mjs": `// a full-line comment goes
 /* a block comment

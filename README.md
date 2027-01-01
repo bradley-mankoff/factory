@@ -78,6 +78,6 @@ Then give the Project Manager an idea for the project in its pane, a few plain s
 
 ## How it is built
 
-`docs/design.md` is the map of the parts and the rules they follow, `docs/adr/` says why, and `GLOSSARY.md` has the words. How one program works is written at its top. `workflows/factory/README.md` lists the Workflows, and `scripts/size` counts the Factory's lines.
+`docs/design.md` is the map of the parts and the rules they follow, `docs/adr/` says why, and `GLOSSARY.md` has the words. How one program works is written at its top. `workflows/factory/README.md` lists the Workflows, and `scripts/size` counts the Factory's lines and prints pi-chains' size on its own line under the total.
 
 Your own pi stays as it is: the Factory keeps its own pinned copy, and puts everything it installs under `~/.local/share/factory/`. Your choices are in `~/.config/factory/`: `profile` for this Mac's settings (`factory settings` shows and changes them), `chains.json` for the models, and `projects` for the list of projects.
