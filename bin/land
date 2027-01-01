@@ -76,8 +76,8 @@
 #
 #   --hold        stop before the base branch moves, for a Workflow that puts a Human gate
 #                 in between: open the pull request, or build and check the squash.
-#   --base        the branch to land on; by default the branch an adopting Run's chain chose,
-#                 from bin/base, and otherwise $BASE_BRANCH, which Archon sets.
+#   --base        the branch to land on; by default $BASE_BRANCH, which Archon sets for
+#                 every Run, an adopting one included.
 #   --check       the command that judges the squash in place of the project's own checks,
 #                 for a Workflow whose Run was given one and has no reviews.
 #   --promote     move develop onto main the way docs/adr/005 says, for
@@ -219,15 +219,13 @@ fi
 # before any branch moves and whichever landing this is, naming the cause (fac-as77.27.1).
 [ -n "$check${FACTORY_CHECK:-}" ] || refuse "the project has no FACTORY_CHECK in .archon/.env, so nothing was landed"
 
-# The branch to land on. bin/base carries an adopting Run's base forward from the Run its
-# chain started from, because Archon refuses --base on --adopt and so records the project's
-# default for the adopting Run (fac-02k). A run that adopts nothing lands on $BASE_BRANCH.
+# The branch to land on: $BASE_BRANCH, which Archon sets for every Run, an adopting one
+# included, so an adopting Run lands where the Run it continues did without asking Archon
+# about any earlier Run (fac-as77.177.7).
 if [ -z "$base" ]; then
-	if ! base=$("$here/base" 2>&1); then
-		refuse "${base#base: }"
-	fi
+	base=${BASE_BRANCH:-}
 fi
-[ -n "$base" ] || refuse "--base needs a branch"
+[ -n "$base" ] || refuse "Archon gave this Run no \$BASE_BRANCH, so there is no branch to land on: set \$BASE_BRANCH or pass bin/land --base <branch>"
 # A promotion moves develop onto main and nowhere else: its source and destination are
 # the two branches it names, so another base would move the wrong pair.
 if [ -n "$promote" ] && [ "$base" != main ]; then

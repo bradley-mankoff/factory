@@ -4,8 +4,8 @@
  * worktree and origin a bare remote beside it, made-up files, a Profile file for the Mac, a
  * check command, and a stand-in `gh` at the GitHub edge that writes down how it was called;
  * a fork's upstream remote stands beside origin's address the way GitHub has it. An adopting
- * Run's Mac also has a stand-in Archon, which answers `workflow get` with the dispatch base
- * each Run in the chain recorded, the way Archon records it (fac-02k).
+ * Run's Mac also has a stand-in Archon that fails every call, so a landing that asks Archon
+ * about an earlier Run fails here (fac-as77.177.7).
  * Nothing here looks inside bin/land.
  */
 import assert from "node:assert/strict";
@@ -273,12 +273,11 @@ const makeMac = (options: {
 	// The bare PATH launchd hands a job, which holds no Homebrew folder: what the archon-bar
 	// process had when its Runs failed to land (fac-a0h).
 	barePath?: boolean;
-	// The base Archon resolved for this Run, when it is not the one the worktree was cut
-	// from: an adopting Run gets the project's default, because --adopt refuses --base.
+	// The base Archon resolved for this Run, in $BASE_BRANCH, when it is not the one the
+	// worktree was cut from.
 	baseBranch?: string;
-	// An adopting Run: its artifacts folder and the base its own dispatch recorded, and, when
-	// it continues a chain, the Run it adopted with that Run's base.
-	adopted?: { run: string; base: string; adoptedFrom?: { run: string; base: string } };
+	// An adopting Run: its artifacts folder, in $ADOPTED_RUN_DIR. Its Archon fails every call.
+	adopted?: { run: string };
 	// The project's own landing, as its `.archon/.env` names it in the main checkout:
 	// `factory new` writes squash for a local start and `factory publish` switches it to
 	// pull-request, and bin/land reads it there, over the Mac's Profile (fac-amz.5). A
@@ -324,30 +323,14 @@ const makeMac = (options: {
 	if (adoptedDir) {mkdirSync(adoptedDir, { recursive: true });}
 
 	if (options.adopted) {
-		// Archon's own record of a Run: its dispatch base and the Run it adopted. The command
-		// that reads it is `archon workflow get <id> --json`, the interface the Factory has.
-		const adopted = options.adopted;
-
-		type RunRecord = { run: string; base: string; adoptedFrom: string | null };
-
-		const records: Array<RunRecord> = [
-			{ run: adopted.run, base: adopted.base, adoptedFrom: adopted.adoptedFrom?.run ?? null },
-			...(adopted.adoptedFrom ? [{ run: adopted.adoptedFrom.run, base: adopted.adoptedFrom.base, adoptedFrom: null }] : []),
-		];
-
-		const runRecord = ({ run, base, adoptedFrom }: RunRecord) =>
-			JSON.stringify({ id: run, adopted_from_run_id: adoptedFrom, metadata: { dispatch: { base_branch: base } } });
-
-		const answers = records.map((record) => `${record.run}) printf '%s\\n' '${runRecord(record)}' ;;`).join("\n");
+		// An Archon that fails every call, logging each one it is asked: a landing that asks
+		// it about an earlier Run fails, and the log stays empty where it never asked.
 		writeFileSync(
 			join(bin, "archon"),
 			`#!/bin/sh
 printf '%s\\n' "$*" >> "$ARCHON_LOG"
-[ "$1 $2" = "workflow get" ] || exit 2
-case $3 in
-${answers}
-*) echo "no workflow run $3" >&2; exit 1 ;;
-esac
+echo "archon: every call fails in this test" >&2
+exit 1
 `,
 			{ mode: 0o755 },
 		);
@@ -397,9 +380,8 @@ esac
 		REMOTE: remote,
 	};
 
-	// A Run that adopts another names the earlier Run's artifacts folder in ADOPTED_RUN_DIR, and
-	// a Run's shell carries the folder of the Run that started it. This Mac's Run is the one the
-	// test shaped, which adopts nothing unless it says so (fac-02k).
+	// A Run that adopts another names the earlier Run's artifacts folder in ADOPTED_RUN_DIR.
+	// This Mac's Run is the one the test shaped, which adopts nothing unless it says so.
 	if (adoptedDir) {
 		env.ADOPTED_RUN_DIR = adoptedDir;
 		env.ARCHON_LOG = archonLog;
@@ -2172,17 +2154,16 @@ void test("under the pull-request landing an adopting Run's new commits reach th
 	}
 });
 
-void test("an adopting Run lands on the base its chain chose, not the project's default branch", () => {
-	// Archon refuses --base on an adopting Run, so it records the project's default (main
-	// here) for that Run's own dispatch; the Run it adopts, and the Run the chain started
-	// from, still name the Project Manager's branch. The landing must reach that branch
-	// (fac-02k).
+void test("an adopting Run lands on the branch $BASE_BRANCH names while Archon answers no question about earlier Runs", () => {
+	// Archon gives an adopting Run the branch the Run it continues lands on in
+	// $BASE_BRANCH (fac-as77.177.7). Its stand-in here fails every call, so a landing
+	// that asked Archon about an earlier Run would fail.
 	const mac = makeMac({
 		profile: squashProfile,
 		repo: "myrepo",
 		base: "pm/branch",
-		baseBranch: "main",
-		adopted: { run: "adopting-run", base: "main", adoptedFrom: { run: "origin-run", base: "pm/branch" } },
+		baseBranch: "pm/branch",
+		adopted: { run: "adopting-run" },
 	});
 
 	try {
@@ -2191,26 +2172,27 @@ void test("an adopting Run lands on the base its chain chose, not the project's 
 		const result = mac.land();
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 
-		assert.equal(fileAt(mac, "pm/branch", "squash.txt"), "landed by the Run, refined\n", "the Run's work reached the branch its chain chose");
+		assert.equal(fileAt(mac, "pm/branch", "squash.txt"), "landed by the Run, refined\n", "the Run's work reached the branch $BASE_BRANCH names");
 		assert.equal(ref(mac, "main"), before.main, "main never moves");
 		assert.equal(ref(mac, "develop"), before.develop, "develop never moves");
+		assert.equal(existsSync(join(mac.dir, "archon.log")), false, "the landing asked Archon nothing");
 		assert.equal(landingNote(mac), "squashed onto pm/branch and pushed it\n");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}
 });
 
-void test("an adopting Run whose chain names no base is refused, naming the adopted Run, instead of landing on the default branch", () => {
-	// The Profile protects no branch, so a landing on the default branch would go through;
-	// the refusal has to come from the missing base itself, not the Profile.
+void test("a landing with an empty $BASE_BRANCH and no --base is refused, saying how to name the branch", () => {
+	// The Profile protects no branch, so a landing on some default branch would go through;
+	// the refusal has to come from the missing branch itself, not the Profile.
 	const profile = ["LANDING=squash", 'PROTECTED_TARGETS="myrepo"', "ARCHON_HOME=$HOME/factory-local/.archon"].join("\n") + "\n";
 
 	const mac = makeMac({
 		profile,
 		repo: "myrepo",
 		base: "pm/branch",
-		baseBranch: "main",
-		adopted: { run: "adopting-run", base: "" },
+		baseBranch: "",
+		adopted: { run: "adopting-run" },
 	});
 
 	try {
@@ -2218,10 +2200,11 @@ void test("an adopting Run whose chain names no base is refused, naming the adop
 
 		const result = mac.land();
 		assert.notEqual(result.status, 0, "the landing is refused");
-		assert.match(result.stderr, /adopting-run/, "the refusal names the Run it adopted");
+		assert.match(result.stderr, /pass .*--base <branch>|set \$BASE_BRANCH/, "the refusal says how to name the branch");
+		assert.equal(existsSync(join(mac.dir, "archon.log")), false, "the landing asked Archon nothing");
 
 		assert.deepEqual({ main: ref(mac, "main"), branch: ref(mac, "pm/branch") }, before, "no branch moves");
-		assert.match(landingNote(mac), /^refused to land: .*adopting-run/);
+		assert.match(landingNote(mac), /^refused to land: .*--base <branch>/);
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

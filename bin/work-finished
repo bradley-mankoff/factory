@@ -39,24 +39,24 @@
 # its work reviewed once more. Commits past a reviewed commit — a rework after a refusal,
 # or small things mended after an approval — leave a HEAD that review never judged, so the
 # adopting pass goes on to its reviews and says so. Anything that cannot be read excuses
-# nothing: a Run chain this node cannot walk to its first Run, or a base bin/base cannot
-# name, keeps the failure, and the Manager judges it from the comment.
+# nothing: a Run chain this node cannot walk to its first Run, or no $BASE_BRANCH naming
+# a base the branch carries work past, keeps the failure, and the Manager judges it from
+# the comment. The base is $BASE_BRANCH, which Archon sets for every Run, an adopting one
+# included, so the walk here is only for the reviewed-commit (fac-as77.177.7).
 set -eu
 bead=${1:?work-finished: give the Bead id}
 run=${WORKFLOW_ID:-an unnamed run}
 failures="${ARTIFACTS_DIR:-}/flows-failed.txt"
 config_change="${ARTIFACTS_DIR:-}/git-config-changed.txt"
 
-here=$(cd "$(dirname "$0")" && pwd)
-
-# excuses_changed_files: holds when the fac-as77.103 shape above stands. bin/base has walked
-# the same chain by then and refused one that loops, so the walk here always ends.
+# excuses_changed_files: holds when the fac-as77.103 shape above stands. The walk below
+# ends where a Run repeats, which excuses nothing, as a chain that cannot be read does.
 # A shell function shares the caller's variables, so every name here is its own:
 # clobbering the Run id the comment names would have it name the adopted Run instead.
 excuses_changed_files() {
 	adopted_dir=${ADOPTED_RUN_DIR:-}
 	[ -n "$adopted_dir" ] || return 1
-	excuse_base=$("$here/base" 2>/dev/null) || return 1
+	excuse_base=${BASE_BRANCH:-}
 	[ -n "$excuse_base" ] || return 1
 	git rev-parse --verify -q "$excuse_base" >/dev/null 2>&1 || return 1
 	[ -n "$(git log --oneline "$excuse_base..HEAD" 2>/dev/null)" ] || return 1
@@ -65,7 +65,10 @@ excuses_changed_files() {
 	excuse_runs_dir=$(dirname "$adopted_dir")
 	excuse_run=$(basename "$adopted_dir")
 	excuse_reviewed_commit=
+	excuse_seen=
 	while [ -n "$excuse_run" ]; do
+		case " $excuse_seen " in *" $excuse_run "*) return 1 ;; esac
+		excuse_seen="$excuse_seen $excuse_run"
 		if [ -f "$excuse_runs_dir/$excuse_run/reviewed-commit" ]; then
 			excuse_reviewed_commit=$(cat "$excuse_runs_dir/$excuse_run/reviewed-commit")
 			break

@@ -590,7 +590,9 @@ void test("a task cut from origin's base branch leaves the no-commits note when 
 
 /**
  * Make the fixture's Run an adopting one, continuing a Run started from topic/base:
- * the environment its nodes get, and the base words they should name.
+ * the environment its nodes get, and the base words they should name. Archon gives
+ * that branch in $BASE_BRANCH and here fails every call, so a check that asked
+ * Archon about the earlier Run would fail (fac-as77.177.7).
  */
 const adoptFromTopicBase = (run: Run) => {
 	git(run.repo, ["branch", "topic/base", "pm/work"]);
@@ -599,12 +601,11 @@ const adoptFromTopicBase = (run: Run) => {
 	mkdirSync(adoptedDir, { recursive: true });
 	const stubBin = join(run.dir, "stub-bin");
 	mkdirSync(stubBin, { recursive: true });
-	// Archon's record of the adopted Run, at the edge bin/base reads: its dispatch
-	// named topic/base, where this Run's own dispatch names the default, main.
-	writeFileSync(join(stubBin, "archon"), "#!/bin/sh\nprintf '%s' '{\"adopted_from_run_id\":null,\"metadata\":{\"dispatch\":{\"base_branch\":\"topic/base\"}}}'\n", { mode: 0o755 });
+	// An Archon that fails every call: the branch comes from $BASE_BRANCH alone.
+	writeFileSync(join(stubBin, "archon"), "#!/bin/sh\necho 'archon: every call fails in this test' >&2\nexit 1\n", { mode: 0o755 });
 
 	return {
-		env: { PATH: `${stubBin}:${process.env.PATH ?? ""}`, ADOPTED_RUN_DIR: adoptedDir },
+		env: { PATH: `${stubBin}:${process.env.PATH ?? ""}`, ADOPTED_RUN_DIR: adoptedDir, BASE_BRANCH: "topic/base" },
 		branch: "topic/base",
 		commit: workTip,
 	};
