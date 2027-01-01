@@ -82,7 +82,7 @@ const shownAddons = (mac: Mac) =>
 /** The Needed group a Manager loads on this stand-in Mac (the bridge seeded in the Runs'
  * folder counts as choosing Claude), in the order pi records it. */
 const neededManagerPackages = [
-	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3",
+	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.5",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
@@ -94,7 +94,7 @@ const neededManagerPackages = [
 
 /** The Needed group a Run loads on this stand-in Mac, in the order pi records it. */
 const neededRunPackages = [
-	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3",
+	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.5",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",

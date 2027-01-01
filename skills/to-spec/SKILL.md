@@ -6,6 +6,8 @@ license: MIT. Adapted from Matt Pocock's to-spec skill, copyright 2026 Matt Poco
 
 Write down what the conversation already settled, and what you know of the code. Do not interview the Human again, except about a promise the check below finds he was never asked about. Use the words of the project's `GLOSSARY.md`, and respect its decision records.
 
+A Spec states what holds now: when a sentence changes, rewrite it and put its history in a comment on the Epic, because the Spec is printed into every prompt of its Epic.
+
 ## What a Spec is checked for
 
 Read this before your first grilling round. A fresh agent, the Spec checker, reads every Spec after you write it and before you approve it or put it to the Human, the ones he approves included. It looks for these three things:
@@ -34,7 +36,7 @@ With no grilling round, the Human's words on the Epic count as his answers.
 
    One Spec is one Epic, whole in its description, and never a file in the repo. Give the Epic its short name if it has none: `bd update <epic id> --set-metadata short_name="..."`, two to four words that say what it is about, because that is all its tab shows.
 
-   Name the pages its work must follow, by their paths: `bd update <epic id> --set-metadata pages="docs/conventions/<page>.md,~/.agents/skills/conventions/<page>.md"`, or `pages=none`. Every Run then shows its agents their text, so the Spec and the Beads do not repeat it. They are shown the Spec's `## Shared design` part the same way, so keep that heading as it is.
+   Name the pages its work must follow, by their paths: `bd update <epic id> --set-metadata pages="docs/conventions/<page>.md,~/.agents/skills/conventions/<page>.md"`, or `pages=none`. Every Run then shows its agents their text, so the Spec and the Beads do not repeat it. They are shown the Spec's `## Shared design` part inside the whole plan, before the pages, and the plan's introduction and `prompts/good-work.md` refer to the part by that heading, so keep that heading as it is.
 
 4. **Have it checked, then reviewed.** First go through your own Spec for the three things above and settle what you find: put a left-out or contradicted answer right, ask the Human about a promise he was never asked about instead of writing it in as an assumption, and settle a pull with the Epic Manager of the other Epic. Then send the Spec checker, the `spec-checker` agent with the `subagent` tool, with this one fixed sentence: `Check the Spec of Epic <epic id> in the project folder <folder>.` `<folder>` is the project's own folder, its main checkout, not your Epic worktree. Do this for every Spec, before you approve it or put it to the Human. Record the verdict as a comment on the Epic.
 

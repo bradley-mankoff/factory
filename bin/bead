@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Reads the Bead id out of a Run's message, and shows an agent that Bead and what its Epic says about how to build it.
+"""Reads the Bead id out of a Run's message, and shows an agent what it is judged by: its plan, its pages, its neighbours and its Bead.
 
-    bead "<message>"        prints `bd show` for the Bead the message names, then its Epic's pages and shared design
+    bead "<message>"        prints what the message names, in the order below
     bead --id "<message>"   prints just the id
     bead --build "<message>"
                             the first step of a Run that lands a Bead: prints the same as the first form, but only
@@ -15,26 +15,39 @@ Project Manager started each one. The Bead is the last field separated by " · "
 message that is only an id still works. A Mac that starts its Runs through a helper of
 its own does the same there.
 
+For a Bead under an Epic the output is, in this order: the plan, which is the whole
+description of its Epic, introduced as the plan this piece was cut from, with one sentence
+saying every piece of the Epic follows the plan's Shared design part where it has one (that
+part stands in the plan once and is not printed by itself, and the Epic's comments are not
+printed); the convention pages the Epic names, under the sentence that stands before them;
+one line for each Bead of the Epic — its id, title and state, which one is this Bead, and
+whether this Bead waits for it or it waits for this Bead — with one sentence naming the
+command that opens any of them whole and the one that shows the Epic's comments; and the
+Bead itself as `bd show` prints it, comments included, under one sentence saying that
+where the Bead and the plan differ the Bead decides and the agent says so at the end. When
+the message names the Epic itself, the Epic is printed as `bd show` prints it, with its
+pages and the lines. A Bead under no Epic — the project's root Bead is no Epic with a Spec —
+is printed as `bd show` prints it, with nothing added. In every case the blanks `bd show`
+puts at the end of its lines are left out.
+
 An Epic names its pages in its `pages` metadata field: a comma-separated list of paths, or `none`. A
 path that starts with ~/ is a page all projects share, read from the filesystem as it stands. Any
 other is read from the current folder, which for a Run is the root of its worktree; when that copy
 lacks the page, as in a Run that adopted older work, it is read from the Epic's branch at the head
 this repo already knows, local or on origin, with nothing fetched and nothing written into the
 worktree. The current folder's copy comes first. Every Workflow puts this output into the prompts of
-its building and reviewing agents, so none of them has to look for a page. The part of the Epic's
-Spec headed `## Shared design`, up to the next `## ` heading, follows the pages: it names the ways
-the Epic's Beads share. When the message names the Epic itself, `bd show` has printed that part
-already. A page that stands in neither place, a shared page that cannot be read, or an Epic that
-cannot be read stops the Run here, before an agent starts without the rules it must follow, and the
-error names the page or the Epic that could not be read.
+its building and reviewing agents, so none of them has to look for a page or fetch its Epic. A page
+that stands in neither place, a shared page that cannot be read, an Epic that cannot be read, or an
+Epic whose Beads cannot be listed stops the Run here, before an agent starts without what it must
+follow, and the error names the page or the Epic that could not be read or listed.
 """
 import os
-import re
-import subprocess
 import sys
+import time
 
-from factory_core.epics import ancestor_records, epic_branch_of, why_not_on
-from factory_core.reads import branch_head, git_at
+from factory_core.epics import BeadRecordUnreadable, ancestor_records, epic_branch_of, why_not_on
+from factory_core.projects import is_root_bead
+from factory_core.reads import bd_json, branch_head, git_at, run_bounded
 
 
 def page_text(page, epic):
@@ -59,6 +72,24 @@ def page_text(page, epic):
     sys.exit(f"bead: convention page {page} could not be read from {looked}, so the Run stops here before an agent starts without it")
 
 
+def without_trailing_blanks(text):
+    """Text with the blanks at the end of every line left out, and no blank lines left at either end."""
+    return "\n".join(line.rstrip() for line in text.splitlines()).strip("\n")
+
+
+def waits_for(record):
+    """The Beads one Bead waits for, as `bd show --json` and `bd list --json` each give its dependencies."""
+    found = set()
+    for dependency in record.get("dependencies") or []:
+        if not isinstance(dependency, dict):
+            continue
+        kind = dependency.get("type") or dependency.get("dependency_type")
+        target = dependency.get("depends_on_id") or dependency.get("id")
+        if kind == "blocks" and target:
+            found.add(str(target))
+    return found
+
+
 option = sys.argv[1] if sys.argv[1:2] in (["--id"], ["--build"]) else ""
 message = "".join(sys.argv[2:3] if option else sys.argv[1:2])
 if not message:
@@ -80,16 +111,76 @@ if option == "--build":
             with open(os.path.join(os.environ["ARTIFACTS_DIR"], "landing"), "w", encoding="utf-8") as note:
                 note.write(f"did not start: {why}\n")
         sys.exit(f"bead: {bead} did not start: {why}")
-# bd writes straight to this program's own output, so the Bead arrives byte for byte.
-if status := subprocess.run(["bd", "show", bead]).returncode:
-    sys.exit(status)
-epic = next((record for record in ancestor_records(os.getcwd(), bead) if record.get("issue_type") == "epic"), {})
+
+# Everything is read before anything is printed, so a read that fails here stops the Run
+# with nothing for an agent to start from, naming the Epic it could not read.
+own = {}
+epic = {}
+try:
+    for record in ancestor_records(os.getcwd(), bead):
+        own = own or record
+        if record.get("issue_type") == "epic" and not is_root_bead(record):
+            epic = record
+            break
+except BeadRecordUnreadable as failure:
+    sys.exit(f"bead: {failure}, so the Run stops here before an agent starts without its Epic's plan")
+except OSError as failure:
+    sys.exit(f"bead: bd could not read {bead} or its Epic, so the Run stops here before an agent starts without its Epic's plan ({failure})")
+
+try:
+    shown = run_bounded(["bd", "show", bead], default_timeout=120)
+except OSError as failure:
+    sys.exit(f"bead: bd could not read {bead}, so the Run stops here before an agent starts without it ({failure})")
+if shown is None:
+    sys.exit(f"bead: bd could not read {bead} in two minutes, so the Run stops here before an agent starts without it")
+if shown.returncode:
+    if shown.stderr:
+        sys.stderr.write(shown.stderr)
+    sys.exit(shown.returncode)
+bead_text = without_trailing_blanks(shown.stdout)
+
 named = [page.strip() for page in (epic.get("metadata") or {}).get("pages", "none").split(",")]
-pages = [page for page in named if page not in ("", "none")]
+pages = [(page, page_text(page, epic).strip()) for page in named if page not in ("", "none")]
+
+siblings = []
+if epic:
+    listed = bd_json("list", "--parent", str(epic["id"]), "--all", "--json", "--limit", "0", hard_deadline=time.monotonic() + 120)
+    if not isinstance(listed, list):
+        sys.exit(f"bead: bd could not list the Beads of Epic {epic['id']}, so the Run stops here before an agent starts without them")
+    siblings = [row for row in listed if isinstance(row, dict) and row.get("id")]
+
+is_epic = bool(epic) and str(epic.get("id")) == bead
+parts = []
+if epic and not is_epic:
+    intro = f"The plan this piece was cut from — the whole description of Epic {epic['id']}. Every piece of this Epic follows the Shared design part of the plan, where it has one."
+    description = without_trailing_blanks(epic.get("description") or "").strip()
+    parts.append(f"{intro}\n\n{description}" if description else intro)
+else:
+    parts.append(bead_text)
 if pages:
-    print("\nThe Bead decides what to build, the page decides how, and only the Spec may allow a departure.")
-for page in pages:
-    print(f"\nConvention page {page}:\n\n{page_text(page, epic).strip()}")
-design = re.search(r"^## Shared design[ \t]*\n.*?(?=^## |\Z)", epic.get("description") or "", re.MULTILINE | re.DOTALL)
-if design and epic["id"] != bead:
-    print(f"\nEvery Bead of this Epic follows the shared design in its Spec:\n\n{design[0].strip()}")
+    pages_part = "The Bead decides what to build, the page decides how, and only the Spec may allow a departure."
+    for page, text in pages:
+        pages_part += f"\n\nConvention page {page}:\n\n{text}"
+    parts.append(pages_part)
+if epic:
+    own_waits = waits_for(own)
+    lines = []
+    for row in siblings:
+        suffix = ""
+        if not is_epic:
+            if str(row["id"]) == bead:
+                suffix = " (this Bead)"
+            else:
+                relation = []
+                if str(row["id"]) in own_waits:
+                    relation.append("this Bead waits for it")
+                if bead in waits_for(row):
+                    relation.append("it waits for this Bead")
+                if relation:
+                    suffix = " — " + "; ".join(relation)
+        lines.append(f"- {row['id']} · {str(row.get('title') or '').strip()} [{row.get('status') or ''}]{suffix}")
+    intro = f"One line for each Bead of Epic {epic['id']}. Open any of them whole with `bd show <id>` when it matters; the Epic's comments are shown with `bd comments {epic['id']}`"
+    parts.append(f"{intro}:\n" + "\n".join(lines) if lines else intro + ".")
+if epic and not is_epic:
+    parts.append(f"Where this Bead and the plan differ, the Bead decides, and you say so at the end.\n\n{bead_text}")
+print("\n\n".join(parts))

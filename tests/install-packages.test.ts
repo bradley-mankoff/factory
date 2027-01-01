@@ -75,7 +75,7 @@ const geminiBridge = "npm:@estebanforge/pi-antigravity-bridge@1.23.12";
  * without agy. The web search is pinned to one version so pi update --extensions cannot
  * move it (fac-691). The Gemini bridge joins them only where agy is (fac-as77.98). */
 const neededManagerPackages = [
-	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3",
+	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.5",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",
@@ -113,7 +113,7 @@ const hasExtension = (home: string, name: string): boolean =>
 /** The packages every Run loads, in the order pi records it (fac-qpv.8.1), with the web
  * search a research or task node searches with (fac-691). */
 const neededRunPackages = [
-	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3",
+	"git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.5",
 	"git:github.com/bradley-mankoff/pi-chains",
 	"git:github.com/bradley-mankoff/pi-flows",
 	"git:github.com/bradley-mankoff/pi-bash-timeout",

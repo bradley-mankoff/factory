@@ -10,6 +10,10 @@ own skills for this role, the working folder's .agents/skills skills and its
 read, so pi meets the highest precedence first, the order its own discovery
 used. The alternative passed over, a pi folder per role, would split the
 Managers' one folder of sessions, login and settings for the same loading.
+An Epic Manager loads fewer of the person's skills: from the shared folder
+and the packages it loads only plain-voice, domain-modeling and prototype.
+The Project Manager and the GM load all of both, as every role does from
+the Managers' folder and the working folder.
 
 The package half reads the packages from <agent dir>/settings.json and
 <cwd>/.pi/settings.json, finds each package where pi installs it, and collects
@@ -56,6 +60,10 @@ role_skills = {
 # A name any role owns is never taken from the person's shared folder or a project's own, so
 # another role's skill cannot arrive from there.
 every_manager_skill = set().union(*role_skills.values())
+
+# The person's skills an Epic Manager loads from the shared folder and the packages: the one
+# for plain writing, and the two the planning skills call for. The other roles load all of both.
+epic_manager_person_skills = {"domain-modeling", "plain-voice", "prototype"}
 
 
 def packages_in(settings):
@@ -165,11 +173,21 @@ def shipped_skill_files(root):
     return manifest_files(root, manifest if isinstance(manifest, dict) else {})
 
 
-def skills_from_packages(agent_dir, cwd):
+def package_skill_name(path):
+    """The name a package skill file carries: its folder for a SKILL.md, and its file
+    name without .md for a loose markdown skill."""
+    name = os.path.basename(path)
+    if name == "SKILL.md":
+        return os.path.basename(os.path.dirname(path))
+    return name[: -len(".md")] if name.endswith(".md") else name
+
+
+def skills_from_packages(agent_dir, cwd, only_names=None):
     """The skill files the packages in the Managers' settings and the working
     folder's .pi/settings.json ship, the project's packages first, so a
     package both settings name is read once, from the project's side, as pi
-    reads it."""
+    reads it. Only the skills whose name is in only_names are kept, where
+    only_names is given."""
     scopes = [
         (os.path.join(cwd, ".pi", "settings.json"), os.path.join(cwd, ".pi")),
         (os.path.join(agent_dir, "settings.json"), agent_dir),
@@ -185,6 +203,8 @@ def skills_from_packages(agent_dir, cwd):
                 continue
             seen_packages.add(package_key)
             for skill in shipped_skill_files(root):
+                if only_names is not None and package_skill_name(skill) not in only_names:
+                    continue
                 if skill not in skill_files:
                     skill_files.append(skill)
     return skill_files
@@ -199,14 +219,17 @@ def folder_entries(folder):
         return []
 
 
-def skills_from_folder(folder, excluded_names):
+def skills_from_folder(folder, excluded_names, only_names=None):
     """The skill folders in one skills folder: each entry that is a folder
-    and whose name is not excluded. A plain file is not a skill, and pi
-    warns on every one passed to it, so files are never named."""
+    and whose name is not excluded and, where only_names is given, is named
+    there. A plain file is not a skill, and pi warns on every one passed to
+    it, so files are never named."""
     return [
         os.path.join(folder, name)
         for name in folder_entries(folder)
-        if name not in excluded_names and os.path.isdir(os.path.join(folder, name))
+        if name not in excluded_names
+        and (only_names is None or name in only_names)
+        and os.path.isdir(os.path.join(folder, name))
     ]
 
 
@@ -251,13 +274,16 @@ def manager_skill_files(agent_dir, cwd, home, role):
     """Every skill path a Manager of this role loads, from the lowest
     precedence to the highest: a package's shipped skills, the person's
     shared skills, this role's skills from the Managers' folder, the working
-    folder's .agents/skills skills and its .pi/skills skills."""
+    folder's .agents/skills skills and its .pi/skills skills. An Epic
+    Manager loads only epic_manager_person_skills from the packages and the
+    shared folder; the other roles load all of both."""
     other_role_skills = every_manager_skill - role_skills[role]
+    only_person_skills = epic_manager_person_skills if role == "em" else None
     shared_home = home if home else os.path.expanduser("~")
     shared_folder = os.path.join(shared_home, ".agents", "skills")
     return [
-        *skills_from_packages(agent_dir, cwd),
-        *skills_from_folder(shared_folder, every_manager_skill),
+        *skills_from_packages(agent_dir, cwd, only_person_skills),
+        *skills_from_folder(shared_folder, every_manager_skill, only_person_skills),
         *skills_from_folder(os.path.join(agent_dir, "skills"), other_role_skills),
         *skills_from_agents_folders(cwd, every_manager_skill),
         *skills_from_pi_folder(cwd, every_manager_skill),

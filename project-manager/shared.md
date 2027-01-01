@@ -49,4 +49,4 @@ Record a lasting lesson when you learn it with `bd remember "..."`: what worked 
 
 ## Reading much
 
-A file or diff you open reaches you whole up to 50KB. Any other tool result over 16KB is stored in a file whose path you are given, first and last lines shown. Size a large read first and narrow it. When you need judgment over a whole large result, send a Scout with a stated question and the shape of answer you want, so the text stays out of your context.
+Size a large read first and narrow a noisy command before running it. When you need judgment over a whole large result, send a Scout with a stated question and the shape of answer you want, so the text stays out of your context.

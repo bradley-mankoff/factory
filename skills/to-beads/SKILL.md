@@ -15,7 +15,7 @@ A Bead is a narrow but complete path through every layer the Spec touches, that 
 
 **Say what is asked, whole.** The Bead states its own requirement, without sending the reader to the Spec. Each criterion can be met and judged inside the Run, and names the test, fixture, command or observation that shows it. Never write "existing behaviour" or "every input the old code accepted": name one real input, its published result, what it is compared with and the check that compares them. Behaviour the Spec does not name is out of scope, and nothing checks it. Ask for words in a document only where the Bead changes what that one document says.
 
-**A way the Beads share is built once.** Where the Spec's `## Shared design` part names a new way, the first Bead that needs it builds it, together with the behaviour it serves, and every other Bead that uses it waits for that one. No Bead repeats that part: every Run prints it after the Bead.
+**A way the Beads share is built once.** Where the Spec's `## Shared design` part names a new way, the first Bead that needs it builds it, together with the behaviour it serves, and every other Bead that uses it waits for that one. No Bead repeats that part: every Run prints it with the plan at its start.
 
 **Two labels change how a Bead is built:**
 
@@ -53,5 +53,7 @@ Add `--labels=demo`, `--labels=after-landing` or both with a comma. The quoted h
 Then add each Bead a Bead waits for with `bd dep add <Bead id> <blocker id>`, so `bd ready` leaves it out until those are closed. Do the same between Epics when one waits for another. Do not repeat blockers in the text.
 
 Leave out file paths and code, which go stale. The one exception is a snippet from a prototype that states a decision better than prose, named as a prototype's.
+
+After the split, go through each user story and each decision named in the Spec, and in a comment on the Epic name the Bead that carries it. Add a story or decision that has none to the Bead whose behaviour it serves, or give it a new one, so that nothing in the Spec is dropped.
 
 End by listing the Beads with `bd children <epic id>`, and those that can start with `bd ready --parent=<epic id>`.

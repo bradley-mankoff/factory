@@ -1,15 +1,20 @@
 /**
  * Install takes the Claude bridge from the Factory's fork, in both Factory pi folders
- * (fac-mre8.20). The fork is upstream pi-claude-bridge 0.13.4 plus five commits: one that makes
- * bundledClaudeExecutable() find the Claude Agent SDK by walking up from its own folder,
- * because inside Archon's compiled program the stock bare-name lookup fails, one naming the
- * original maintainer at the top of the fork README, one giving a bash call that names no
- * timeout 1800 seconds under a Claude model instead of 120, one correcting the fork README's
- * bash-timeout sentence to 1800 seconds (fac-as77.100.2), and one adding the two 5.6 clones
- * to the bridge's GATED_MODELS list, Opus 5.6 and Sonnet 5.6, so a Run on pi 1.9.0 lists them;
- * on the Managers' pi 1.11.0 the clones stay inert because its catalog lists the real models.
- * The pinned source is therefore the fork's tag,
- * git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3, which pi keeps pinned.
+ * (fac-mre8.20). The fork is upstream pi-claude-bridge 0.13.4 plus eight Factory commits:
+ * one that makes bundledClaudeExecutable() find the Claude Agent SDK by walking up from
+ * its own folder, because inside Archon's compiled program the stock bare-name lookup
+ * fails, one naming the original maintainer at the top of the fork README, one giving a
+ * bash call that names no timeout 1800 seconds under a Claude model instead of 120, one
+ * correcting the fork README's bash-timeout sentence to 1800 seconds (fac-as77.100.2),
+ * one adding the two 5.6 clones to the bridge's GATED_MODELS list, Opus 5.6 and Sonnet
+ * 5.6, so a Run on pi 1.9.0 lists them (on the Managers' pi 1.11.0 the clones stay inert
+ * because its catalog lists the real models), one keeping Claude's prompt cache when a
+ * section of the prompt changes mid-conversation, one recording how much of a reply's
+ * cache was written for one hour apart from the rest, and one handing a failed command's
+ * output over 10,000 characters to Claude whole up to 50,000 characters instead of
+ * Claude Code showing only its first and last 5,000. The pinned source is therefore the
+ * fork's tag, git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.5, which
+ * pi keeps pinned.
  * A Mac that still holds the old npm bridge loses its settings
  * entry and its npm copy when install adds the git one, so the two never load together
  * and register the claude-bridge provider twice. The seam is installation:
@@ -21,13 +26,16 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { logOf, piCalls, pinnedValue, preparedMac } from "./fixtures/install-mac.ts";
+import { logOf, makeMac, piCalls, pinnedValue, preparedMac } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
 
 /** The fork source install pins for both Factory pi folders. */
-const forkBridge = "git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3";
+const forkBridge = "git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.5";
+
+/** The fork source an earlier release pinned, seeded here as the tag a folder already holds. */
+const earlierForkBridge = "git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3";
 
 /** The old npm source a Mac installed before fac-mre8.20 still names, seeded here as that Mac's state. */
 const oldNpmBridge = "npm:pi-claude-bridge@0.13.2";
@@ -73,6 +81,13 @@ const seedNpmBridge = (home: string, agent: "pi-agent" | "pm-agent"): void => {
 	writeFileSync(join(folder, "settings.json"), `${JSON.stringify({ packages: [oldNpmBridge] }, null, 2)}\n`);
 };
 
+/** Seeds one folder as a Mac install left it at the earlier fork tag: the fork's git copy and its settings entry. */
+const seedEarlierForkBridge = (home: string, agent: "pi-agent" | "pm-agent"): void => {
+	const folder = piFolder(home, agent);
+	mkdirSync(join(folder, "git", "github.com", "bradley-mankoff", "pi-claude-bridge"), { recursive: true });
+	writeFileSync(join(folder, "settings.json"), `${JSON.stringify({ packages: [earlierForkBridge] }, null, 2)}\n`);
+};
+
 /** Runs install on the stand-in Mac and fails the test when install itself fails. */
 const installOk = (mac: Mac): void => {
 	const result = mac.install();
@@ -92,7 +107,7 @@ const npmBridgeMac = (): Mac =>
 		installOk(template);
 	});
 
-void test("install pins the Factory's fork of the bridge at v0.13.4-factory.3", () => {
+void test("install pins the Factory's fork of the bridge at v0.13.4-factory.5", () => {
 	assert.equal(pinnedValue("CLAUDE_BRIDGE"), forkBridge);
 });
 
@@ -118,6 +133,34 @@ void test("on the stand-in Mac, install takes the fork into both Factory pi fold
 				existsSync(join(folder, "npm", "node_modules", "pi-claude-bridge")),
 				false,
 				`${agent} keeps no npm copy of the bridge beside the fork`,
+			);
+		}
+	} finally {
+		removeMac(mac);
+	}
+});
+
+void test("a folder holding the fork at the earlier tag is moved to v0.13.4-factory.5", () => {
+	const mac = makeMac();
+
+	try {
+		seedEarlierForkBridge(mac.home, "pi-agent");
+		seedEarlierForkBridge(mac.home, "pm-agent");
+		installOk(mac);
+
+		const calls = piCalls(logOf(mac.logs.pi));
+
+		for (const agent of ["pi-agent", "pm-agent"] as const) {
+			const folder = piFolder(mac.home, agent);
+			assert.ok(
+				calls.some((call) => call.folder === folder && call.command === `install ${forkBridge}`),
+				`install asks pi to move the fork in ${agent} to the pinned tag`,
+			);
+			const packages = packagesOf(mac.home, agent);
+			assert.ok(packages.includes(forkBridge), `${agent} settings name the fork at the pinned tag: ${JSON.stringify(packages)}`);
+			assert.ok(
+				!packages.includes(earlierForkBridge),
+				`${agent} settings leave no entry at the earlier tag: ${JSON.stringify(packages)}`,
 			);
 		}
 	} finally {
