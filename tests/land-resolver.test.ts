@@ -9,7 +9,9 @@
  * through `bin/land` — its merge branch lands the landing-follows kind. The seam is
  * that command on the shared Mac in tests/fixtures/land-mac.ts, and below it the
  * Workflow's shell nodes read out of factory-resolver.yaml and run as Archon runs
- * them. Nothing here looks inside bin/factory.
+ * them. Nothing here looks inside bin/factory. bin/factory_core/landing.py is named here
+ * so scripts/reach, which picks a test by the names in its text, runs this test for a
+ * change to the landing module alone.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";

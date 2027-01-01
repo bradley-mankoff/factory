@@ -6,7 +6,9 @@
  * through `bin/full-check`, on the shared Mac in tests/fixtures/land-mac.ts. The landing
  * Ask is put in with the real `factory ask` and answered with the real `factory answer`,
  * so a test reads the gate back through the same state those commands wrote. Nothing here
- * looks inside bin/factory.
+ * looks inside bin/factory. bin/factory_core/landing.py is named here so scripts/reach,
+ * which picks a test by the names in its text, runs this test for a change to the landing
+ * module alone.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

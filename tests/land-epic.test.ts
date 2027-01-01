@@ -9,7 +9,8 @@
  * by squash onto the bare remote — its full check run through `bin/full-check`, skipped
  * where the pass record `bin/full-check-record` holds a pass for the same tree and
  * command — on the shared Mac in tests/fixtures/land-mac.ts. Nothing here looks inside
- * bin/factory.
+ * bin/factory. bin/factory_core/landing.py is named here so scripts/reach, which picks a
+ * test by the names in its text, runs this test for a change to the landing module alone.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
