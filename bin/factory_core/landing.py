@@ -33,7 +33,12 @@ the news. An Epic on develop carries `carried-on-develop` until it reaches main.
 
 `--promote` moves develop onto main, on the Human's marked yes to a landing question on the project's
 root Bead, and names the Epics it carries. That yes, too, is good for once, and a refusal leaves it
-unused. How the two branches move is told at the top of bin/land, under --promote. Where main holds a
+unused. An answer typed in the person's own words carries no mark: the promotion is then refused,
+showing his words and both readings (`factory answer --yes <bead id>` and `--no`), and the Manager
+reads those words once as yes or no himself — no program looks for "yes" inside a sentence — or asks
+again only where the words are neither a clear yes nor a clear no. A reading so written counts as
+the mark here, as everywhere `ask_and_its_answer` is asked. How the two branches move is told at
+the top of bin/land, under --promote. Where main holds a
 release script, moving it also cuts its release from main and brings the other Mac to it where one
 is named, as factory_core/release.py tells it; `--release <version>` names that version instead of
 the next minor one.
@@ -103,7 +108,8 @@ def require_landing_approved(repo, bead):
     if state == "other":
         sys.exit(
             f"factory: {bead}'s landing Ask was answered '{answer}', neither a yes nor a no, so nothing was landed. "
-            "The Manager should ask again with a fresh landing Ask."
+            f"Read it as yes or no: factory answer --yes {bead} or factory answer --no {bead}; "
+            "ask again only where the words are neither a clear yes nor a clear no."
         )
     sys.exit(f"factory: {bead}'s landing Ask could not be read, so nothing was landed.")
 
