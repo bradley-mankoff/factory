@@ -1,20 +1,8 @@
 /**
  * Install takes the Claude bridge from the Factory's fork, in both Factory pi folders
- * (fac-mre8.20). The fork is upstream pi-claude-bridge 0.13.4 plus eight Factory commits:
- * one that makes bundledClaudeExecutable() find the Claude Agent SDK by walking up from
- * its own folder, because inside Archon's compiled program the stock bare-name lookup
- * fails, one naming the original maintainer at the top of the fork README, one giving a
- * bash call that names no timeout 1800 seconds under a Claude model instead of 120, one
- * correcting the fork README's bash-timeout sentence to 1800 seconds (fac-as77.100.2),
- * one adding the two 5.6 clones to the bridge's GATED_MODELS list, Opus 5.6 and Sonnet
- * 5.6, so a Run on pi 1.9.0 lists them (on the Managers' pi 1.11.0 the clones stay inert
- * because its catalog lists the real models), one keeping Claude's prompt cache when a
- * section of the prompt changes mid-conversation, one recording how much of a reply's
- * cache was written for one hour apart from the rest, and one handing a failed command's
- * output over 10,000 characters to Claude whole up to 50,000 characters instead of
- * Claude Code showing only its first and last 5,000. The pinned source is therefore the
- * fork's tag, git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.5, which
- * pi keeps pinned.
+ * (fac-mre8.20). What the fork adds to upstream pi-claude-bridge stands at CLAUDE_BRIDGE
+ * in bin/factory_core/addons.py; the pinned source is that constant's value, the fork's
+ * tag, which pi keeps pinned.
  * A Mac that still holds the old npm bridge loses its settings
  * entry and its npm copy when install adds the git one, so the two never load together
  * and register the claude-bridge provider twice. The seam is installation:

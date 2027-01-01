@@ -1,4 +1,4 @@
-# 011. An agent is handed what it is judged by, and a long result says what it hides
+# 012. An agent is handed what it is judged by, and a long result says what it hides
 
 Decided 2026-12-31, by the Human for the parts marked so.
 

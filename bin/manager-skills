@@ -61,8 +61,6 @@ role_skills = {
 # another role's skill cannot arrive from there.
 every_manager_skill = set().union(*role_skills.values())
 
-# The person's skills an Epic Manager loads from the shared folder and the packages: the one
-# for plain writing, and the two the planning skills call for. The other roles load all of both.
 epic_manager_person_skills = {"domain-modeling", "plain-voice", "prototype"}
 
 
@@ -274,9 +272,7 @@ def manager_skill_files(agent_dir, cwd, home, role):
     """Every skill path a Manager of this role loads, from the lowest
     precedence to the highest: a package's shipped skills, the person's
     shared skills, this role's skills from the Managers' folder, the working
-    folder's .agents/skills skills and its .pi/skills skills. An Epic
-    Manager loads only epic_manager_person_skills from the packages and the
-    shared folder; the other roles load all of both."""
+    folder's .agents/skills skills and its .pi/skills skills."""
     other_role_skills = every_manager_skill - role_skills[role]
     only_person_skills = epic_manager_person_skills if role == "em" else None
     shared_home = home if home else os.path.expanduser("~")
