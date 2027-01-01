@@ -459,6 +459,21 @@ void test("a passage from his recorded answer, quoted over a line break, is hand
 	assert.deepEqual(given?.keep, ["first line\nsecond line", "from the epic"], "only passages standing in his recorded answers are kept; the insider word in quotes is reworded like any other");
 });
 
+void test("a full stop or comma inside the quotation marks does not make his quoted words somebody else's", async () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.profile("PLAIN_WORDS=record\n");
+	appendComment(folder, "app-1", "The Human's answer, 2027-01-01 08:00 (yes): call it Archive and keep it blue");
+	const question = 'You said "call it Archive.", and he said "keep it blue," yesterday. Was that his?';
+
+	const asked = mac.run("factory", ["ask", "app-1", "decision", question], { cwd: folder });
+	assert.equal(asked.status, 0, asked.stderr);
+	await keptFor(mac, folder, "app-1");
+
+	assert.deepEqual(received(mac).at(-1)?.keep, ["call it Archive.", "keep it blue,"], "both passages are his though the agent put a full stop or a comma inside the marks; each is handed over as quoted");
+});
+
 void test("a gate question still waiting keeps its file, and plain --of shows it", async () => {
 	const mac = factoryHome();
 	const folder = project(mac);
@@ -1153,6 +1168,57 @@ void test("the same words asked on two Beads at once leave each Bead its own wor
 	assert.equal(keptFiles(mac).filter((one) => one.record.question === question).length, 2, "a file stands for each Bead");
 });
 
+void test("a question put again while its first background rewrite still runs keeps the second asking's version, whichever ends last", async () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.stand("plain-wait-first-release", "");
+	mac.profile("PLAIN_WORDS=record\n");
+	const question = "Which version stands?";
+
+	const first = mac.run("factory", ["ask", "app-1", "decision", question], { cwd: folder });
+	assert.equal(first.status, 0, first.stderr);
+
+	for (let waited = 0; waited < 10_000 && received(mac).length < 1; waited += 50) {
+		await new Promise((resolve) => { setTimeout(resolve, 50); });
+	}
+
+	assert.equal(received(mac).length, 1, "the first rewrite is still running");
+	const second = mac.run("factory", ["ask", "app-1", "decision", "--replace", question], { cwd: folder });
+	assert.equal(second.status, 0, second.stderr);
+
+	let shown = "";
+
+	for (let waited = 0; waited < 15_000; waited += 50) {
+		shown = mac.run("factory", ["plain", "--of", "app-1"], { cwd: folder }).stdout;
+
+		if (shown.includes("Second version:")) {
+			break;
+		}
+
+		await new Promise((resolve) => { setTimeout(resolve, 50); });
+	}
+
+	assert.match(shown, /Second version: Which version stands\?/, "the second asking's version is kept first");
+	writeFileSync(join(dirname(mac.home), "stand-ins", "plain-release-first"), "");
+
+	const firstDone = join(dirname(mac.home), "stand-ins", "plain-first-done");
+
+	for (let waited = 0; waited < 15_000 && !existsSync(firstDone); waited += 50) {
+		await new Promise((resolve) => { setTimeout(resolve, 50); });
+	}
+
+	assert.ok(existsSync(firstDone), "the first rewrite has ended");
+
+	// Give the first worker its moment to keep its version over the second's, then look once.
+	await new Promise((resolve) => { setTimeout(resolve, 1000); });
+	shown = mac.run("factory", ["plain", "--of", "app-1"], { cwd: folder }).stdout;
+	assert.match(shown, /Second version: Which version stands\?/, "the later asking's version still stands after the first rewrite ended");
+
+	assert.doesNotMatch(shown, /First version:/, "the first asking did not overwrite the second");
+	assert.equal(received(mac).length, 2, "each asking was reworded");
+});
+
 void test("his passage standing in two parts of a round comes back unchanged in both, also when the round is put again after he answered it", async () => {
 	const mac = factoryHome();
 	const folder = project(mac);
@@ -1410,6 +1476,35 @@ void test("on on, absent, slow, refusing and empty each give the original with i
 	}
 });
 
+void test("every reason a closing reply gives reads well after both pane lines, and none says the text is shown as written", () => {
+	const cases = [
+		{ ending: "absent", setup: (_mac: Home, _folder: string) => {}, env: undefined, reason: "The plain-words tool could not be found or started on this Mac." },
+		{ ending: "slow", setup: (mac: Home) => { installRewriter(mac); mac.stand("plain-hang", ""); }, env: { FACTORY_PLAIN_TIMEOUT_SECONDS: "1" }, reason: "The plain-words tool took too long to answer." },
+		{ ending: "refused", setup: (mac: Home) => { installRewriter(mac); mac.stand("plain-refuse", ""); }, env: undefined, reason: "The plain-words tool would not reword this." },
+		{ ending: "empty", setup: (mac: Home) => { installRewriter(mac); mac.stand("plain-empty", ""); }, env: undefined, reason: "The plain-words tool gave no version." },
+		{ ending: "unreadable", setup: (mac: Home) => { installRewriter(mac); mac.stand("plain-unreadable", ""); }, env: undefined, reason: "The plain-words tool gave an answer that could not be read." },
+	] as const;
+
+	for (const one of cases) {
+		const mac = factoryHome();
+		const folder = project(mac);
+		one.setup(mac, folder);
+		mac.manager("em-app-app-epic", { role: "em", folder, epic: "app-epic" });
+		mac.profile("PLAIN_WORDS=on\n");
+		const original = "A closing reply in insider words.";
+		const shown = replyThrough(mac, folder, original, "em-app-app-epic", [], one.env);
+		assert.equal(shown.status, 0, shown.stderr);
+		const answered = promised<{ setting: string; text: string | null; reason: string }>(shown.stdout);
+		assert.equal(answered.text, original, `${one.ending}: the original is drawn`);
+		assert.equal(answered.reason, one.reason, `${one.ending}: the reason is the one plain sentence for this ending`);
+
+		for (const line of [`Not reworded: ${answered.reason}`, `Partly reworded: ${answered.reason}`]) {
+			assert.doesNotMatch(line, /shown as written/, `${one.ending}: neither pane line says the text is shown as written`);
+			assert.match(line, /^(Not|Partly) reworded: [A-Z][^.!?]*\.$/, `${one.ending}: the line reads as one plain sentence after its prefix`);
+		}
+	}
+});
+
 void test("on off a closing reply draws nothing and the rewriter is never started", () => {
 	const mac = factoryHome();
 	const folder = project(mac);
@@ -1509,6 +1604,118 @@ void test("without a pane name a closing reply is reworded with no background, a
 	assert.equal(shown.status, 0, shown.stderr);
 	assert.equal(promised<{ text: string }>(shown.stdout).text, "Plain words: My own closing words.");
 	assert.equal(received(mac)[0]?.background, "", "no background was added");
+});
+
+void test("without a pane name, a reply from his own session hands over its code span, code block and file path to keep, with an empty background", () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.profile("PLAIN_WORDS=on\n");
+
+	const reply = "Run `make check` and open bin/factory_core/plain.py today.\n\n```\npython3 bin/factory_core/plain.py --mode\n```\n\nTell me when they finish.";
+	const shown = replyThrough(mac, folder, reply);
+	assert.equal(shown.status, 0, shown.stderr);
+	const answered = promised<{ setting: string; text: string | null; reason: string }>(shown.stdout);
+	assert.equal(answered.setting, "on");
+	assert.match(answered.text ?? "", /Plain words: Run `make check`/, "his own session's reply was reworded");
+
+	const [given] = received(mac);
+	assert.equal(given?.background, "", "no background was added for his own session");
+	assert.deepEqual(given?.keep, ["make check", "bin/factory_core/plain.py", "python3 bin/factory_core/plain.py --mode"], "the code span, the file path outside code and the code block are each handed over to keep, in the order they stand");
+});
+
+void test("without a pane name, each path form hands over its whole path and nothing else, and ordinary words hand over nothing", () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.profile("PLAIN_WORDS=on\n");
+	// The session's folder holds tests and docs, as this repo and most others do, and one
+	// standing file with no ending: a single word is still never a path, and a slashed
+	// name joins the kept paths only where it stands there.
+	mkdirSync(join(folder, "tests"), { recursive: true });
+	mkdirSync(join(folder, "docs"), { recursive: true });
+	mkdirSync(join(folder, "bin"), { recursive: true });
+	writeFileSync(join(folder, "bin", "factory"), "");
+
+	const cases: Array<[string, Array<string>]> = [
+		["The fix is in src/a.py:main today.", ["src/a.py"]],
+		["src/a.py::test_x passes today.", ["src/a.py"]],
+		["src/a.py#L12 is the line.", ["src/a.py"]],
+		["src/a.py:12-14 covers it.", ["src/a.py"]],
+		["|src/a.py|x| shows it.", ["src/a.py"]],
+		["src/a.py->src/b.py moved it.", ["src/a.py", "src/b.py"]],
+		["src/(group)/page.tsx renders it.", ["src/(group)/page.tsx"]],
+		["See [docs/plan.md](docs/plan.md) today.", ["docs/plan.md"]],
+		["Tests pass. Docs are updated.", []],
+		["Choose and/or today.", []],
+		["The read/write/execute bits are set.", []],
+		["It costs $5/month now.", []],
+		["Use e.g. this one.", []],
+		["Open node_modules/@scope/pkg/index.js today.", ["node_modules/@scope/pkg/index.js"]],
+		["Open src/app/[id]/page.tsx today.", ["src/app/[id]/page.tsx"]],
+		["Open ~/.local/share/x@1.2/bin/a today.", ["~/.local/share/x@1.2/bin/a"]],
+		["Open src/café/x.py today.", ["src/café/x.py"]],
+		["Open $HOME/foo/bar today.", ["$HOME/foo/bar"]],
+		["See README.md and settings.json today.", ["README.md", "settings.json"]],
+		["See main.c and foo.h today.", ["main.c", "foo.h"]],
+		["See [the plan](docs/plan.md) today.", ["docs/plan.md"]],
+		["See src/a.py,src/b.py today.", ["src/a.py", "src/b.py"]],
+		["See src/a.py—then today.", ["src/a.py"]],
+		["See src/a.py’s owner today.", ["src/a.py"]],
+		["Choose yes/no, 24/7, 12/31/2026 and TCP/IP today.", []],
+		["Run bin/factory today.", ["bin/factory"]],
+		["Run bin/newthing today.", []],
+	];
+
+	for (const [reply, keep] of cases) {
+		const shown = replyThrough(mac, folder, reply);
+		assert.equal(shown.status, 0, shown.stderr);
+		const given = received(mac).at(-1);
+		assert.equal(given?.background, "", "no background was added for his own session");
+		assert.deepEqual(given?.keep, keep, `${reply}: hands over exactly these passages to keep`);
+	}
+});
+
+void test("without a pane name, code spans and blocks in the forms agents write are handed over to keep", () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.profile("PLAIN_WORDS=on\n");
+
+	const reply = [
+		"Use ```npm run x``` now.",
+		"",
+		"````",
+		"```sh",
+		"ls a",
+		"```",
+		"make y",
+		"````",
+		"",
+		"```",
+		"```",
+		"",
+		"Some prose between blocks.",
+		"",
+		"```",
+		"second block",
+		"```",
+		"",
+		"- The gate landed.",
+		"",
+		"    It now fails closed on a stale lease.",
+		"",
+		"Run `make a` after.",
+		"",
+		"```",
+		"unclosed command",
+	].join("\n");
+
+	const shown = replyThrough(mac, folder, reply);
+	assert.equal(shown.status, 0, shown.stderr);
+
+	const [given] = received(mac);
+	assert.deepEqual(given?.keep, ["npm run x", "```sh\nls a\n```\nmake y", "second block", "make a", "unclosed command"], "a one-line triple-backtick span, a four-backtick block holding a three-backtick block, the block after an empty block and prose, an ordinary span and a fence never closed read to the end are each handed over; the prose between blocks and a list item's indented second paragraph are not code");
 });
 
 void test("a closing reply does not reuse a question kept for another Epic's Bead", async () => {

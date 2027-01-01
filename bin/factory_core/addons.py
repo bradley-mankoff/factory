@@ -464,8 +464,17 @@ def merged_entries(parsed):
 def package_sources(entries, pi, conditions, only):
     """The package sources one pi loads, in load order. `shipped` is the shipped entries
     that load with no condition to meet, `extra` this Mac's own, `all` the whole list a
-    pi loads once the conditions this Mac meets are counted."""
-    sources = []
+    pi loads once the conditions this Mac meets are counted.
+
+    In `all`, the one shipped package that makes links in a reply's text, pi-links, stands
+    after this Mac's own packages, the rewriting package among them: pi lets the package
+    listed first change the text first, so pi-links runs last and makes its links in the
+    reworded text, where the ids and file paths in a plain version can be clicked. Every
+    other package keeps the order `merged_entries` gave it. With no package of this Mac's
+    own for the pi pi-links keeps its shipped place, so a Mac that adds nothing loads
+    exactly as it did.
+    """
+    chosen = []
     for entry in entries:
         if entry.kind != "package" or pi not in entry.pis:
             continue
@@ -475,8 +484,14 @@ def package_sources(entries, pi, conditions, only):
             continue
         if only == "all" and not entry.loads_in(pi, conditions):
             continue
-        sources.append(entry.source)
-    return sources
+        chosen.append(entry)
+    if only == "all":
+        links = [entry for entry in chosen if entry.name == "pi-links"]
+        if links and any(not entry.shipped for entry in chosen):
+            rest = [entry for entry in chosen if entry not in links]
+            after = max(at for at, entry in enumerate(rest) if not entry.shipped) + 1
+            chosen = rest[:after] + links + rest[after:]
+    return [entry.source for entry in chosen]
 
 
 def extension_paths(entries, pi):

@@ -29,9 +29,11 @@ readable text with Markdown marks and runs of spaces taken out (by the hash alon
 message has no Bead), so the same words however spaced or marked up keep one file for their
 Bead, and the same words on two Beads keep a file each and share nothing — which quoted
 words are his depends on the Bead. Putting a question again rewords it again and replaces
-its file. Beside the two texts it holds the Bead and kind, the setting it ran under, the moment,
-the seconds it took, how
-it ended, the tokens used where the rewriter gave them, the model where it named one, and
+its file, and the later asking's version is the one that stays, whichever rewrite ends
+last: each keeping carries the moment its question was put, and a rewrite that ends
+after a later asking's version was kept does not replace it. Beside the two texts it holds
+the Bead and kind, the setting it ran under, the moment, the seconds it took, how it
+ended, the tokens used where the rewriter gave them, the model where it named one, and
 whether the background could be read (`background_read`; a background bd could not answer for
 is missing, never read as none). The endings are `reworded`, `absent` (no rewriter could be
 found or started), `too slow`, `refused` (exit 3), `empty` (exit 4, a model that could not be
@@ -57,14 +59,17 @@ shape. The background is chosen here alone. For a Bead it is the Bead's descript
 Problem Statement and Solution parts of its Epic's Spec, the two parts sharing 3,500
 characters between their texts so a short one leaves its rest to the other; for an Epic
 itself, those two parts of its own Spec. A quoted passage is handed over as `keep`, exact
-as quoted, only where it stands — whatever the spaces and line ends — in one of the person's
-recorded answers on that Bead or its Epic; an insider word an agent put in quotes is in no
-answer and is reworded like any other word.
+as quoted, only where it stands — whatever the spaces and line ends, and with a full stop
+or a comma an agent put inside the quotation marks taken off it for the comparison — in one
+of the person's recorded answers on that Bead or its Epic; an insider word an agent put in
+quotes is in no answer and is reworded like any other word.
 
 A closing reply goes through this same caller. `factory plain --reply [--pane <agent name>]`
 takes the whole reply on standard input — the sister package's drawing in a pane hands it
 over (pi-plain-voice-uqs.1 draws it; this module only answers) — or, with no pane name, one
-of the person's own pi sessions, which gets no background. The pane name is a Manager's
+of the person's own pi sessions, which gets no background and has every code span, code
+block and file path outside code in the rest handed over to keep, because he was told only
+the closing reply goes out and that file names and commands stay. The pane name is a Manager's
 label, resolved through the Managers' record (`factory_core/managers.py`): an Epic agent's
 reply takes the Problem Statement and Solution parts of its Epic's Spec as background, a
 Project Manager's its project's root Bead description, and a name no record knows gets none,
@@ -140,6 +145,7 @@ nothing readable) is the same error, never an empty list.
 
 `factory ask` calls `question_recorded` once a question is written, whoever asked it.
 """
+import fcntl
 import glob
 import hashlib
 import json
@@ -182,6 +188,30 @@ _MARKDOWN_MARKS = re.compile(r"[*`_#>]")
 # Quoted passages in a message, straight or curly double quotes, over as many lines as
 # the passage runs to; whether one is the person's own is judged against his answers.
 _QUOTED = (re.compile(r'"([^"]+)"'), re.compile(r"“([^”]+)”"))
+
+# Code in a person's own closing reply, read the way Markdown reads it: a fence is opened
+# and closed by runs of the same character, the closing run at least as long as the opening
+# one and alone on its line, and a code span is closed by a run of exactly its opening
+# length. Outside code, one pattern searched in the text finds the file paths to keep:
+# a run starting with /, ~/, ./, ../ or $NAME/, a name with an ending such as .md with
+# or without folders before it, or names joined by slashes that stand in the session's
+# folder. It ends where its ending ends, so the :main, ::test_x, #L12, :12-14, ’s or |x|
+# after a path is not part of it, and characters paths carry in real life — @, brackets,
+# accented letters, a leading $HOME, a parenthesised segment such as (group) — are in it.
+# A single word without an ending is never a path, whatever stands on the disk, so
+# Tests and Docs at a sentence's start are ordinary words however their folders stand.
+_FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
+_PATH_SEGMENT = r"(?:\[[\w.\-]+\](?=/)|\([\w.\-]+\)(?=/)|[\w@.+\-]+)"
+_PATH_EXTENSION = r"\.(?:[a-z][a-z0-9]{0,9}|[A-Z][A-Z0-9]{1,9})(?![A-Za-z0-9])"
+_PATH = re.compile(
+    rf"(?<![\w/$~.@+\-])(?:(?:~|\.\.?|\$[A-Za-z_]\w*)?/{_PATH_SEGMENT}(?:/{_PATH_SEGMENT})*/?"
+    rf"|(?:{_PATH_SEGMENT}/)*[\w@.+\-]*{_PATH_EXTENSION}|{_PATH_SEGMENT}(?:/{_PATH_SEGMENT})+/?)"
+)
+_PATH_ANCHOR = re.compile(r"(?:~|\.\.?|\$[A-Za-z_]\w*)?/")
+# One letter, a dot, repeated — e.g, i.e, p.m, U.S — is an abbreviation, not a name
+# with an ending; the dot is the literal dot, so main.c and foo.h are names.
+_ABBREVIATION = re.compile(r"(?:\w\.)+\w")
 
 
 def mode():
@@ -472,11 +502,13 @@ def _passages_to_keep(parts, answer_words):
     spelling once and in order.
 
     A passage counts as his when it stands in one of his recorded answers, whatever the
-    spaces and line ends: both sides are collapsed to single spaces before that comparison.
-    The passage handed over is the one as it stands in the message, collapsed only for the
-    comparison — so the same words quoted again with different line ends are handed over
-    again in that spelling, because the rewriter is given exact passages and keeps only the
-    spellings it is handed. A quoted passage in none of his answers — an insider word an
+    spaces and line ends: both sides are collapsed to single spaces before that comparison,
+    and a full stop or a comma an agent put inside the quotation marks is taken off the
+    passage for that comparison, so it does not make his words somebody else's. The passage
+    handed over is the one as it stands in the message — full stop or comma and all,
+    collapsed only for the comparison — so the same words quoted again with different line
+    ends are handed over again in that spelling, because the rewriter is given exact
+    passages and keeps only the spellings it is handed. A quoted passage in none of his answers — an insider word an
     agent put in quotes — is not kept. Where his answers could not be read at all
     (`answer_words` is None), every quoted passage is handed over: his own words are never
     reworded on a guess.
@@ -487,10 +519,138 @@ def _passages_to_keep(parts, answer_words):
         found = [match for pattern in _QUOTED for match in pattern.finditer(text)]
         for match in sorted(found, key=lambda one: one.start()):
             passage = match.group(1).strip()
-            collapsed = _collapsed(passage)
-            if collapsed and passage not in seen and (collapsed_answers is None or any(collapsed in answer for answer in collapsed_answers)):
+            judged = _collapsed(passage).rstrip(".,")
+            if judged and passage not in seen and (collapsed_answers is None or any(judged in answer for answer in collapsed_answers)):
                 passages.append(passage)
                 seen.add(passage)
+    return passages
+
+
+def _found_paths(text, folder):
+    """Where one pattern finds file paths in `text`, as (place, passage) in order.
+
+    A find counts as a path where it starts with /, ~/, ./, ../ or $NAME/, where it
+    ends with a name's ending, or where names joined by slashes stand in `folder`
+    (the caller's own folder where none is given). A find made only of abbreviations
+    such as e.g. is ordinary prose. Ordinary words joined by slashes — yes/no,
+    and/or, read/write/execute, a date, $5/month — meet none of the three, so they
+    are reworded like any other word and cannot refuse the whole reply.
+    """
+    found, seen = [], set()
+    for match in _PATH.finditer(text):
+        passage = match.group(0).rstrip(".-")
+        if passage in seen:
+            continue
+        if all(_ABBREVIATION.fullmatch(segment.rstrip(".")) for segment in passage.split("/")):
+            continue
+        if (
+            _PATH_ANCHOR.match(passage)
+            or re.search(_PATH_EXTENSION + "$", passage)
+            or ("/" in passage and os.path.exists(os.path.join(folder or "", passage)))
+        ):
+            seen.add(passage)
+            found.append((match.start(), passage))
+    return found
+
+
+def _code_and_path_passages(parts, folder=None):
+    """Every code span, code block and file path outside code in a message's parts, in order.
+
+    A closing reply from one of the person's own pi sessions keeps these: he was told only
+    the closing reply goes out, and that file names and commands stay. Code is read as
+    Markdown reads it, at the patterns above: a fenced block matched fence to fence (its
+    closing run the opening character, at least as long, alone on its line), an empty
+    block handing nothing over, a fence that is never closed read as code to the end of
+    the text, as Markdown reads it, and a span closed by a run of exactly its opening
+    length — so a one-line triple-backtick span is a span, and a four-backtick block
+    holding a three-backtick block is handed over whole. Lines merely indented, such as a
+    list item's second paragraph, are prose and are not code. Outside code, one
+    pattern searched in the text finds the file paths, against `folder` where
+    standing there is what makes a slashed name a path. A code span and a code block are
+    handed over as the passage inside them, each exact spelling once. A path inside code
+    is in no passage of its own: the span or block holding it is handed over whole.
+    """
+    passages, seen = [], set()
+    for text in parts.values():
+        lines = text.split("\n")
+        offsets, at = [], 0
+        for line in lines:
+            offsets.append(at)
+            at += len(line) + 1
+        found, ranges = [], []
+        index = 0
+        while index < len(lines):
+            line = lines[index]
+            opening = _FENCE_OPEN.match(line)
+            if opening and not (opening.group(1)[0] == "`" and "`" in opening.group(2)):
+                fence = opening.group(1)
+                closing = None
+                for candidate in range(index + 1, len(lines)):
+                    match = _FENCE_CLOSE.match(lines[candidate])
+                    run = match.group(1) if match else ""
+                    if match and run[0] == fence[0] and len(run) >= len(fence):
+                        closing = candidate
+                        break
+                if closing is None:
+                    # Markdown reads a fence that is never closed as code to the end.
+                    closing = len(lines)
+                content = "\n".join(lines[index + 1:closing]).strip()
+                if content:
+                    found.append((offsets[index], content))
+                end_at = offsets[closing] + len(lines[closing]) if closing < len(lines) else len(text)
+                ranges.append((offsets[index], end_at))
+                index = closing + 1
+                continue
+            index += 1
+        ranges.sort()
+        segments, segment_start = [], 0
+        for start, end in ranges:
+            if segment_start < start:
+                segments.append((segment_start, start))
+            segment_start = max(segment_start, end)
+        if segment_start < len(text):
+            segments.append((segment_start, len(text)))
+        inline = []
+        for segment_start, segment_end in segments:
+            at = segment_start
+            while at < segment_end:
+                if text[at] != "`":
+                    at += 1
+                    continue
+                run_end = at
+                while run_end < segment_end and text[run_end] == "`":
+                    run_end += 1
+                run, close_at, close_end = run_end - at, None, None
+                scan = run_end
+                while scan < segment_end:
+                    if text[scan] == "`":
+                        scan_end = scan
+                        while scan_end < segment_end and text[scan_end] == "`":
+                            scan_end += 1
+                        if scan_end - scan == run:
+                            close_at, close_end = scan, scan_end
+                            break
+                        scan = scan_end
+                    else:
+                        scan += 1
+                if close_at is None:
+                    at = run_end
+                    continue
+                content = text[run_end:close_at].strip()
+                if content:
+                    found.append((at, content))
+                    inline.append((at, close_end))
+                at = close_end
+        masked = list(text)
+        for start, end in ranges + inline:
+            for at in range(start, min(end, len(text))):
+                if masked[at] != "\n":
+                    masked[at] = " "
+        found.extend(_found_paths("".join(masked), folder))
+        for _at, passage in sorted(found):
+            if passage not in seen:
+                seen.add(passage)
+                passages.append(passage)
     return passages
 
 
@@ -635,6 +795,36 @@ def _load_kept(path):
     return kept if isinstance(kept, dict) else None
 
 
+def _asked_at(payload):
+    """The moment a question was put, carried in its payload from the asking.
+
+    A question put again in quick succession gets a later moment than the asking before
+    it, in whichever process the asking ran, and a worker request written before this
+    field existed is asked now, in the process that picks it up.
+    """
+    asked = payload.get("asked_at") if isinstance(payload, dict) else None
+    if isinstance(asked, str) and asked:
+        return asked
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+def _keep_latest_question(path, record):
+    """Keeps one question's record unless a later asking's version already stands there.
+
+    The later asking's version stays, whichever rewrite ends last: under one lock on the
+    keeping, a record whose asking moment is no later than the moment in the file standing
+    at `path` is not written over it.
+    """
+    asked_at = str(record.get("asked_at") or "")
+    os.makedirs(FOLDER, exist_ok=True)
+    with open(os.path.join(FOLDER, ".keeping.lock"), "a+", encoding="utf8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        existing = _load_kept(path)
+        if asked_at and existing and str(existing.get("asked_at") or "") >= asked_at:
+            return
+        _write(path, record)
+
+
 def _background_time_reason(limit, took, had=None):
     """Why a rewrite was too slow, in seconds the study can count: how long gathering the
     background took, and how long the rewriter had of the limit that was left to it."""
@@ -725,11 +915,13 @@ def rewrite_and_keep(payload):
     parts where it has them, the folder it was asked in and the setting it runs under. Answers
     the kept record. Every asking is reworded again — a question put again, on its Bead or
     another, is never handed a version kept for an earlier asking, whose record of his words
-    may not be this Bead's — and replaces that Bead's own file. A kept file is left for every
-    ending, failures included, so the study sees what would have been shown and why it was
-    not. One deadline bounds the rewrite: every bd read gathering its background and the
-    rewriter alike run to it, the limit being the background one on record and the foreground
-    one on on, so a busy bd cannot hold the call past it; where those reads took the time,
+    may not be this Bead's — and replaces that Bead's own file, unless a later asking's
+    version was kept while this rewrite ran, which stays whichever ends last. A kept file
+    is left for every ending, failures included, so the study sees what would have been
+    shown and why it was not. One deadline bounds the rewrite: every bd read gathering its
+    background and the rewriter alike run to it, the limit being the background one on
+    record and the foreground one on on, so a busy bd cannot hold the call past it;
+    where those reads took the time,
     the kept reason says how long they took and how long the rewriter had. Old files are
     cleared only after this rewrite is kept, under a fresh deadline of the same length.
     """
@@ -745,6 +937,10 @@ def rewrite_and_keep(payload):
     env = _rewriter_env() if command is not None else None
     deadline = time.monotonic() + limit
     gathering_started = time.monotonic()
+    # The asking's moment is taken now, at the start of the rewrite: a payload that
+    # carries none is asked when its rewrite starts, not when
+    # it ends, so a first rewrite ending last still carries the earlier moment.
+    asked_at = _asked_at(payload)
     if payload.get("repo") and bead:
         bead_record, epic, background_read = _bead_and_epic(payload.get("repo"), bead, deadline)
         background = _background_from(bead_record, epic)
@@ -763,6 +959,7 @@ def rewrite_and_keep(payload):
         "kind": kind,
         "repo": payload.get("repo"),
         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "asked_at": asked_at,
         "mode": payload.get("mode") or mode(),
         "seconds": seconds,
         "ending": ending,
@@ -777,7 +974,7 @@ def rewrite_and_keep(payload):
         "round": round_parts,
         "plain_round": _round_from_parts(round_parts, plain_parts) if round_parts else None,
     }
-    _write(kept_path, record)
+    _keep_latest_question(kept_path, record)
     _prune(time.monotonic() + limit)
     return record
 
@@ -822,6 +1019,7 @@ def question_recorded(bead, kind, question, round_parts=None, repo=None):
         "round": round_parts,
         "repo": repo or os.getcwd(),
         "mode": current,
+        "asked_at": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
     }
     try:
         if current == "record":
@@ -1012,20 +1210,27 @@ def _reply_answer_words(epic_id, exported, parents):
 
 
 # What the pane reads where a reply was not reworded, ending by ending: one plain sentence
-# each, with no times or counts in it. The detailed reason (how long each part took, the
-# rewriter's own words) stays in the kept file, which the study reads.
+# each, with no times or counts in it, written to stand after the pane's own "Not reworded: "
+# or "Partly reworded: " line, so none of them says the text is shown as written — a kept
+# passage in a partly reworded reply is not. The detailed reason (how long each part took,
+# the rewriter's own words) stays in the kept file, which the study reads.
 _REPLY_REASONS = {
-    "absent": "The plain-words tool could not be found or started on this Mac, so this is shown as written.",
-    "too slow": "The plain-words tool took too long to answer, so this is shown as written.",
-    "refused": "The plain-words tool would not reword this, so this is shown as written.",
-    "empty": "The plain-words tool gave no version, so this is shown as written.",
-    "unreadable": "The plain-words tool gave an answer that could not be read, so this is shown as written.",
+    "absent": "The plain-words tool could not be found or started on this Mac.",
+    "too slow": "The plain-words tool took too long to answer.",
+    "refused": "The plain-words tool would not reword this.",
+    "empty": "The plain-words tool gave no version.",
+    "unreadable": "The plain-words tool gave an answer that could not be read.",
 }
 
 
 def _plain_reason(ending):
-    """The reason a closing reply shows its reader for one ending, in plain words."""
-    return _REPLY_REASONS.get(ending, "The plain-words tool could not reword this, so this is shown as written.")
+    """The reason a closing reply shows its reader for one ending, in plain words.
+
+    `_call_rewriter` gives only the endings `_REPLY_REASONS` lists (its caller here takes
+    `reworded` itself, with an empty reason), so the lookup itself is the whole list a
+    test can enumerate.
+    """
+    return _REPLY_REASONS[ending]
 
 
 # What blank lines part a reply at: a run of one or more blank lines standing between
@@ -1300,9 +1505,16 @@ def _reply_answer(reply, pane, running_mode, kept_only, folder, prune_after=True
     # His answers come from that same export, and only where a part holds a quoted
     # passage to judge: a reply with no quote in its rest pays nothing for them.
     answer_words = _reply_answer_words(epic_id, exported, parents) if any('"' in part or "“" in part for part in parts.values()) else []
+    keep = _passages_to_keep(parts, answer_words)
+    if not pane:
+        # One of the person's own pi sessions: no background, and every code span, code
+        # block and file path in the rest is handed over to keep beside his quoted words.
+        for passage in _code_and_path_passages(parts, agent.get("folder")):
+            if passage not in keep:
+                keep.append(passage)
     left_running = []
     plain_parts, ending, reason, tokens, seconds, model = _call_rewriter(
-        parts, background, _passages_to_keep(parts, answer_words), command, env, reply_deadline, limit, gathering_started, left_running,
+        parts, background, keep, command, env, reply_deadline, limit, gathering_started, left_running,
     )
     final = _assembled(pieces, plain_parts)
     record = {

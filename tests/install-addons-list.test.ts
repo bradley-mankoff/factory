@@ -200,13 +200,14 @@ void test("the first install carries the four old lines into ADDONS and loads ex
 		assert.deepEqual(
 			packagesOf(managerPiFolder(mac.home)),
 			[
-				...neededManagerPackages,
+				...neededManagerPackages.filter((one) => one !== "git:github.com/bradley-mankoff/pi-links"),
 				forms.pkgFolder,
 				"git:github.com/example/pi-versioned@v1.2.3",
 				"npm:@example/pi-scoped@2.0.0",
 				"git:github.com/example/pi-shared",
+				"git:github.com/bradley-mankoff/pi-links",
 			],
-			"the Managers load the Needed group, then the old PM_PACKAGES in their order",
+			"the Managers load the Needed group, then the old PM_PACKAGES in their order, with pi-links after this Mac's own packages",
 		);
 		// The Runs load exactly the old RUN_PACKAGES set. Their order now follows ADDONS,
 		// the one list, where a name both folders share stands at its first carried place
@@ -438,6 +439,31 @@ void test("a line naming a shipped add-on adds its pis without loading it twice 
 	}
 });
 
+void test("with the rewriting package in ADDONS the Managers list it before pi-links, and a second install leaves them so", () => {
+	const mac = makeMac({
+		profile: squashProfile,
+		profileExtra: "ADDONS='git:github.com/bradley-mankoff/pi-plain-voice managers\ngit:github.com/example/pi-extra managers'\n",
+	});
+
+	try {
+		const links = "git:github.com/bradley-mankoff/pi-links";
+		const rewriting = "git:github.com/bradley-mankoff/pi-plain-voice";
+		const extra = "git:github.com/example/pi-extra";
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const expected = [...neededManagerPackages.filter((one) => one !== links), rewriting, extra, links];
+		assert.deepEqual(packagesOf(managerPiFolder(mac.home)), expected, "the rewriting package and every other of this Mac's own packages stand before pi-links, and every other package keeps its order");
+		assert.ok(packagesOf(managerPiFolder(mac.home)).indexOf(rewriting) < packagesOf(managerPiFolder(mac.home)).indexOf(links), "pi lists the first package first, so the rewriting package changes the text before pi-links makes its links");
+
+		const second = mac.install();
+		assert.equal(second.status, 0, second.stderr || second.stdout);
+		assert.deepEqual(packagesOf(managerPiFolder(mac.home)), expected, "a second install leaves the Managers' list so");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 void test("a bare package name and github:owner/repo in ADDONS each stop install, name the line and leave both folders as they were", () => {
 	const { mac } = installedMacWithAddons();
 
@@ -481,14 +507,15 @@ void test("the carry-over keeps an https, ssh, ranges, scoped, two-version and s
 		assert.deepEqual(
 			packagesOf(managerPiFolder(mac.home)),
 			[
-				...neededManagerPackages,
+				...neededManagerPackages.filter((one) => one !== "git:github.com/bradley-mankoff/pi-links"),
 				"https://github.com/example/pi-url",
 				"ssh://git@github.com/example/pi-five",
 				"npm:pi-range@^1.0.0",
 				"npm:@a/tools",
 				"git:github.com/example/pi-v@v1",
+				"git:github.com/bradley-mankoff/pi-links",
 			],
-			"the Managers load the Needed group, then the old PM_PACKAGES in their order, in every form pi takes",
+			"the Managers load the Needed group, then the old PM_PACKAGES in their order, pi-links after them, in every form pi takes",
 		);
 		assert.deepEqual(
 			[...packagesOf(runPiFolder(mac.home))].sort(),

@@ -434,11 +434,11 @@ void test("ADDONS naming a package for the Managers installs it into the Manager
 });
 
 void test("a Manager's merged settings keep the packages ADDONS names for the Managers", () => {
-	assert.deepEqual(extrasInstall().managerPackages, [...neededManagerPackages, ...managerExtras]);
+	assert.deepEqual(extrasInstall().managerPackages, [...neededManagerPackages.filter((one) => one !== "git:github.com/bradley-mankoff/pi-links"), ...managerExtras, "git:github.com/bradley-mankoff/pi-links"]);
 });
 
 void test("dropping a line from ADDONS stops a Manager loading its package at the next install", () => {
-	assert.deepEqual(settings(managerPiFolder(extrasDropped().home)).packages, [...neededManagerPackages, managerExtras[1]]);
+	assert.deepEqual(settings(managerPiFolder(extrasDropped().home)).packages, [...neededManagerPackages.filter((one) => one !== "git:github.com/bradley-mankoff/pi-links"), managerExtras[1], "git:github.com/bradley-mankoff/pi-links"]);
 });
 
 void test("the shipped example installs no extra package into the Manager pi folder", () => {
