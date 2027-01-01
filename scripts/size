@@ -11,13 +11,13 @@ AGENTS.md, the READMEs other than the one an Epic Manager picks a Workflow from,
 reference/, the Beads files, this script and scripts/check. Untracked files that git does not
 ignore count, so new work counts before it is committed.
 
-Under the total, pi-chains (which moves an agent when a login runs out) has a line of its
-own, never added to the Factory's (the Human, 2027-01-01): what a person with a bottomless
-API key, paying per token, would not need is not core. Its lines are its .js, .mjs, .cjs,
-.ts and .mts program files in bin/, extensions/ and lib/, without comments or blank lines,
-as the Factory's are; tests, lint rules and documents do not count. The copy counted is the
-Managers' in ~/.local/share/factory/pm-agent, else the Runs' in pi-agent beside it; with
-neither, the line says pi-chains is not installed.
+Under the total, pi-chains (which moves an agent to another model when a login runs out)
+has a line of its own, never added to the Factory's (the Human, 2027-01-01): what a person
+with a bottomless API key, paying per token, would not need is not core. Its lines are its
+.js, .mjs, .cjs, .ts and .mts program files in bin/, extensions/ and lib/, without comments
+or blank lines, as the Factory's are; tests, lint rules and documents do not count. The
+copy counted is the Managers' in ~/.local/share/factory/pm-agent, else the Runs' in
+pi-agent beside it; with neither, the line says pi-chains is not installed.
 
 Python loses its docstrings through its syntax tree, and JavaScript and TypeScript their // lines
 and /* */ blocks. A # heading in Markdown counts, and so does a line of code with a comment after it.
