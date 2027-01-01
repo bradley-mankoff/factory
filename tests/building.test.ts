@@ -201,6 +201,68 @@ void test("a call while a start of the Epic waits hands Archon no start", () => 
 	assert.deepEqual(waitingBeads(mac), [`${EPIC}.2`], "and it still waits");
 });
 
+void test("with a build of another project's Bead going, the command starts the first ready piece and prints no Beads error for it", () => {
+	const { mac, folder } = withEpic([epicBead(), piece(`${EPIC}.1`), piece(`${EPIC}.2`)]);
+	mac.runs([
+		{ id: "55555555-5555-5555-5555-555555555555", status: "running", workflow_name: "factory-build", user_message: "em-other-other-9 · other-9.1", codebase_name: "person/other" },
+	]);
+
+	const done = build(mac, folder);
+
+	assert.equal(done.status, 0, done.stderr);
+	const starts = startsOf(mac);
+	assert.equal(starts.length, 1, "the first ready piece was started");
+	assert.equal(starts[0]?.at(-1), `${MANAGER} · ${EPIC}.1`);
+	const output = `${done.stdout}\n${done.stderr}`;
+	assert.doesNotMatch(output, /not found/, "no Beads line reads the other project's Bead as a fault");
+	assert.doesNotMatch(output, /bd history/, "and no hint sends the agent to bd history for it");
+});
+
+void test("with a start for another project's Bead waiting, the command starts the first ready piece and prints no Beads error for it", () => {
+	const { mac, folder } = withEpic([epicBead(), piece(`${EPIC}.1`), piece(`${EPIC}.2`)]);
+	queueStart(mac, folder, "other-9.1");
+	assert.deepEqual(waitingBeads(mac), ["other-9.1"], "the other project's start waits");
+
+	const done = build(mac, folder);
+
+	assert.equal(done.status, 0, done.stderr);
+	const starts = startsOf(mac);
+	assert.equal(starts.length, 1, "the first ready piece was started");
+	assert.equal(starts[0]?.at(-1), `${MANAGER} · ${EPIC}.1`);
+	const output = `${done.stdout}\n${done.stderr}`;
+	assert.doesNotMatch(output, /not found/, "no Beads line reads the other project's Bead as a fault");
+	assert.doesNotMatch(output, /bd history/, "and no hint sends the agent to bd history for it");
+});
+
+void test("where Beads cannot read the Bead a going build names, the command prints Beads' own error and starts nothing", () => {
+	const { mac, folder } = withEpic([epicBead(), piece(`${EPIC}.1`), piece(`${EPIC}.2`)]);
+	mac.runs([
+		{ id: "66666666-6666-6666-6666-666666666666", status: "running", workflow_name: "factory-build", user_message: "em-other-other-9 · other-9.1", codebase_name: "person/other" },
+	]);
+	// The going build's Bead is one bd cannot read, as a locked database gives it: its `show` fails
+	// with Beads' own error, which is not bd answering plainly that no such Bead stands here.
+	const state = join(mac.home, "bd-state.json");
+	writeFileSync(state, JSON.stringify({ beads: mac.beads("app"), unreadable: ["other-9.1"] }));
+
+	const done = mac.run("factory", ["build", EPIC], { cwd: folder, env: { BD_STATE: state } });
+
+	assert.equal(done.status, 0, done.stderr);
+	assert.match(done.stderr, /bd: error: could not read other-9\.1/, "Beads' own error is printed as it was");
+	assert.deepEqual(startsOf(mac), [], "nothing was started");
+	const beads = promised<{ beads: Array<Bead> }>(readFileSync(state, "utf8")).beads;
+	assert.notEqual(beads.find(({ id }) => id === `${EPIC}.1`)?.status, "in_progress", "the first ready piece was not claimed");
+});
+
+void test("for an id no Bead has, the command ends 1 printing only that no Epic holds it", () => {
+	const { mac, folder } = withEpic([epicBead(), piece(`${EPIC}.1`)]);
+
+	const done = mac.run("factory", ["build", "app-nope.1"], { cwd: folder });
+
+	assert.equal(done.status, 1);
+	assert.equal(done.stdout, "");
+	assert.equal(done.stderr, "factory: no Epic holds app-nope.1, or its Beads could not be read\n");
+});
+
 void test("a ready piece labelled by-hand is claimed, told to the Manager in one line, and the next piece starts", () => {
 	const { mac, folder } = withEpic([epicBead(), piece(`${EPIC}.1`, ["by-hand"]), piece(`${EPIC}.2`, ["workflow:custom-build"])]);
 
