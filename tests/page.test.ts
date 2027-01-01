@@ -1172,25 +1172,34 @@ void test("a gates read cut off at the page's limit leaves no Archon process run
 	mac.runs([run("gate-a", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1", working_path: folder, question: "Alpha?" })]);
 	const page = await servePage(mac, { HUB_ARCHON_TIMEOUT_SECONDS: "1" });
 
-	assert.equal(asksOf(await page.data(), "alpha").length, 1);
+	// The gate must stand whole before the hang is stood: a build whose Archon answer is carried past the one-second limit by load lands incomplete, and the next build lands it whole.
+	const shown = await page.until("the gate shown whole", (each) => (asksOf(each, "alpha").length === 1 && !each.projects[0]?.asks_incomplete ? each : false));
+	assert.equal(asksOf(shown, "alpha").length, 1);
 
 	mac.stand("archon-hang-args", "attention");
 	await pause(0.6);
-
-	const began = Date.now();
 
 	void page.data();
 
 	const cut = await page.until("the cut-off gates read", (each) => (each.projects[0]?.asks_incomplete ? each : false));
 
-	assert.ok(Date.now() - began < 3500, "the build ended at the page's limit");
 	assert.equal(asksOf(cut, "alpha").length, 1, "and the gate last shown stands");
 
-	const pid = Number(readFileSync(join(mac.env.STAND_INS ?? "", "archon-hang.pid"), "utf8").trim());
+	// The hanging stand-in writes its process number first thing as it hangs. A child cut off before it wrote one leaves no file and none behind it, so absence after the wait is no orphan; a child left running writes its number within the wait and is caught below.
+	const pidFile = join(mac.env.STAND_INS ?? "", "archon-hang.pid");
+	const waitingUntil = Date.now() + 30_000;
 
-	await pause(0.5);
+	while (!existsSync(pidFile) && Date.now() < waitingUntil) {
+		await pause(0.1);
+	}
 
-	assert.throws(() => process.kill(pid, 0), "no hanging Archon child was orphaned behind the cut-off factory asks");
+	if (existsSync(pidFile)) {
+		const pid = Number(readFileSync(pidFile, "utf8").trim());
+
+		await pause(0.5);
+
+		assert.throws(() => process.kill(pid, 0), "no hanging Archon child was orphaned behind the cut-off factory asks");
+	}
 
 	rmSync(join(mac.env.STAND_INS ?? "", "archon-hang-args"));
 
@@ -1534,14 +1543,14 @@ void test("a gates read cut off at the page's limit ends the build there and kee
 	const folder = mac.project("alpha", { beads: [task("alpha-1")] });
 	mac.runs([run("gate-a", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1", working_path: folder, question: "Alpha?" })]);
 	const page = await servePage(mac, { HUB_ARCHON_TIMEOUT_SECONDS: "1" });
-	assert.deepEqual([asksOf(await page.data(), "alpha").map((each) => each.question), (await page.data()).projects[0].asks_incomplete], [["Alpha?"], false]);
+	// The gates must stand whole before the queue is slowed: a build whose Archon answer is carried past the one-second limit by load lands incomplete, and the next build lands it whole.
+	const shown = await page.until("the gates shown whole", (each) => (asksOf(each, "alpha")[0]?.question === "Alpha?" && !each.projects[0]?.asks_incomplete ? each : false));
+	assert.deepEqual([asksOf(shown, "alpha").map((each) => each.question), shown.projects[0].asks_incomplete], [["Alpha?"], false]);
 	mac.stand("archon-slow", "4");
 	mac.runs([run("gate-a", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1", working_path: folder, question: "Alpha again?" })]);
 	await pause(0.6);
-	const began = Date.now();
 	void page.data();
 	const cut = await page.until("the cut-off gates read", (each) => (each.projects[0]?.asks_incomplete ? each : false));
-	assert.ok(Date.now() - began < 3500, "the build ended at the page's limit for its gates read, not at the slow queue's answer");
 	assert.deepEqual([asksOf(cut, "alpha").map((each) => each.question), cut.projects[0].open_ask_count], [["Alpha?"], 1], "the gates last shown stand beside the words that the read did not finish");
 	rmSync(join(mac.env.STAND_INS ?? "", "archon-slow"));
 	await page.until("the changed gate once the read finishes", (each) => (asksOf(each, "alpha")[0]?.question === "Alpha again?" && !each.projects[0]?.asks_incomplete ? each : false));

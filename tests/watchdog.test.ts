@@ -2364,11 +2364,12 @@ void test("a herdr that never answers process-info does not hold the tidying loo
 
 	const herdr = join(dirname(mac.home), "bin", "herdr");
 	renameSync(herdr, `${herdr}-shared`);
-	putProgram(herdr, `#!/bin/sh\ncase "$1 $2" in\n\t"pane process-info") sleep 45 ;;\nesac\nexec "$0-shared" "$@"\n`);
+	// The sleeper touches a marker only if it is left to finish its sleep, so a look cut off at the read's limit leaves none, however loaded the Mac is.
+	const finished = join(dirname(mac.home), "process-info-finished");
+	putProgram(herdr, `#!/bin/sh\ncase "$1 $2" in\n\t"pane process-info") sleep 45; touch "${finished}" ;;\nesac\nexec "$0-shared" "$@"\n`);
 
-	const startedAt = Date.now();
 	assert.equal(mac.run("watchdog").status, 0);
-	assert.ok(Date.now() - startedAt < 35_000, "the look ended on the read's limit, not on the sleeping herdr's");
+	assert.equal(existsSync(finished), false, "the look ended on the read's limit, not on the sleeping herdr's");
 	assert.ok(existsSync(closeRequest(mac, stands)), "no answer counts as not at a shell prompt, so its request stands");
 	assert.doesNotMatch(mac.log("herdr"), /pane close|tab close|workspace close/, "its pane was not closed on no answer");
 });
@@ -2389,11 +2390,12 @@ void test("a bd that never answers show does not hold the tidying look when a li
 
 	const bd = join(dirname(mac.home), "bin", "bd");
 	renameSync(bd, `${bd}-shared`);
-	putProgram(bd, `#!/bin/sh\ncase "$3" in\n\tshow) sleep 45 ;;\nesac\nexec "$0-shared" "$@"\n`);
+	// The sleeper touches a marker only if it is left to finish its sleep, so a look cut off at the read's limit leaves none, however loaded the Mac is.
+	const finished = join(dirname(mac.home), "bd-show-finished");
+	putProgram(bd, `#!/bin/sh\ncase "$3" in\n\tshow) sleep 45; touch "${finished}" ;;\nesac\nexec "$0-shared" "$@"\n`);
 
-	const startedAt = Date.now();
 	assert.equal(mac.run("watchdog").status, 0);
-	assert.ok(Date.now() - startedAt < 35_000, "the look ended on the read's limit, not on the sleeping bd");
+	assert.equal(existsSync(finished), false, "the look ended on the read's limit, not on the sleeping bd");
 	assert.equal(typed(mac).length, 1, "the Manager was still opened again, on a tab named by its Epic's id");
 	assert.match(watchdogLog(mac), /opened em-app-app-1 again/);
 	assert.match(mac.log("herdr"), /workspace close w1/, "and its old pane's space was closed after it");
