@@ -132,6 +132,10 @@ void test("a neutral Profile writes nothing outside the Factory's folders but th
 			"the daily promotion login job is written with no setting naming it",
 		);
 		assert.ok(
+			existsSync(join(mac.home, "Library", "LaunchAgents", "factory.follow-ups.plist")),
+			"the follow-ups login job is written with no setting naming it",
+		);
+		assert.ok(
 			existsSync(join(mac.home, "Library", "LaunchAgents", "factory.run-look.plist")),
 			"the login job that starts the Runs that wait is written with no setting naming it",
 		);
@@ -141,6 +145,7 @@ void test("a neutral Profile writes nothing outside the Factory's folders but th
 		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.gm\.plist/, "the GM's login job is loaded");
 		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.tmp-sweep\.plist/, "the /tmp sweep's login job is loaded");
 		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.daily-promotion\.plist/, "the daily promotion login job is loaded");
+		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.follow-ups\.plist/, "the follow-ups login job is loaded");
 		assert.doesNotMatch(logOf(mac.logs.launchctl), /factory\.(herdr|bdui|demos)\.plist/, "no other login job is loaded");
 		assert.equal(logOf(mac.logs.tailscale), "", "the demo folder is published nowhere");
 		assert.equal(logOf(mac.logs.openclaw), "", "no OpenClaw command is called");
@@ -168,6 +173,30 @@ void test("install writes the daily promotion job at 09:00, running the daily pr
 		assert.deepEqual(parsed.StartCalendarInterval, { Hour: 9, Minute: 0 }, "the job runs at 09:00 this Mac's time");
 		assert.equal(parsed.RunAtLoad, undefined, "the job does not run at every login: launchd runs the missed 09:00 job when a sleeping Mac wakes");
 		assert.ok(existsSync(join(mac.home, ".local", "share", "factory", "bin", "daily-promotion")), "install puts the program the job runs in place");
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
+void test("install writes the follow-ups job at 09:00, running the follow-ups program and no other", () => {
+	const mac = makeMac();
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const path = join(mac.home, "Library", "LaunchAgents", "factory.follow-ups.plist");
+		const parsed: unknown = JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", path], { encoding: "utf8" }));
+
+		if (!isJob(parsed)) {
+			throw new Error("plutil did not print the follow-ups job");
+		}
+
+		assert.equal(parsed.Label, "factory.follow-ups");
+		assert.deepEqual(parsed.ProgramArguments, [join(mac.home, ".local", "share", "factory", "bin", "follow-ups")]);
+		assert.deepEqual(parsed.StartCalendarInterval, { Hour: 9, Minute: 0 }, "the job runs at 09:00 this Mac's time");
+		assert.equal(parsed.RunAtLoad, undefined, "the job does not run at every login: launchd runs the missed 09:00 job when a sleeping Mac wakes");
+		assert.ok(existsSync(join(mac.home, ".local", "share", "factory", "bin", "follow-ups")), "install puts the program the job runs in place");
 	} finally {
 		rmSync(dirname(mac.home), { recursive: true, force: true });
 	}

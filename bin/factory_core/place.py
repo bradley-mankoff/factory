@@ -1,8 +1,10 @@
-"""Where this Mac keeps the Factory: its folders and the links into them, its settings module, and the words each command is used with."""
+"""Where this Mac keeps the Factory: its folders and the links into them, its settings module, the whole-file state a daily program keeps, and the words each command is used with."""
+import json
 import os
 import pwd
 import re
 import subprocess
+import sys
 
 
 # The folder the Factory's commands stand in, beside this package.
@@ -17,6 +19,30 @@ LASTING_FOLDER = (
     os.path.dirname(os.path.dirname(OWN_FOLDER))
     if os.path.islink(os.path.join(os.path.dirname(OWN_FOLDER), "in-use")) else OWN_FOLDER
 )
+
+
+def kept_records(path):
+    """The records a state file at `path` holds, or an empty map when it cannot be read."""
+    try:
+        with open(path, encoding="utf8") as handle:
+            held = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return held if isinstance(held, dict) else {}
+
+
+def write_records(path, held):
+    """Writes a state file whole, so a run stopped midway loses no record already kept."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w", encoding="utf8") as handle:
+        json.dump(held, handle, indent=1)
+        handle.write("\n")
+    os.replace(path + ".new", path)
+
+
+def skipped(program, project, reason):
+    """Names one project a program could not deal with, so its output says which and why."""
+    print(f"{program}: skipped {project}: {reason}", file=sys.stderr)
 
 
 def lead_link(link, target):
@@ -81,6 +107,7 @@ VERBS = {
     "resume": ("upkeep", "resume", "", "let Runs start again and set the next projects going"),
     "upkeep": ("upkeep", "upkeep", "[update|apply|cancel]", "installs, done beside the Runs that are going"),
     "news": ("news", "news", "[--reader <name>] [--peek] [--json]", "what happened since you were last caught up"),
+    "follow-up": ("followups", "follow_up", '"<title>" --in <days>d | "<title>" --on <YYYY-MM-DD>', "make a follow-up to bring up on a later day"),
     "motion": ("waking", "motion", "[--json]", "which projects are going, and how many places are free"),
     "roadmap": ("projects", "roadmap", "[--json]", "the projects in the person's order"),
     "floor": ("projects", "floor", "[<priority>|none]", "show or set the lowest priority the Factory wakes"),

@@ -30,6 +30,7 @@ export type Bead = {
 	close_reason?: string;
 	due_at?: string;
 	defer_until?: string;
+	assignee?: string;
 	created_at?: string;
 	waits_for?: Array<string>;
 	metadata?: Record<string, string>;

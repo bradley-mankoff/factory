@@ -199,6 +199,8 @@ void test("the stand-in bd answers every read and write as bd does", () => {
 	create("root", "--type=epic", "--title=alpha", "--labels=project-root,big", "-p=1", "--due=2099-06-30", "-d", "Owns:\n\nReads from:");
 	create("heir", "--title=A child that inherits", "--parent", "$root");
 	create("plain", "--title=A child that does not", "--parent", "$root", "--no-inherit-labels", "--priority=0");
+	create("later", "--title=A follow-up", "--parent", "$root", "--no-inherit-labels", "--labels=follow-up", "--defer=2099-01-15", "--description", "Look again later");
+	create("earlier", "--title=A follow-up already due", "--parent", "$root", "--no-inherit-labels", "--labels=follow-up", "--defer=2020-01-15");
 	create("loose", "--type=task", "--title=Loose work", "--description", "Some words");
 	create("deep", "--title=A piece of a piece", "--parent", "$plain");
 	create("needy", "--type=epic", "--title=Waits for the loose work");

@@ -71,7 +71,6 @@ never prompts, so an origin that hangs names its project as skipped and
 holds up no project after it. FACTORY_PROMOTION_DATE (YYYY-MM-DD HH:MM) sets the morning a run
 stands under and exists only for tests; without it the run stands under the real local time.
 """
-import json
 import os
 import sys
 from datetime import datetime
@@ -80,8 +79,8 @@ from factory_core.asks import LANDING, ask, ask_and_its_answer, open_ask_beads, 
 from factory_core.epics import epics_carried
 from factory_core.landing import named_in_protected_targets, protected_for
 from factory_core.live import FETCH_TIMEOUT_SECONDS, fetch_origin, origin_read_env
-from factory_core.managers import label_for, leave_line
-from factory_core.place import FACTORY_ROOT, file_value
+from factory_core.managers import project_manager_pane, tell_manager
+from factory_core.place import FACTORY_ROOT, kept_records, skipped, write_records
 from factory_core.projects import (
     listed_repos, main_checkout, named_landing_branch, priority_floor, project_name,
     project_roadmap, repo_groups,
@@ -98,30 +97,6 @@ def morning():
     """The moment this run stands under: FACTORY_PROMOTION_DATE where a test set one, else now."""
     raw = os.environ.get("FACTORY_PROMOTION_DATE", "").strip()
     return datetime.strptime(raw, "%Y-%m-%d %H:%M") if raw else datetime.now()
-
-
-def kept():
-    """The state file's records, or an empty map when it cannot be read."""
-    try:
-        with open(STATE, encoding="utf8") as handle:
-            held = json.load(handle)
-    except (OSError, ValueError):
-        return {}
-    return held if isinstance(held, dict) else {}
-
-
-def keep(held):
-    """Writes the state file whole, so a run stopped midway loses no project's record."""
-    os.makedirs(os.path.dirname(STATE), exist_ok=True)
-    with open(STATE + ".new", "w", encoding="utf8") as handle:
-        json.dump(held, handle, indent=1)
-        handle.write("\n")
-    os.replace(STATE + ".new", STATE)
-
-
-def skipped(project, reason):
-    """Names one project this run could not ask about, so the output says which and why."""
-    print(f"daily-promotion: skipped {project}: {reason}", file=sys.stderr)
 
 
 def try_join(repo, main_tip, develop_tip):
@@ -217,38 +192,6 @@ def put_question(main, root_id, words, pane, stamp):
         os.chdir(here)
 
 
-def manager_pane(main):
-    """The project's Project Manager pane, from its .archon/.env or the name bin/pm-pane
-    gives it, or None where neither names one."""
-    return file_value(os.path.join(main, ".archon", ".env"), "FACTORY_PM_AGENT") or label_for(main) or None
-
-
-def tell_manager(pane, line):
-    """Leaves one Notice line for a Manager through bin/tell-pm. Hands back (left, trouble):
-    `left` says the line is in the Manager's Notice file, told, started for or left unread
-    alike, and `trouble` is tell-pm's sentence when it is left unread, or why it could not
-    be left at all, or "" when it was told or kept write-only for a Manager with no record
-    on this Mac, where tell-pm --known prints nothing.
-
-    tell-pm --known is the way answers.py and bin/watchdog leave a Notice for a named pane:
-    the line is dated and kept where that Manager's session takes it up, and tell-pm opens
-    a closed Manager for it itself unless why_it_waits holds it. Opening it is right here:
-    somebody has to settle the clash or show the question, and closed Managers are
-    ordinary now, so the Notice does not simply wait for a next session that may never be
-    started for it.
-    """
-    if not pane:
-        return False, "no Manager pane could be worked out for it"
-    # A slow herdr opening the closed Manager must not be cut off here: an answer that
-    # never arrived counts as not told, and the same clash line would be written again
-    # the next morning. A question's line is never written again while its question waits,
-    # so the one line tell-pm wrote before herdr was asked is the one that stands.
-    answer = leave_line("tell-pm", "--known", pane, line)
-    if not answer.left:
-        return False, answer.trouble or "bin/tell-pm could not leave the Notice"
-    return True, answer.trouble
-
-
 def question_line(root_id):
     """The Notice line for a landing question just put, naming the root Bead and never
     holding the question's words: the Manager reads the question itself and shows it in
@@ -299,7 +242,7 @@ def queue_clash_notice(main, project, held, main_tip, develop_tip, files, pendin
         f"Moving develop onto main in {project} would clash in {named}, so no question was put "
         "to the Human: a yes could not be carried out. Joining develop and main is work for an Epic."
     )
-    pane = manager_pane(main)
+    pane = project_manager_pane(main)
     pending.append((project, lambda: leave_clash_message(project, held, record, tips, named, line, pane)))
 
 
@@ -320,7 +263,7 @@ def leave_clash_message(project, held, record, tips, named, line, pane):
         print(trouble, file=sys.stderr)
     record["clash"] = tips
     try:
-        keep(held)
+        write_records(STATE, held)
     except OSError as failure:
         print(
             f"daily-promotion: clash in {project} ({named}), so no question was put and its "
@@ -341,14 +284,14 @@ def one_project(main, floor, stamp, held, pending):
     where it could not be read."""
     project = project_name(main)
     if not os.path.isdir(main):
-        skipped(project, "its folder cannot be read")
+        skipped("daily-promotion", project, "its folder cannot be read")
         return
     entry = project_roadmap(main)
     if entry.get("state") == "unreadable":
-        skipped(project, entry.get("note") or "its Beads could not be read")
+        skipped("daily-promotion", project, entry.get("note") or "its Beads could not be read")
         return
     if entry.get("state") == "no-root":
-        skipped(project, "it has no root Bead to put a question on")
+        skipped("daily-promotion", project, "it has no root Bead to put a question on")
         return
     if entry.get("state") != "active":
         return
@@ -362,7 +305,7 @@ def one_project(main, floor, stamp, held, pending):
     for branch in ("main", "develop"):
         protected, reason = protected_for(project, branch)
         if protected is None:
-            skipped(project, f"could not check whether the Profile protects its {branch}: {reason}")
+            skipped("daily-promotion", project, f"could not check whether the Profile protects its {branch}: {reason}")
             return
         if protected:
             return
@@ -372,28 +315,28 @@ def one_project(main, floor, stamp, held, pending):
     try:
         landing, warning = settings.value_here_with_warning("LANDING", main)
     except settings.Refused as failure:
-        skipped(project, f"its landing could not be read: {failure}")
+        skipped("daily-promotion", project, f"its landing could not be read: {failure}")
         return
     if warning:
-        skipped(project, f"its landing could not be read: {warning.splitlines()[0]}")
+        skipped("daily-promotion", project, f"its landing could not be read: {warning.splitlines()[0]}")
         return
     if landing not in ("pull-request", "squash"):
-        skipped(project, f"its landing could not be read: '{landing}' is neither pull-request nor squash")
+        skipped("daily-promotion", project, f"its landing could not be read: '{landing}' is neither pull-request nor squash")
         return
     if landing == "squash":
         named, reason = named_in_protected_targets(project)
         if named is None:
-            skipped(project, f"could not check whether the Profile names it in PROTECTED_TARGETS: {reason}")
+            skipped("daily-promotion", project, f"could not check whether the Profile names it in PROTECTED_TARGETS: {reason}")
             return
         if not named:
             return
     root_id = str(entry["bead"])
     if not fetch_origin(main):
-        skipped(project, "origin could not be read, so its branches could not be compared")
+        skipped("daily-promotion", project, "origin could not be read, so its branches could not be compared")
         return
     has_develop = origin_has_develop(main)
     if has_develop is None:
-        skipped(project, "origin could not be read, so whether develop stands there could not be checked")
+        skipped("daily-promotion", project, "origin could not be read, so whether develop stands there could not be checked")
         return
     if not has_develop:
         return
@@ -401,47 +344,47 @@ def one_project(main, floor, stamp, held, pending):
     # the fetch has just brought that branch's copy up to date.
     develop_tip = object_id(main, "refs/remotes/origin/develop")
     if not develop_tip:
-        skipped(project, "origin has develop, but this clone holds no copy of it after fetching, so develop and main could not be compared")
+        skipped("daily-promotion", project, "origin has develop, but this clone holds no copy of it after fetching, so develop and main could not be compared")
         return
     main_tip = object_id(main, "refs/remotes/origin/main")
     if not main_tip:
-        skipped(project, "git could not be read: origin has no main branch")
+        skipped("daily-promotion", project, "git could not be read: origin has no main branch")
         return
     tree, clashing, problem = try_join(main, main_tip, develop_tip)
     if problem:
-        skipped(project, problem)
+        skipped("daily-promotion", project, problem)
         return
     if clashing is not None:
         queue_clash_notice(main, project, held, main_tip, develop_tip, clashing, pending)
         return
     main_tree = object_id(main, f"{main_tip}^{{tree}}")
     if not main_tree:
-        skipped(project, "git could not be read while comparing develop with main")
+        skipped("daily-promotion", project, "git could not be read while comparing develop with main")
         return
     if tree == main_tree:
         return
     develop_tree = object_id(main, f"{develop_tip}^{{tree}}")
     if not develop_tree:
-        skipped(project, "git could not be read while comparing develop with main")
+        skipped("daily-promotion", project, "git could not be read while comparing develop with main")
         return
     comments = bd_json("-C", main, "comments", root_id, "--json")
     if not isinstance(comments, list):
-        skipped(project, "bd could not read the root Bead's comments")
+        skipped("daily-promotion", project, "bd could not read the root Bead's comments")
         return
     waiting = a_question_waits(main, root_id)
     if waiting is None:
-        skipped(project, "bd could not read which questions wait on its root Bead")
+        skipped("daily-promotion", project, "bd could not read which questions wait on its root Bead")
         return
     record = held.setdefault(os.path.realpath(main), {})
     if held_back(comments, stamp[:10], record.get("tree"), develop_tree, waiting):
         return
     titles = [title for _id, title in epics_carried(main)]
-    pane = manager_pane(main)
+    pane = project_manager_pane(main)
     put_question(main, root_id, question(titles), pane, stamp)
     pending.append((project, lambda: leave_question_message(project, root_id, pane)))
     record["tree"] = develop_tree
     try:
-        keep(held)
+        write_records(STATE, held)
     except OSError as failure:
         print(
             f"daily-promotion: asked {project}, but the tree it was asked about could not be "
@@ -456,7 +399,7 @@ def main(argv):
         sys.exit("usage: daily-promotion")
     stamp = morning().strftime("%Y-%m-%d %H:%M")
     floor = priority_floor()
-    held = kept()
+    held = kept_records(STATE)
     # Every question is put and every clash found before any message is left, so a Manager
     # slow to open holds up no other project's question. Pending holds each message to
     # leave beside its project, named if leaving it fails.
@@ -468,14 +411,14 @@ def main(argv):
         except (Exception, SystemExit) as failure:
             # asks.ask ends the command where bd refuses a write; that ends this project,
             # never the day's other questions.
-            skipped(project_name(checkout), str(failure) or type(failure).__name__)
+            skipped("daily-promotion", project_name(checkout), str(failure) or type(failure).__name__)
     for project, leave in pending:
         try:
             leave()
         except (Exception, SystemExit) as failure:
             # One message that cannot be left names its project and stops no other message;
             # its question, or a clash not kept as told, stands as it stood.
-            skipped(project, f"its Manager's Notice could not be left: {failure or type(failure).__name__}")
+            skipped("daily-promotion", project, f"its Manager's Notice could not be left: {failure or type(failure).__name__}")
 
 
 if __name__ == "__main__":

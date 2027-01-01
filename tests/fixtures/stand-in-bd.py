@@ -38,7 +38,7 @@ import time
 # The options each call takes: those with a value, and those without.
 OPTIONS = {
     "init": ("--role", "--quiet --non-interactive"),
-    "create": ("--title --type --labels --parent --description -d --due --priority -p", "--silent --no-inherit-labels"),
+    "create": ("--title --type --labels --parent --description -d --due --defer --priority -p", "--silent --no-inherit-labels"),
     "list": ("--status --type -t --label --parent --limit -n", "--all --json --flat --brief --no-parent"),
     "ready": ("--exclude-type --limit", "--json"),
     "export": ("", ""),
@@ -470,6 +470,13 @@ elif verb == "create":
         # A day named alone starts at this Mac's own midnight.
         **({"due_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.mktime(time.strptime(due, "%Y-%m-%d"))))} if due else {}),
     }
+    defer = option("--defer")
+    if defer:
+        # As in bd, a deferral whose day has already begun leaves the Bead open, not deferred.
+        moment = time.mktime(time.strptime(defer, "%Y-%m-%d"))
+        made["defer_until"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(moment))
+        if moment > time.time():
+            made["status"] = "deferred"
     beads.append(made)
     save()
     print(made["id"])

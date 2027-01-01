@@ -43,6 +43,8 @@ Before you set or change a priority, read `~/.local/share/factory/project-manage
 
 Every `bd create --parent ...` passes `--no-inherit-labels`, or the new Bead takes its Epic's own labels.
 
+What should be looked at again on a later day becomes a follow-up: `factory follow-up "<title>" --in 7d`, with its text on standard input. The Human is not asked about its timing or its retries.
+
 Record a lasting lesson when you learn it with `bd remember "..."`: what worked here, what went wrong and why, and the long-term goals the Human states. `bd prime` shows them at the start of a session, and `bd memories <word>` finds one. When a lesson changes, rewrite it with `bd remember --key <its key> "..."` rather than add a second, and drop spent ones. You keep no memory anywhere else.
 
 ## Reading much

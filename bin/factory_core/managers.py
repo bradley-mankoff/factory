@@ -34,7 +34,7 @@ from typing import NamedTuple, Optional
 
 from factory_core import record
 from factory_core.epics import bead_record
-from factory_core.place import BIN, FACTORY_ROOT, LASTING_FOLDER, verb_usage
+from factory_core.place import BIN, FACTORY_ROOT, LASTING_FOLDER, file_value, verb_usage
 from factory_core.projects import below_priority_floor, listed_repos, main_checkout, priority_floor, project_name, project_roadmap, same_repo
 from factory_core.reads import _deadline_seconds_from_env, find_herdr, run_bounded, run_command
 
@@ -283,6 +283,12 @@ def label_for(folder, epic="", role="em"):
             return ""
         _labels[asked] = named.stdout.strip() if named.returncode == 0 else ""
     return _labels[asked]
+
+
+def project_manager_pane(main):
+    """The project's Project Manager pane, from its .archon/.env or the name bin/pm-pane
+    gives it, or None where neither names one."""
+    return file_value(os.path.join(main, ".archon", ".env"), "FACTORY_PM_AGENT") or label_for(main) or None
 
 
 def role_of(label):
@@ -598,6 +604,29 @@ def leave_line(program, *arguments, cwd=None):
     if done is None:
         return Telling(f"bin/{program} did not answer within {timeout:g} seconds", None, False, "", False)
     return telling(done)
+
+
+def tell_manager(pane, line):
+    """Leaves one Notice line for a Manager through bin/tell-pm. Hands back (left, trouble):
+    `left` says the line is in the Manager's Notice file, told, started for or left unread
+    alike, and `trouble` is tell-pm's sentence when it is left unread, or why it could not be
+    left at all, or "" when it was told or kept write-only for a Manager with no record on
+    this Mac, where tell-pm --known prints nothing.
+
+    tell-pm --known is the way answers.py and bin/watchdog leave a Notice for a named pane:
+    the line is dated and kept where that Manager's session takes it up, and tell-pm opens a
+    closed Manager for it itself unless why_it_waits holds it. Opening it is right for a line
+    a program leaves that somebody has to act on, and closed Managers are ordinary now, so
+    the Notice does not simply wait for a next session that may never be started for it. A
+    line whose answer never arrived is not left by this reading (`leave_line` says so); what
+    that means for a caller's own count is the caller's to decide.
+    """
+    if not pane:
+        return False, "no Manager pane could be worked out for it"
+    answer = leave_line("tell-pm", "--known", pane, line)
+    if not answer.left:
+        return False, answer.trouble or "bin/tell-pm could not leave the Notice"
+    return True, answer.trouble
 
 
 def wait_until_ready(label, opened_at, timeout=SESSION_TIMEOUT):

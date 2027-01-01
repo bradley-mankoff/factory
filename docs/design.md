@@ -61,6 +61,7 @@ The questions are answered in `bin/factory_core/`, one module for each. The `fac
 - **A Manager restarts itself** when what it runs on has changed, once it is idle, nobody is typing in its pane and nothing waits there for an answer.
 - **The watchdog** (`bin/watchdog`) looks every two minutes for a Manager or Run that stopped with work left, and tidies after its own look (`bin/factory_core/tidying.py`): a Manager nobody needs is asked to close itself and its pane goes after it, a Manager who is needed and not running is opened, and once a day each finished worktree is removed with the command its row gives, while each unfinished one it could judge is named to the Manager it belongs to, at most once a week for each worktree. It is a plain script, because it must work when every model is out of reach.
 - **Daily promotion** (`bin/daily-promotion`) asks the Human at 09:00 whether develop should move onto main, through the project's Project Manager, who shows the question in its pane. It is a plain script, so no model is called to ask.
+- **Follow-ups** (`bin/follow-ups`) brings up what is due at 09:00: a follow-up Bead put off until that day gets its Project Manager a Notice that morning and on the next two, then one news line if it still stands undone. It is a plain script, so no model is called to bring one up.
 
 ## The rules the parts follow
 

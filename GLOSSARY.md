@@ -25,6 +25,7 @@ What each word means, in two or three sentences. Every file in this repo uses th
 - **Map**: an Epic for an Idea too big for one Spec. Each of its Beads settles one question, and each Spec it settles becomes an Epic.
 - **Bead**: one piece of work in Beads (`bd`): a thin slice that can be shown working by itself and fits in one fresh session. It names the Beads it waits for.
 - **Root Bead**: the Epic labelled `project-root` that stands for a whole project. It carries the project's priority, due date and state, and its description says what the project owns.
+- **Follow-up**: a Bead under a project's root Bead, labelled `follow-up` and put off until a day, holding something to look at again on that day. `bin/follow-ups` brings it up to the project's Project Manager on that day and the next two mornings, then says once in the news if it still stands undone.
 - **Decided without asking**: the title of a comment on an Epic that lists what its Owner settled alone, so that the Human can object.
 - **Decision**: a question only the Human can answer.
 - **Ask**: one thing that waits on the Human: a grilling round, a Spec to review, a Decision, a Human gate, or moving develop onto main. A Bead holds one open Ask at a time. An Ask is open until he answers, and done when the Manager that owns it has acted on the answer.

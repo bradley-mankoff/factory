@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Brings up follow-ups that are due, with no model call.
+
+    follow-ups
+
+The login job factory.follow-ups runs this at 09:00 this Mac's time, as factory.daily-promotion
+runs bin/daily-promotion, and launchd runs a calendar job a sleeping Mac missed when it wakes.
+It reads every project on this Mac's list once, in one run.
+
+A follow-up is a Bead under the project's root Bead, labelled `follow-up` and put off with bd's
+own deferral until its day: `factory follow-up "<title>" --in 7d` makes one, its text on standard
+input. Only one whose day has come is brought up, by the day its deferral names, whatever status
+bd still prints for it. On its day the project's Project Manager gets a Notice naming it, through
+bin/tell-pm as every other Notice goes. While the Bead is neither closed nor claimed -- claimed
+is bd's claim on it, its in-progress status with an assignee -- the Notice comes again on the
+next two mornings: three mornings in all. The mornings counted are the mornings a Notice is left, not the calendar days
+since the day: a morning this program does not run spends none of the three, and a second run
+the same morning leaves no second Notice. After the third, one line goes to the news saying the
+follow-up still stands undone, and no more Notices are sent. A follow-up closed or claimed after
+a Notice brings no second one, and no news line either. Put off again to a new day with
+`bd update <id> --defer <day>`, its count starts afresh for that day: the record holds
+bd's own deferral moment it counted for, and a different moment than the one kept resets it.
+The moment is compared as bd gives it, not as a local day worked out from it, so the Mac
+moving between time zones is not a new deferral.
+
+What the Project Manager owes, when the Notice comes: do what the Bead says. Send a Scout where
+much has to be read. Put at most one question to the Human, with a recommended answer. Where
+there is nothing to decide, leave one line in the news. Change no setting and no code by itself.
+The three mornings are this program's to count, not the Human's to be asked about.
+
+State is kept in ~/.local/share/factory/follow-ups.json, keyed by each project's main checkout:
+for each follow-up, bd's deferral moment its count is for, how many Notices have been left for
+it, the last morning one was left or the news line written, and whether that line was written.
+
+In a paused project -- its root Bead deferred -- a due follow-up waits: nothing is sent, and a
+follow-up that falls due while paused has its three mornings begin on the first morning after
+the project goes on. Mornings already counted before a pause began stay counted. A retired
+project is left alone the same way. A project whose Beads cannot be read is named in this
+program's output as skipped and stops no other project.
+
+FACTORY_FOLLOWUPS_DATE (YYYY-MM-DD or YYYY-MM-DD HH:MM) sets the morning a run stands under and
+exists only for tests; without it the run stands under the real local day. One read of a
+project's Beads runs at most a minute and all its reads together at most five minutes, shortened
+for tests by FACTORY_FOLLOWUPS_BD_TIMEOUT_SECONDS and FACTORY_FOLLOWUPS_TIMEOUT_SECONDS, so a
+project whose Beads do not answer in time is named skipped and stops no other within those five
+minutes. A run whose five minutes of reads are spent leaves later projects unread that morning,
+each named skipped there; none of their mornings is spent, and the next morning tries again.
+"""
+import os
+import sys
+
+from factory_core import news
+from factory_core.followups import FOLLOW_UP_LABEL, bd_limit_seconds, deferred_moment, deferred_on, today
+from factory_core.managers import project_manager_pane, tell_manager
+from factory_core.place import FACTORY_ROOT, kept_records, skipped, write_records
+from factory_core.projects import (
+    listed_repos, main_checkout, project_name, project_roadmap, repo_groups,
+)
+from factory_core.reads import AskReadLimits, _deadline_seconds_from_env, bd_json
+
+
+# How long a whole run's Beads reads may run together, in seconds, where the environment names none.
+RUN_TIMEOUT_SECONDS = 300
+
+# What this program keeps for each project, keyed by its main checkout, then by Bead id: bd's
+# deferral moment the count is for ("until"), how many Notices were left for the follow-up
+# ("notices"), the last morning one was left or the news line written ("last"), and whether
+# that news line was written ("news").
+STATE = os.path.join(FACTORY_ROOT, "follow-ups.json")
+
+
+def record_for(held, main, bead):
+    """One follow-up's kept record in `held` for the deferral moment `bead` names, made fresh where
+    none stands, where it cannot be read, or where it counted for a different moment -- a
+    follow-up put off again starts afresh on its new day. The moment is bd's own, not the local
+    day worked out from it, so the Mac changing time zone is not a new deferral."""
+    by_bead = held.setdefault(os.path.realpath(main), {})
+    if not isinstance(by_bead, dict):
+        by_bead = held[os.path.realpath(main)] = {}
+    moment = deferred_moment(bead)
+    until = moment.isoformat() if moment else None
+    record = by_bead.get(bead["id"])
+    if not isinstance(record, dict) or record.get("until") != until:
+        record = by_bead[bead["id"]] = {"until": until, "notices": 0, "last": None, "news": False}
+    if not isinstance(record.get("notices"), int) or isinstance(record.get("notices"), bool) or record["notices"] < 0:
+        record["notices"] = 0
+    if not isinstance(record.get("last"), str):
+        record["last"] = None
+    record["news"] = bool(record.get("news"))
+    return record
+
+
+def one_project(main, day, held, pending, limits):
+    """Queues a Notice for each of one active project's follow-ups that is due and still owed
+    one, or writes the one news line for a follow-up whose three mornings are spent. A paused
+    or retired project is left alone without a word, and a project that could not be read is
+    named as skipped."""
+    project = project_name(main)
+    if not os.path.isdir(main):
+        skipped("follow-ups", project, "its folder cannot be read")
+        return
+    entry = project_roadmap(main, limits=limits)
+    if entry.get("state") == "unreadable":
+        skipped("follow-ups", project, entry.get("note") or "its Beads could not be read")
+        return
+    if entry.get("state") == "no-root":
+        skipped("follow-ups", project, "it has no root Bead to hold a follow-up")
+        return
+    if entry.get("state") != "active":
+        # Paused: its follow-ups wait; one that falls due while paused begins its three
+        # mornings when it goes on, and mornings already counted stay counted (see the top).
+        # Retired: the project is over, so nothing is brought up there either.
+        return
+    root_id = str(entry["bead"])
+    listed = bd_json("-C", main, "list", "--all", "--label", FOLLOW_UP_LABEL, "--json", "--limit", "0", limits=limits)
+    if not isinstance(listed, list) or not all(
+        isinstance(bead, dict) and isinstance(bead.get("id"), str) and bead.get("id") for bead in listed
+    ):
+        skipped("follow-ups", project, "bd could not read its follow-ups")
+        return
+    pane, pane_known = None, False
+    for bead in listed:
+        if bead.get("parent") != root_id:
+            continue
+        due = deferred_on(bead)
+        if due is None or due > day:
+            continue
+        if bead.get("status") == "closed" or bead.get("status") == "in_progress" or bead.get("assignee"):
+            continue
+        record = record_for(held, main, bead)
+        if record["news"] or record["last"] == day.isoformat():
+            continue
+        title = " ".join(str(bead.get("title") or bead["id"]).split())
+        if record["notices"] >= 3:
+            text = f"Follow-up {bead['id']} ({title}) still stands undone"
+            if not news.happened(news.FOLLOW_UP, project, text):
+                print(
+                    f"follow-ups: {project} follow-up {bead['id']} still stands undone, but the news line could not be kept, so it may be written again",
+                    file=sys.stderr,
+                )
+                continue
+            record["news"] = True
+            record["last"] = day.isoformat()
+            try:
+                write_records(STATE, held)
+            except OSError as failure:
+                print(
+                    f"follow-ups: {project} follow-up {bead['id']} still stands undone and the news line was written, but that could not be kept ({failure}), so the line may be written again",
+                    file=sys.stderr,
+                )
+                continue
+            print(f"follow-ups: {project} follow-up {bead['id']} still stands undone")
+            continue
+        if not pane_known:
+            pane, pane_known = project_manager_pane(main), True
+        line = (
+            f"Follow-up due: {bead['id']} ({title}), put off until {due.isoformat()}. "
+            f"Do what the Bead says: read it with bd show {bead['id']}. What you owe stands at the top of bin/follow-ups."
+        )
+        pending.append((project, bead["id"], line, pane, record))
+
+
+def leave_notice(project, bead_id, line, pane, record, held, day):
+    """Leaves one queued Notice, counting it only where the line stands in its Manager's file
+    (a line tell-pm wrote before herdr was too slow to answer counts, as the question line in
+    bin/daily-promotion does, so it is not left twice). A line that could not be left at all is
+    not counted, so the next morning tries again."""
+    left, trouble = tell_manager(pane, line)
+    if not left and "did not answer within" not in trouble:
+        print(
+            f"follow-ups: follow-up {bead_id} in {project} is due, but its Manager's Notice could not be left ({trouble})",
+            file=sys.stderr,
+        )
+        return
+    record["notices"] += 1
+    record["last"] = day.isoformat()
+    try:
+        write_records(STATE, held)
+    except OSError as failure:
+        print(
+            f"follow-ups: follow-up {bead_id} in {project} was brought up, but how many Notices it has had could not be kept ({failure}), so a Notice may be left again",
+            file=sys.stderr,
+        )
+        return
+    if not left:
+        print(
+            f"follow-ups: follow-up {bead_id} in {project} is due, but whether its Manager's Notice was left could not be confirmed ({trouble})",
+            file=sys.stderr,
+        )
+    elif trouble:
+        print(trouble, file=sys.stderr)
+    print(f"follow-ups: brought up {project} follow-up {bead_id}")
+
+
+def main(argv):
+    if argv:
+        sys.exit("usage: follow-ups")
+    day = today()
+    held = kept_records(STATE)
+    # Every project's follow-ups are read and their Notices queued before any is left, so a
+    # Manager slow to open holds up no other project's follow-up.
+    pending = []
+    limits = AskReadLimits(
+        _deadline_seconds_from_env("FACTORY_FOLLOWUPS_TIMEOUT_SECONDS", RUN_TIMEOUT_SECONDS),
+        bd_limit_seconds(),
+    )
+    for reader, _group in repo_groups(listed_repos(), limits=limits):
+        checkout = main_checkout(reader)
+        limits.begin_project()
+        try:
+            one_project(checkout, day, held, pending, limits)
+        except (Exception, SystemExit) as failure:
+            skipped("follow-ups", project_name(checkout), str(failure) or type(failure).__name__)
+    for project, bead_id, line, pane, record in pending:
+        try:
+            leave_notice(project, bead_id, line, pane, record, held, day)
+        except (Exception, SystemExit) as failure:
+            skipped("follow-ups", project, f"follow-up {bead_id}'s Notice could not be left: {failure or type(failure).__name__}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

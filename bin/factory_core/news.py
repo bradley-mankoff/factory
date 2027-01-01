@@ -3,7 +3,7 @@
 Every event worth telling goes into one feed, ~/.local/share/factory/news.jsonl: a question now
 waiting on the person, an answer the person gave, a project stuck on something outside itself, work that reached main, finished worktrees removed, a
 request one Project Manager sent another, a file mailed to the person, a message the person sent
-the GM through his assistant and the GM's reply to it, and a project with nothing left to do. Nothing here wakes an agent or writes into a pane. Each reader keeps its own bookmark, so the person's
+the GM through his assistant and the GM's reply to it, a project with nothing left to do, and a follow-up that still stands undone after its three mornings. Nothing here wakes an agent or writes into a pane. Each reader keeps its own bookmark, so the person's
 catch-up and an always-on agent each see every event once, whatever the other has read.
 
     factory news                    what happened since the person was last caught up
@@ -23,7 +23,7 @@ import sys
 from factory_core.place import FACTORY_ROOT, verb_usage
 
 FEED = os.path.join(FACTORY_ROOT, "news.jsonl")
-QUESTION, ANSWERED, STUCK, LANDED, REQUEST, OUT_OF_WORK, MAILED, ASSISTANT_MESSAGE, ASSISTANT_REPLY, REMOVED = "question", "answered", "stuck", "landed", "request", "out-of-work", "mailed", "assistant-message", "assistant-reply", "removed"
+QUESTION, ANSWERED, STUCK, LANDED, REQUEST, OUT_OF_WORK, MAILED, ASSISTANT_MESSAGE, ASSISTANT_REPLY, REMOVED, FOLLOW_UP = "question", "answered", "stuck", "landed", "request", "out-of-work", "mailed", "assistant-message", "assistant-reply", "removed", "follow-up"
 KEPT_FOR = datetime.timedelta(days=60)
 TRIM_ABOVE_BYTES = 4 * 1024 * 1024
 
