@@ -77,9 +77,13 @@ PIS = ("managers", "runs", "person")
 # every Claude call falls to the next model. It lists Opus 5.6 and Sonnet 5.6, which the
 # build set's pi does not. It gives a bash call that names no timeout 1800 seconds, not
 # Claude Code's 120 (fac-as77.100.2), and it keeps Claude's prompt cache when a section of
-# the prompt changes mid-conversation, so the conversation is not paid for again. Drop the
-# fork once upstream has these (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9).
-CLAUDE_BRIDGE = "git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.3"
+# the prompt changes mid-conversation, so the conversation is not paid for again. A failed
+# command's output over 10,000 characters reaches Claude whole up to 50,000 characters,
+# instead of Claude Code showing only its first and last 5,000 and the agent working from
+# a part it did not choose. It also records how much of a reply's cache was written for
+# one hour apart from the rest. Drop the fork once upstream has these
+# (elidickinson/pi-claude-bridge#308; recheck Bead fac-mre8.9).
+CLAUDE_BRIDGE = "git:github.com/bradley-mankoff/pi-claude-bridge@v0.13.4-factory.5"
 # The Gemini bridge a Manager Chain's antigravity/ entries need (fac-as77.98):
 # @estebanforge/pi-antigravity-bridge, which reaches the person's Google AI plan through
 # Google's own agy program. It ships for the Managers alone, because inside a Run
