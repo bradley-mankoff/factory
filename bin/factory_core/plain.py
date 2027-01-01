@@ -103,9 +103,14 @@ the same `--worker` as a question, so the study sees closing
 replies too; on `off` nothing is sent and `text` is null. An empty reply or a wrong
 argument ends at 2 with nothing printed, and the drawing then leaves the reply as it
 stands. With `--kept` it answers from kept versions only and never calls the rewriter, for
-a pane drawing its old replies again: on `on` a reply with no kept version — whole, as a
-kept reply, or passage by passage — comes back as the original with an empty reason, and
-on `record` and `off` with `text` null.
+a pane drawing its old replies again: on `on`, a reply wholly in a kept version — whole,
+as a kept reply, or made only of kept passages — comes back in that version with an empty
+reason, and a reply with nothing in a kept version comes back as the original with an empty
+reason, also where a kept reply file says its rewrite failed; where only a part is in a kept
+version, the rest stands as written and `reason` says why — the plain sentence for the
+ending in this reply's kept file where that file's rewrite failed, and otherwise one
+sentence saying the rest was not put into plain words. On `record` and `off`, its `text`
+is null.
 
 The rewriter is found first on PATH, then in a package folder a pi folder's `settings.json`
 names by a local path (relative to that folder, as pi records it), then in the installed
@@ -1227,10 +1232,17 @@ def _plain_reason(ending):
     """The reason a closing reply shows its reader for one ending, in plain words.
 
     `_call_rewriter` gives only the endings `_REPLY_REASONS` lists (its caller here takes
-    `reworded` itself, with an empty reason), so the lookup itself is the whole list a
-    test can enumerate.
+    `reworded` itself, with an empty reason), so the lookup itself is the whole list of
+    ending reasons a test can enumerate.
     """
     return _REPLY_REASONS[ending]
+
+
+# The one reason no ending gives, for a `--kept` reply holding a kept passage beside words
+# no kept file of this reply failed on: the rest was never sent on that drawing, so
+# no ending names why it stands as written. It stands after the pane's "Partly reworded: "
+# line like the endings' sentences above.
+_KEPT_MIX_REASON = "The rest of this reply was not put into plain words."
 
 
 # What blank lines part a reply at: a run of one or more blank lines standing between
@@ -1432,7 +1444,9 @@ def _reply_answer(reply, pane, running_mode, kept_only, folder, prune_after=True
     """One closing reply answered: the text to draw, its plain reason, and whether it was kept.
 
     Answers `(text, reason, kept, reply_deadline, left_running)`: `reason` is one plain
-    sentence from `_plain_reason` (the detailed wording stays in the kept file),
+    sentence from `_plain_reason` — or, under `kept_only` where a kept passage stands
+    beside a rest no kept file of this reply failed on, `_KEPT_MIX_REASON` (the detailed
+    wording stays in the kept file),
     `reply_deadline` bounds the whole call, and `left_running` holds a rewriter cut off
     at that deadline, left standing for the caller to end after it has printed its
     answer (reads.end_process_group), empty where nothing was cut off. A reply already
@@ -1441,8 +1455,11 @@ def _reply_answer(reply, pane, running_mode, kept_only, folder, prune_after=True
     reply, its version and the model that read it are kept in one file named by the
     reply's hash, however the call ended, as a question's file is — a keeping that fails
     is warned on standard error and the finished reply is still answered. With
-    `kept_only` nothing is called and nothing kept: the rest stands as written and the
-    reason is empty. Old files are cleared after a keeping, as after a question's,
+    `kept_only` nothing is called and nothing kept: the rest stands as written, and the
+    reason follows what stands in a kept version — empty where the reply is wholly in
+    one or nothing is (also where a kept reply file says its rewrite failed), the plain
+    sentence for that file's ending where a part is in one and it failed, and otherwise
+    `_KEPT_MIX_REASON`. Old files are cleared after a keeping, as after a question's,
     inside this call unless `prune_after` hands that to a foreground caller, which
     prints its answer first and clears after, inside the same deadline.
 
@@ -1500,7 +1517,21 @@ def _reply_answer(reply, pane, running_mode, kept_only, folder, prune_after=True
                 # and with no export his answers are unread, so every quote is kept.
                 parents = {}
     pieces, parts = _reply_pieces(segments, _reused_blocks(segments, agent, reply_deadline, parents, records))
-    if kept_only or not parts:
+    if kept_only:
+        drawn = _assembled(pieces, parts)
+        # The reason follows what stands in his version: empty where the reply is wholly
+        # in one (no part is left to send) and where nothing is (a kept reply file saying
+        # its rewrite failed gives it no reason there, the text being the original whole).
+        # Where a kept passage stands beside the rest as written, it is that file's ending
+        # sentence — the one its first drawing gave — or, where no kept file of this reply
+        # failed on the rest, the sentence saying so.
+        if not parts or not any(piece[0] == "kept" for piece in pieces):
+            return drawn, "", False, reply_deadline, []
+        ending = whole.get("ending") if whole and whole.get("kind") == "reply" and whole.get("pane") == pane else None
+        if isinstance(ending, str) and ending in _REPLY_REASONS:
+            return drawn, _plain_reason(ending), False, reply_deadline, []
+        return drawn, _KEPT_MIX_REASON, False, reply_deadline, []
+    if not parts:
         return _assembled(pieces, parts), "", False, reply_deadline, []
     # His answers come from that same export, and only where a part holds a quoted
     # passage to judge: a reply with no quote in its rest pays nothing for them.
@@ -1580,8 +1611,8 @@ def _reply_command(argv):
     current = mode()
     if kept:
         if current == "on":
-            drawn, _reason, _kept_file, _reply_deadline, _left = _reply_answer(text, pane, "on", True, os.getcwd())
-            print(json.dumps({"setting": "on", "text": drawn, "reason": ""}))
+            drawn, reason, _kept_file, _reply_deadline, _left = _reply_answer(text, pane, "on", True, os.getcwd())
+            print(json.dumps({"setting": "on", "text": drawn, "reason": reason}))
         else:
             print(json.dumps({"setting": current, "text": None, "reason": ""}))
         return

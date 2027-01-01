@@ -1284,6 +1284,20 @@ const replyKept = (mac: Home): { pane?: string; ending?: string; reason?: string
 	return found ? promised(readFileSync(found.path, "utf8")) : undefined;
 };
 
+/** Every file in the plain folder, its path and contents, so a call can be judged by whether it wrote any. */
+const keptSnapshot = (mac: Home): Array<{ path: string; contents: string }> => {
+	const folder = join(mac.factory, "plain");
+
+	if (!existsSync(folder)) {
+		return [];
+	}
+
+	return readdirSync(folder)
+		.filter((name) => name.endsWith(".json"))
+		.sort()
+		.map((name) => ({ path: join(folder, name), contents: readFileSync(join(folder, name), "utf8") }));
+};
+
 /** Waits until a closing reply's kept file stands with the ending named. */
 const untilReplyKept = async (mac: Home, ending: string): Promise<NonNullable<ReturnType<typeof replyKept>>> => {
 	for (let waited = 0; waited < 15_000; waited += 50) {
@@ -1476,7 +1490,7 @@ void test("on on, absent, slow, refusing and empty each give the original with i
 	}
 });
 
-void test("every reason a closing reply gives reads well after both pane lines, and none says the text is shown as written", () => {
+void test("every reason a closing reply gives reads well after both pane lines, and none says the text is shown as written", async () => {
 	const cases = [
 		{ ending: "absent", setup: (_mac: Home, _folder: string) => {}, env: undefined, reason: "The plain-words tool could not be found or started on this Mac." },
 		{ ending: "slow", setup: (mac: Home) => { installRewriter(mac); mac.stand("plain-hang", ""); }, env: { FACTORY_PLAIN_TIMEOUT_SECONDS: "1" }, reason: "The plain-words tool took too long to answer." },
@@ -1502,6 +1516,30 @@ void test("every reason a closing reply gives reads well after both pane lines, 
 			assert.doesNotMatch(line, /shown as written/, `${one.ending}: neither pane line says the text is shown as written`);
 			assert.match(line, /^(Not|Partly) reworded: [A-Z][^.!?]*\.$/, `${one.ending}: the line reads as one plain sentence after its prefix`);
 		}
+	}
+
+	// The one reason no ending gives: a --kept reply holding a kept question beside other
+	// words, with no kept file of its own, whose rest was never sent on that drawing.
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.manager("em-app-app-epic", { role: "em", folder, epic: "app-epic" });
+	mac.profile("PLAIN_WORDS=record\n");
+	const asked = mac.run("factory", ["ask", "app-1", "decision", "Should we ship the new page?"], { cwd: folder });
+	assert.equal(asked.status, 0, asked.stderr);
+	await keptFor(mac, folder, "app-1");
+	mac.profile("PLAIN_WORDS=on\n");
+	const sent = received(mac).length;
+	const shown = replyThrough(mac, folder, "Here is the choice.\n\nShould we ship the new page?\n\nTell me yes or no.", "em-app-app-epic", ["--kept"]);
+	assert.equal(shown.status, 0, shown.stderr);
+	const answered = promised<{ setting: string; text: string | null; reason: string }>(shown.stdout);
+	assert.equal(answered.text, "Here is the choice.\n\nPlain words: Should we ship the new page?\n\nTell me yes or no.", "kept mix: the kept question stands in its version and the rest as written");
+	assert.equal(answered.reason, "The rest of this reply was not put into plain words.", "kept mix: the reason is its own one plain sentence");
+	assert.equal(received(mac).length, sent, "kept mix: --kept never called the rewriter");
+
+	for (const line of [`Not reworded: ${answered.reason}`, `Partly reworded: ${answered.reason}`]) {
+		assert.doesNotMatch(line, /shown as written/, "kept mix: neither pane line says the text is shown as written");
+		assert.match(line, /^(Not|Partly) reworded: [A-Z][^.!?]*\.$/, "kept mix: the line reads as one plain sentence after its prefix");
 	}
 });
 
@@ -1592,6 +1630,103 @@ void test("--kept answers from kept versions only, never calls the rewriter, and
 	mac.profile("PLAIN_WORDS=off\n");
 	assert.deepEqual(promised(replyThrough(mac, folder, reply, "em-app-app-epic", ["--kept"]).stdout), { setting: "off", text: null, reason: "" });
 	assert.equal(received(mac).length, 2, "still nothing was sent");
+});
+
+void test("with --kept, a partly reworded reply whose rewrite failed gives the same text and reason as its first drawing, and sends and writes nothing", async () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.manager("em-app-app-epic", { role: "em", folder, epic: "app-epic" });
+	mac.profile("PLAIN_WORDS=record\n");
+	const asked = mac.run("factory", ["ask", "app-1", "decision", "Should we ship the new page?"], { cwd: folder });
+	assert.equal(asked.status, 0, asked.stderr);
+	await keptFor(mac, folder, "app-1");
+
+	mac.profile("PLAIN_WORDS=on\n");
+	mac.stand("plain-refuse", "");
+	const reply = "Here is the choice.\n\nShould we ship the new page?\n\nTell me yes or no.";
+	const first = replyThrough(mac, folder, reply, "em-app-app-epic");
+	assert.equal(first.status, 0, first.stderr);
+	const drawn = promised<{ setting: string; text: string | null; reason: string }>(first.stdout);
+	assert.equal(drawn.text, "Here is the choice.\n\nPlain words: Should we ship the new page?\n\nTell me yes or no.", "the first drawing stands the kept question in its version beside the rest as written");
+	assert.equal(drawn.reason, "The plain-words tool would not reword this.", "the first drawing gives the refusing ending's sentence");
+	assert.equal(replyKept(mac)?.ending, "refused", "the reply's kept file says its rewrite failed");
+
+	const sent = received(mac).length;
+	const files = keptSnapshot(mac);
+	const again = replyThrough(mac, folder, reply, "em-app-app-epic", ["--kept"]);
+	assert.equal(again.status, 0, again.stderr);
+	assert.deepEqual(promised(again.stdout), drawn, "--kept gives the same text and the same reason as the first drawing");
+	assert.equal(received(mac).length, sent, "--kept never started the rewriter");
+	assert.deepEqual(keptSnapshot(mac), files, "--kept wrote no file");
+});
+
+void test("with --kept, a partly reworded reply with no kept file of its own says the rest was not put into plain words, and sends and writes nothing", async () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.manager("em-app-app-epic", { role: "em", folder, epic: "app-epic" });
+	mac.profile("PLAIN_WORDS=record\n");
+	const asked = mac.run("factory", ["ask", "app-1", "decision", "Should we ship the new page?"], { cwd: folder });
+	assert.equal(asked.status, 0, asked.stderr);
+	await keptFor(mac, folder, "app-1");
+
+	mac.profile("PLAIN_WORDS=on\n");
+	const reply = "Here is the choice.\n\nShould we ship the new page?\n\nTell me yes or no.";
+	assert.equal(replyKept(mac), undefined, "no kept file stands for this reply: it was never drawn whole");
+	const sent = received(mac).length;
+	const files = keptSnapshot(mac);
+	const shown = replyThrough(mac, folder, reply, "em-app-app-epic", ["--kept"]);
+	assert.equal(shown.status, 0, shown.stderr);
+	assert.deepEqual(promised(shown.stdout), {
+		setting: "on",
+		text: "Here is the choice.\n\nPlain words: Should we ship the new page?\n\nTell me yes or no.",
+		reason: "The rest of this reply was not put into plain words.",
+	}, "the mix reads well after Partly reworded: and says the rest was not put into plain words");
+	assert.equal(received(mac).length, sent, "--kept never started the rewriter");
+	assert.deepEqual(keptSnapshot(mac), files, "--kept wrote no file");
+});
+
+void test("with --kept, a reply made only of a kept question gives its kept version with an empty reason, and sends and writes nothing", async () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.manager("em-app-app-epic", { role: "em", folder, epic: "app-epic" });
+	mac.profile("PLAIN_WORDS=record\n");
+	const asked = mac.run("factory", ["ask", "app-1", "decision", "Should we ship the new page?"], { cwd: folder });
+	assert.equal(asked.status, 0, asked.stderr);
+	await keptFor(mac, folder, "app-1");
+
+	mac.profile("PLAIN_WORDS=on\n");
+	const sent = received(mac).length;
+	const files = keptSnapshot(mac);
+	const shown = replyThrough(mac, folder, "Should we ship the new page?", "em-app-app-epic", ["--kept"]);
+	assert.equal(shown.status, 0, shown.stderr);
+	assert.deepEqual(promised(shown.stdout), { setting: "on", text: "Plain words: Should we ship the new page?", reason: "" }, "wholly in his version: the kept version and an empty reason");
+	assert.equal(received(mac).length, sent, "--kept never started the rewriter");
+	assert.deepEqual(keptSnapshot(mac), files, "--kept wrote no file");
+});
+
+void test("with --kept, a reply with nothing in his version gives an empty reason even where its kept file says its rewrite failed, and sends and writes nothing", () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.manager("em-app-app-epic", { role: "em", folder, epic: "app-epic" });
+	mac.profile("PLAIN_WORDS=on\n");
+	mac.stand("plain-refuse", "");
+	const reply = "A closing reply in insider words.";
+	const first = replyThrough(mac, folder, reply, "em-app-app-epic");
+	assert.equal(first.status, 0, first.stderr);
+	assert.equal(promised<{ text: string; reason: string }>(first.stdout).reason, "The plain-words tool would not reword this.", "the first drawing gives the refusing ending's sentence");
+	assert.equal(replyKept(mac)?.ending, "refused", "the reply's kept file says its rewrite failed");
+
+	const sent = received(mac).length;
+	const files = keptSnapshot(mac);
+	const shown = replyThrough(mac, folder, reply, "em-app-app-epic", ["--kept"]);
+	assert.equal(shown.status, 0, shown.stderr);
+	assert.deepEqual(promised(shown.stdout), { setting: "on", text: reply, reason: "" }, "nothing in his version: the original and an empty reason, the failed kept file notwithstanding");
+	assert.equal(received(mac).length, sent, "--kept never started the rewriter");
+	assert.deepEqual(keptSnapshot(mac), files, "--kept wrote no file");
 });
 
 void test("without a pane name a closing reply is reworded with no background, as one of his own sessions", () => {
