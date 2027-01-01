@@ -298,6 +298,12 @@ SETTINGS = [
         choices=["on", "record", "off"],
     ),
     _entry(
+        "PLAIN_WORDS", "Whether questions are reworded in plain words",
+        "Whether a second model rewords each question put to you in plain words, through the plain-voice-reword program: on rewords it and keeps the result to show, record rewords it in the background and keeps the result while every screen shows the question as written, and off sends nothing. It is off until you turn it on. While it is on or on record, the question, a little of its background and any words of yours it quotes go to the model this Mac names for plain words in that package's own setting — each Mac names its own — and what is kept stands on this Mac for 60 days.",
+        "choice", "off", "Runs and checks", "at once",
+        choices=["on", "record", "off"],
+    ),
+    _entry(
         "GM_PEER", "The other Mac",
         "The other Mac, for the two-computer GM link: its ssh host, or user@host over the ssh access this Mac already has. Each Mac's GM can then leave a line as a Notice for the other Mac's GM with `factory gm-send`; `factory live` reads the same setting to ask that Mac's version record over ssh. A release cut when the Factory's develop moves onto main is sent to that Mac too, into the folder its install names as its source, and that Mac is told to update.",
         "address", "", "Phone and peer", "at once",
@@ -1186,6 +1192,15 @@ def _listed_from(resolved):
                 and value_in_saved_form(setting["key"], value) != value_in_saved_form(setting["key"], applied[setting["key"]])
             ),
         }
+        if setting["key"] == "PLAIN_WORDS" and value in ("on", "record"):
+            # The one place that says the rewriter's package is missing while the setting
+            # asks for it, beside the setting wherever the list is shown. Loaded where it
+            # is used, because plain.py reads this module for the setting's value.
+            from factory_core import plain as plain_module
+
+            if plain_module.rewriter_command() is None:
+                missing = "the plain-words rewriter plain-voice-reword is not installed on this Mac, so PLAIN_WORDS sends nothing until its package is installed"
+                shown["warning"] = f"{warning}; {missing}" if warning else missing
         if setting["key"] == "ADDONS":
             shown.update(addons_module.shown_addons(value, person_dir))
         listed.append(shown)
@@ -1201,7 +1216,8 @@ def list_settings():
     listed order. `not_applied` stands where a setting that counts only after Apply
     holds a value the last successful install did not run with, and nowhere else.
     The ADDONS entry also carries what `shown_addons` in
-    factory_core/addons.py returns."""
+    factory_core/addons.py returns. The PLAIN_WORDS entry warns beside its value, while
+    the setting is on or on record, where the rewriter's package is not installed."""
     return _listed_from(_read_settings())
 
 
@@ -2263,7 +2279,7 @@ def replace_old_keys(profile, old_keys, key, value_from):
 _SET_IN_A_NEW_PROFILE = {
     "PM_MODEL", "EM_MODEL", "EO_MODEL", "GM_MODEL", "BOARD_PORT", "CHAINS", "CLAUDE", "PROJECTS_DIR", "PARTS",
     "ADDONS", "PHONE", "LANDING", "FULL_CHECKS", "MAX_RUNS", "MAX_PROJECTS", "PRIORITY_FLOOR",
-    "WATCHDOG", "TIDYING", "GM_PEER", "SPEC_REVIEW", "PROTECTED_TARGETS", "ARCHON_HOME", "LIBRARY",
+    "WATCHDOG", "TIDYING", "PLAIN_WORDS", "GM_PEER", "SPEC_REVIEW", "PROTECTED_TARGETS", "ARCHON_HOME", "LIBRARY",
 }
 
 

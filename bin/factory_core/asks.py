@@ -91,7 +91,10 @@ parts as `round` and the change as `change`, beside the readable `question`.
 Once the Ask is written, `factory ask` prints one line saying the question is to be shown
 in full in the pane, once: not again where it already stands there. The status page keeps
 the question from then on, so no later message need print it again. The question also goes
-into the news (factory_core/news.py), which wakes nobody. The Ask's comment also records the pane that asked it, from the caller's
+into the news (factory_core/news.py), which wakes nobody, and to the plain-words rewriter
+(factory_core/plain.py) under the PLAIN_WORDS setting: on record in the background, on on in
+this call, and on off nowhere — what he sees stays as written either way here. The Ask's
+comment also records the pane that asked it, from the caller's
 `FACTORY_PM_AGENT` when the caller names one, so the answer can go back to that pane
 (fac-as77.1.1). A caller naming no pane records none, as every caller did before this was
 recorded, and such an Ask is read as the project's Project Manager's.
@@ -166,7 +169,7 @@ from factory_core.projects import (
 )
 from factory_core.epics import LANDING_USED, bead_record
 from factory_core.runs import going, run_details
-from factory_core import news
+from factory_core import news, plain
 from factory_core.managers import checkout_for_label, project_of_folder
 
 
@@ -489,6 +492,10 @@ def ask(argv, asked=None, pane=None):
             # history, and this Ask's answer must be asked for again (fac-as77.1.5).
             bd_write(bead, "label", "remove", bead, LANDING_USED)
     news.happened(news.QUESTION, record["project"], question_news_text(record["project"], bead, kind, question))
+    # The plain-words rewriter sees the question as written, once it is written: on record it
+    # runs in the background and this command does not wait for it, on on it runs here, and on
+    # off nothing is started (factory_core/plain.py).
+    plain.question_recorded(bead, kind, question, round_parts, record["repo"])
     delivery = "show the question in full in the pane, once: not again where it already stands there."
     if kind == GATE:
         # A gate waits in Archon's queue, so its record carries no label: a label would make
@@ -498,13 +505,13 @@ def ask(argv, asked=None, pane=None):
         print(f"factory: {bead} is now an Ask waiting on the Human: {kind}; {delivery}")
 
 
-def parse_ask(text):
-    """An Ask's fields from its comment, or None when the comment is not an Ask's.
+def _ask_fields(text):
+    """An Ask comment's fields as written, kind included, or None when it opens with no kind.
 
     Everything from the `Question:` line on is the question and is never read as a
     field, so a question holding lines that start with a field's prefix is read
-    back whole and the Ask's own fields stand as they were written. A round's
-    `Parts:` line is read here into `round`, so no caller parses it again.
+    back whole and the Ask's own fields stand as they were written. Which fields a
+    comment must carry is each reader's own check below.
     """
     lines = text.split("\n")
     if not lines[0].startswith("Ask: "):
@@ -518,16 +525,43 @@ def parse_ask(text):
             if line.startswith(prefix):
                 fields[field] = line[len(prefix) :]
                 break
+    fields["kind"] = lines[0][len("Ask: ") :].strip()
+    return fields
+
+
+def parse_ask(text):
+    """An Ask's fields from its comment, or None when the comment is not an Ask's.
+
+    A round's `Parts:` line is read here into `round`, so no caller parses it again.
+    """
+    fields = _ask_fields(text)
     # The asking pane, a round's parts and a landing's change may each be missing: the
     # pane is recorded only when the caller named one — an Ask made before panes were
     # recorded has none, and reads as the project's Project Manager's instead — and the
     # parts and the change ride only on the Asks that carry them.
-    if not all(field in fields for field in REQUIRED_FIELDS):
+    if fields is None or not all(field in fields for field in REQUIRED_FIELDS):
         return None
-    fields["kind"] = lines[0][len("Ask: ") :].strip()
     round_parts = round_from_json(fields.pop("parts", ""))
     if round_parts is not None:
         fields["round"] = round_parts
+    return fields
+
+
+def parse_gate_ask(text):
+    """A gate's recorded question from its comment, or None when the comment is no gate's.
+
+    A gate record (`factory ask <bead> gate ...`) carries no how-to-answer and no label —
+    Archon's queue holds the gate — so `parse_ask` finds no Ask there. Its fields are the
+    asked minute, the asking pane where one was named and the question, read back whole
+    from the `Question:` line as every Ask is.
+    """
+    fields = _ask_fields(text)
+    if fields is None or fields["kind"] != GATE:
+        return None
+    if "how_to_answer" in fields or not all(field in fields for field in ("asked", "question")):
+        return None
+    fields.pop("parts", None)
+    fields.pop("change", None)
     return fields
 
 
@@ -1208,21 +1242,34 @@ def comment_text(comment):
     return text if isinstance(text, str) else ""
 
 
-def latest_ask_in(comments):
+def latest_ask_in(comments, include_gates=False):
     """The latest Ask among a Bead's comments as (fields, place), or (None, None) when none is one.
     Its comment's id is the Ask's own, among the fields as `id`.
 
     The latest Ask's comment holds the Ask, as it holds the asking pane: an answer's
-    comment is not one, so the scan runs backwards to the last Ask-shaped comment.
+    comment is not one, so the scan runs backwards to the last Ask-shaped comment. With
+    `include_gates`, a gate's question counts as the latest question too, so a caller handed
+    a Bead with a question before its build and a demo after it finds the demo; this is the
+    one reader for a Bead's latest question whoever asked it.
     """
     for index in range(len(comments) - 1, -1, -1):
-        fields = parse_ask(comment_text(comments[index]))
+        text = comment_text(comments[index])
+        fields = parse_ask(text) or (parse_gate_ask(text) if include_gates else None)
         if fields:
             return {**fields, "id": comments[index].get("id")}, index
     return None, None
 
 
-def latest_ask_occurrence(repo, bead, hard_deadline=None):
+def bead_comments(repo, bead, hard_deadline=None):
+    """A Bead's comments as bd gives them under the deadline, or None where bd could not
+    answer within it. `latest_ask_occurrence` takes its comments from here, and a caller
+    that must look past the latest question (a gate's answer standing after it, say)
+    reads them here too and hands them to `latest_ask_in`."""
+    comments = bd_json("-C", repo, "comments", bead, "--json", hard_deadline=hard_deadline)
+    return comments if isinstance(comments, list) else None
+
+
+def latest_ask_occurrence(repo, bead, hard_deadline=None, include_gates=False):
     """The latest Ask on a Bead, read from bd: its fields, whether bd could read
     its comments, its place among the Bead's comments and how many comments the Bead holds.
 
@@ -1233,12 +1280,13 @@ def latest_ask_occurrence(repo, bead, hard_deadline=None):
     the minute the comment records cannot tell apart; and it records the Bead's
     comment count beside the key, so a later turn can tell an unchanged Ask from a
     changed Bead from the label list alone, without reading the comments again
-    (fac-as77.37.4).
+    (fac-as77.37.4). With `include_gates`, the latest question is read whether or not
+    a gate asked it, as `latest_ask_in` reads it.
     """
-    comments = bd_json("-C", repo, "comments", bead, "--json", hard_deadline=hard_deadline)
-    if not isinstance(comments, list):
+    comments = bead_comments(repo, bead, hard_deadline=hard_deadline)
+    if comments is None:
         return None, False, None, None
-    fields, index = latest_ask_in(comments)
+    fields, index = latest_ask_in(comments, include_gates=include_gates)
     return fields, True, index, len(comments)
 
 

@@ -22,6 +22,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 from factory_core.place import verb_usage
 from factory_core.reads import bd_json, run_bd
@@ -72,19 +73,30 @@ class BeadRecordUnreadable(Exception):
     """
 
 
-def ancestor_records(repo, bead):
+def ancestor_records(repo, bead, hard_deadline=None):
     """A Bead's records from the Bead up its parent chain, itself first.
 
     The walk follows bd's `parent` links and stops at a Bead with no parent, at a Bead
     bd names none for, or where the chain cycles back on itself. A record bd could not
     answer for raises BeadRecordUnreadable naming that Bead, so a caller that must not
-    guess refuses where the walk breaks instead of passing the Bead over.
+    guess refuses where the walk breaks instead of passing the Bead over. Each record
+    already yielded stands; the raise comes after it.
+
+    Given `hard_deadline` (monotonic seconds, as the reads module hands one caller),
+    every read in the walk shares it: the seconds left to it are each read's limit, and
+    a walk the deadline passes between reads raises the same way for the next Bead, so
+    a busy bd cannot hold the walk past the caller's deadline.
     """
     current = str(bead)
     seen = set()
     while current and current not in seen:
         seen.add(current)
-        record, readable = read_bead_record(repo, current)
+        timeout = None
+        if hard_deadline is not None:
+            timeout = hard_deadline - time.monotonic()
+            if timeout <= 0:
+                raise BeadRecordUnreadable(f"bd could not read {current}")
+        record, readable = read_bead_record(repo, current, timeout=timeout)
         if not readable:
             raise BeadRecordUnreadable(f"bd could not read {current}")
         if record is None:
