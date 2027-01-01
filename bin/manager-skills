@@ -177,7 +177,7 @@ def package_skill_name(path):
     name = os.path.basename(path)
     if name == "SKILL.md":
         return os.path.basename(os.path.dirname(path))
-    return name[: -len(".md")] if name.endswith(".md") else name
+    return name[: -len(".md")]
 
 
 def skills_from_packages(agent_dir, cwd, only_names=None):
