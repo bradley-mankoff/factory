@@ -668,6 +668,25 @@ def change_project_limit(payload):
     return _change_limit(payload, "projects", "MAX_PROJECTS")
 
 
+def change_plain_words(payload):
+    """Turns plain words on or off with one tap on the status page's switch (PLAIN_WORDS).
+
+    The payload names the switch's next standing: `on` true for on, false for off. The
+    change goes through `_apply_setting`, the one save path, so it writes the same setting
+    `factory settings` writes and counts at the next message with no restart, and a value
+    the list refuses changes nothing. `record` is never written here: the switch turns the
+    layer the person reads on and off, and recording unseen is the trial's standing, set
+    by whoever sets it in the settings. Returns (status, message) as answer_ask does.
+    """
+    if not isinstance(payload, dict) or not isinstance(payload.get("on"), bool):
+        return 400, "the plain words change must say whether plain words are on"
+    status, message, result = _apply_setting("PLAIN_WORDS", "on" if payload["on"] else "off", False, False)
+    if result is None:
+        return status, message
+    _old, new, _moved = result
+    return 200, f"Plain words are now {new}"
+
+
 def apply_upkeep(payload):
     """Asks for one upkeep turn to apply the saved settings, from the Settings screen.
 

@@ -173,6 +173,8 @@ export type PageData = {
 	priority_floor?: number | null;
 	/** Mistyped settings, this Mac's and each project's, to warn about at the top of the main page. */
 	setting_warnings?: Array<SettingWarning>;
+	/** The plain words switch at the top: the PLAIN_WORDS setting standing (`on`, `record` or `off`) where the layer has ever been shown, and null where it has never been on and no switch stands. */
+	plain_words?: string | null;
 	/** The Run limit and the project limit (null for none), each with how many go now, null while Archon cannot be read. */
 	run_limit?: number;
 	runs_building?: number | null;

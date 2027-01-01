@@ -31,7 +31,7 @@ const meterItem = (name: string, fraction: number, color: string) => ({ name, fr
 const open = async (first: PageData, said: { status?: number; message: string } = { message: "done" }, address?: string) => {
 	let now = first;
 	const answer = () => ({ status: said.status ?? 200, message: said.message });
-	const screen: Screen = await openScreen("main", { "data.json": () => now, answer, "priority": answer, "floor": answer, "go": answer, "go-all": answer, "runs-limit": answer, "project-limit": answer }, address);
+	const screen: Screen = await openScreen("main", { "data.json": () => now, answer, "priority": answer, "floor": answer, "go": answer, "go-all": answer, "runs-limit": answer, "project-limit": answer, "plain-words": answer }, address);
 
 	const show = async (data: PageData): Promise<void> => {
 		now = data;
@@ -1388,6 +1388,46 @@ void test("a refused limit and a saved limit are each marked as their own kind, 
 	const savedMessage = withClass(savedLimits[1], "global-message")[0];
 	assert.deepEqual([savedMessage.textContent, savedMessage.className.split(" ").includes("small-message"), savedMessage.className.split(" ").includes("small-message-saved"), savedMessage.className.split(" ").includes("small-message-error")], ["saved", true, true, false], "a saved limit is marked as saved, in the project limit's own place");
 	assert.equal(withClass(savedLimits[0], "global-message")[0]?.textContent, "", "and not beside the Run limit");
+});
+
+void test("the plain words switch stands only where the facts give it, shows the setting standing, and one tap sends the other", async () => {
+	const hidden = await open(facts([project("alpha")]));
+	const hiddenTop = hidden.document.getElementById("global");
+	assert.ok(hiddenTop);
+	assert.equal(withClass(hiddenTop, "plain-words-switch").length, 0, "where plain words has never been on, no switch stands");
+
+	const screen = await open(facts([project("alpha")], { plain_words: "on" }));
+	const top = screen.document.getElementById("global");
+	assert.ok(top);
+	const row = withClass(top, "global-plain-words")[0];
+	assert.ok(row, "the switch stands in its own row at the top");
+	const words = withClass(top, "plain-words-switch")[0];
+	assert.ok(words);
+	assert.deepEqual([words.textContent, words.attributes.get("aria-pressed")], ["Plain words on", "true"], "the switch shows plain words on");
+	assert.ok(seen(top).indexOf("Plain words on") < seen(top).indexOf("Priority floor"), "the switch stands above the priority floor");
+
+	await tap(words);
+	assert.deepEqual(screen.sent.map((each) => [each.path, each.body]), [["plain-words", { on: false }]], "one tap sends off");
+
+	await screen.show(facts([project("alpha")], { plain_words: "off" }));
+	const backOff = withClass(top, "plain-words-switch")[0];
+	assert.ok(backOff === words, "the same switch stands after the tap, kept across the refresh");
+	assert.deepEqual([backOff.textContent, backOff.attributes.get("aria-pressed")], ["Plain words off", "false"], "the switch now shows plain words off");
+
+	await tap(backOff);
+	assert.deepEqual(screen.sent.map((each) => [each.path, each.body]), [["plain-words", { on: false }], ["plain-words", { on: true }]], "one tap on the standing off switch sends on again");
+});
+
+void test("a refused plain words change says why inside the switch's own row", async () => {
+	const refused = "the plain words change was refused";
+	const screen = await open(facts([project("alpha")], { plain_words: "on" }), { status: 409, message: refused });
+	const top = screen.document.getElementById("global");
+	assert.ok(top);
+	const row = withClass(top, "global-plain-words")[0];
+	assert.ok(row);
+	await tap(withClass(row, "plain-words-switch")[0]);
+	const message = withClass(row, "global-message")[0];
+	assert.deepEqual([message?.textContent, message?.className.split(" ").includes("small-message-error")], [refused, true], "the refusal stands beside the switch, marked as a refusal");
 });
 
 void test("a refused priority and a saved priority are each marked as their own kind, beside the priority", async () => {

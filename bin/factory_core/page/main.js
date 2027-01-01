@@ -595,6 +595,15 @@ async function sendProjectLimit(entry, projects) {
     'The project limit change could not be sent. Try again.', 'The project limit change was refused.');
 }
 
+// One tap on the plain words switch: the server writes the PLAIN_WORDS setting on or off
+// through the settings list, as `factory settings` does, and the page reloads its data so
+// the switch shows the setting standing. The next message follows it; no restart anywhere.
+// A refusal shows the server's own message beside the switch.
+async function sendPlainWords(entry, on) {
+  await postAction(sayBeside(entry), 'plain-words', { on },
+    'The plain words change could not be sent. Try again.', 'The plain words change was refused.');
+}
+
 // The information icon beside a project, which opens that project's Epics on
 // the Epics page: a tap rather than a hover, a phone having no hover. It
 // stands only where this Mac can serve the Epics page — the sidebar's Epics
@@ -1677,8 +1686,11 @@ function renderProviders(data, container) {
 // The global section at the top of the page (fac-ook.14): only this Mac's
 // priority floor control, the two limits beside it — how many Runs may build
 // at once and how many projects may be going at once, each with how many
-// there are now — and the one global go button. The button runs factory
-// wake, which sets going only as many projects as there are free places, from
+// there are now — the one global go button, and, only where the facts give
+// `plain_words` (the layer has ever been shown; on `off` and on `record` before
+// that the facts give none and no switch stands), the plain words switch above
+// the floor row. The button runs factory wake, which sets going only as
+// many projects as there are free places, from
 // those the priority floor does not hold back. No other setting stands here: the full Settings
 // page is reached elsewhere, and no project stands here, each project's own
 // go rides in its section's header. The controls and the button are kept
@@ -1687,9 +1699,10 @@ function renderProviders(data, container) {
 // is not dropped; a limit box being typed in is not written over by a poll
 // either, so half-typed numbers survive, while its now count beside it
 // follows the facts. Showing them sends nothing: only tapping the go calls
-// sendGoAll, only changing the floor calls sendFloor, and only changing a
+// sendGoAll, only changing the floor calls sendFloor, only changing a
 // limit box calls sendRunLimit or sendProjectLimit — an emptied project box
-// sends no limit. Under the floor row stands the GM's own line, of the same kind as a Manager
+// sends no limit — and only tapping the plain words switch calls sendPlainWords.
+// Under the floor row stands the GM's own line, of the same kind as a Manager
 // section's (fac-as77.144.3): GM, then what the GM runs on.
 let globalEntry = null;
 
@@ -1760,8 +1773,24 @@ function renderGlobal(data, container) {
     // No limit is said in the empty box and not after the count, where it would
     // push the count under its box on a phone.
     const projectsLimit = limitBoxes('Projects going at once', 'no limit', 'No new project is set going. Those going carry on.');
-    globalEntry = { floorRow, control, message, runsLimit, projectsLimit };
+    // The plain words switch, built once and kept like the other controls but standing
+    // in the section only where the facts give it (below): its own message span, so a
+    // refusal stands inside its row. The setting standing is kept on its entry, so a tap
+    // sends the other standing, on or off.
+    const plainRow = document.createElement('div');
+    plainRow.className = 'global-plain-words';
+    const plainButton = document.createElement('button');
+    plainButton.type = 'button';
+    plainButton.className = 'plain-words-switch';
+    const plainMessage = document.createElement('span');
+    plainMessage.className = 'global-message small-message';
+    plainRow.append(plainButton);
+    plainRow.append(plainMessage);
+    const plainEntry = { message: plainMessage, on: false };
+    globalEntry = { floorRow, control, message, runsLimit, projectsLimit, plainRow, plainButton, plainEntry };
     go.onclick = async () => { await sendGoAll(globalEntry); };
+
+    plainButton.onclick = async () => { await sendPlainWords(plainEntry, plainEntry.on !== true); };
 
     control.onclick = (event) => { if (event) { event.stopPropagation(); } };
 
@@ -1794,6 +1823,22 @@ function renderGlobal(data, container) {
   globalEntry.control.value =
     data.priority_floor === null || data.priority_floor === undefined ? '' : String(data.priority_floor);
 
+  // The plain words switch stands only where the facts give the setting — the layer has
+  // ever been shown — first in the section, above the floor row, and then also while the
+  // setting stands off, so it can be turned back on there. `record` after a showing
+  // stands as off: the switch writes only on and off, and a tap from record turns on.
+  // Where the facts give none, no switch stands, and the section is as it was.
+  const plainStands = data.plain_words === 'on' || data.plain_words === 'off' || data.plain_words === 'record';
+
+  if (plainStands) {
+    placeAt(container, globalEntry.plainRow, 0);
+    globalEntry.plainEntry.on = data.plain_words === 'on';
+    globalEntry.plainButton.textContent = globalEntry.plainEntry.on ? 'Plain words on' : 'Plain words off';
+    globalEntry.plainButton.setAttribute('aria-pressed', globalEntry.plainEntry.on ? 'true' : 'false');
+  } else if (globalEntry.plainRow.parentNode) {
+    globalEntry.plainRow.remove();
+  }
+
   // A limit box being typed in keeps its typed value through the poll; the
   // box beside it and both now counts follow the facts.
   if (document.activeElement !== globalEntry.runsLimit.box && data.run_limit !== null && data.run_limit !== undefined) {
@@ -1814,9 +1859,10 @@ function renderGlobal(data, container) {
   globalEntry.runsLimit.zero.textContent = data.run_limit === 0 ? globalEntry.runsLimit.zeroWords : '';
   globalEntry.projectsLimit.zero.textContent = data.project_limit === 0 ? globalEntry.projectsLimit.zeroWords : '';
   // The GM's own line, of the same kind as a Manager section's, stands here
-  // directly under the priority floor row, starting with GM: no GM running,
-  // or none answered yet, leaves no line (managerBlock).
-  managerBlock('global\0gm', container, data.gm || null, 1, 'GM ');
+  // directly under the priority floor row (with the plain words switch above the
+  // floor row, where it stands), starting with GM: no GM running, or none answered
+  // yet, leaves no line (managerBlock).
+  managerBlock('global\0gm', container, data.gm || null, plainStands ? 2 : 1, 'GM ');
 }
 
 // When something shown was taken, as the person reads it on his phone: HH:MM, with the

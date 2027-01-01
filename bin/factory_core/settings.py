@@ -2122,9 +2122,11 @@ def _change_with_door(key, canonical):
     both go through, so the door cannot be opened or closed by changing its
     setting in one place and silently not in the other. Returns `_change`'s
     (old, new, moved) beside the door lines to print, none for any other
-    setting. The write is checked before the door moves, so a Profile that
-    cannot be written refuses with the door unmoved. A refused opening
-    likewise writes nothing. A refused closing does record `no` before
+    setting. Turning PLAIN_WORDS on likewise notes in plain.py, after the write, that the
+    layer has been shown, so the status page's switch stands after a later off. The write
+    is checked before the door moves, so a Profile that cannot be written refuses with the
+    door unmoved. A refused opening likewise writes nothing. A refused closing does record
+    `no` before
     refusing: the person's wish to shut the door is the setting, and leaving
     it `yes` would make the next install open the door he asked to close.
     The closing's own refusal names what it left standing and, only where
@@ -2137,6 +2139,13 @@ def _change_with_door(key, canonical):
     """
     if key != "ASSISTANT_DOOR":
         old, new, moved = _change(key, canonical)
+        if key == "PLAIN_WORDS" and new == "on":
+            # Loaded where it is used, because plain.py reads this module for the setting's
+            # value. Noting is best effort there: a marker that cannot stand never refuses
+            # the change the person asked for.
+            from factory_core import plain as plain_module
+
+            plain_module.note_shown()
         return old, new, moved, []
     _check_change(key, canonical)
     from factory_core.door import control as door_control

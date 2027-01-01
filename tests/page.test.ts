@@ -2479,3 +2479,103 @@ void test("a question still waiting when PLAIN_WORDS is turned on gets his versi
 
 	assert.deepEqual([shown.question, shown.original, shown.not_reworded], ["Plain words: Waiting before the switch?", "Waiting before the switch?", undefined], "the same server now shows his version, with the original beside it");
 });
+
+/** How often the stand-in rewriter was started on this Mac, judged by what it recorded. */
+const rewriterCalls = (mac: Home): number => {
+	const file = join(dirname(mac.home), "stand-ins", "plain-received.jsonl");
+
+	return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).length : 0;
+};
+
+void test("the plain words switch stands once the setting is turned on, writes on and off through the page's server, and the next question follows it with no restart", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [task("alpha-1"), task("alpha-2"), task("alpha-3"), task("alpha-4")] });
+	const profile = (): string => readFileSync(join(mac.home, ".config", "factory", "profile"), "utf8");
+
+	installStandInRewriter(mac);
+	ask(mac, folder, "alpha-1", "decision", "Asked while it was off?");
+	assert.equal(rewriterCalls(mac), 0, "off starts no call to the rewriter");
+
+	const turnedOn = mac.run("factory", ["settings", "PLAIN_WORDS", "on"]);
+	assert.equal(turnedOn.status, 0, turnedOn.stderr);
+
+	const page = await servePage(mac);
+	assert.equal((await page.data()).plain_words, "on", "the switch stands, on, once the layer has been turned on");
+
+	ask(mac, folder, "alpha-2", "decision", "Asked while it was on?");
+	const onShown = askOn(await page.data(), "alpha", "alpha-2");
+	assert.deepEqual([onShown?.question, onShown?.original], ["Plain words: Asked while it was on?", "Asked while it was on?"], "the next question is his version, with no restart of the server");
+
+	// The question asked while off is still waiting: it gets its version in the background, so no rewrite is still running when the switch goes off.
+	await page.until("the waiting question reworded in the background", (data) => askOn(data, "alpha", "alpha-1")?.question.startsWith("Plain words:") ? true : false);
+
+	const turnedOff = await page.act("/plain-words", { on: false });
+	assert.deepEqual(turnedOff, { status: 200, message: "Plain words are now off" }, "one tap on the switch writes off, as factory settings does");
+	assert.doesNotMatch(profile(), /PLAIN_WORDS=on/, "off is written in the Profile, where its default line goes");
+
+	const offData = await page.until("the switch standing off", (data) => data.plain_words === "off" ? data : false);
+	assert.equal(offData.plain_words, "off", "the switch stays standing while off, so it can be turned on again there");
+
+	const callsBefore = rewriterCalls(mac);
+	ask(mac, folder, "alpha-3", "decision", "Asked while it was off again?");
+	const offShown = askOn(await page.data(), "alpha", "alpha-3");
+	assert.deepEqual([offShown?.question, offShown?.original], ["Asked while it was off again?", undefined], "off shows the next question as written, with no wait for a version");
+	assert.equal(rewriterCalls(mac), callsBefore, "off stops every call to the rewriter");
+
+	const turnedOnAgain = await page.act("/plain-words", { on: true });
+	assert.deepEqual(turnedOnAgain, { status: 200, message: "Plain words are now on" }, "one tap on the standing switch writes on again");
+	assert.match(profile(), /PLAIN_WORDS=on/, "on is written in the Profile");
+
+	ask(mac, folder, "alpha-4", "decision", "Asked after turning it back on?");
+
+	const backOn = await page.until("the next question in his version after turning it back on", (data) => {
+		const found = askOn(data, "alpha", "alpha-4");
+
+		return found?.question.startsWith("Plain words:") ? found : false;
+	});
+
+	assert.deepEqual([backOn.question, backOn.original], ["Plain words: Asked after turning it back on?", "Asked after turning it back on?"], "the question after turning it back on is his version, with no restart");
+	assert.ok(rewriterCalls(mac) > callsBefore, "on sends to the rewriter again");
+});
+
+void test("while plain words has never been on, the page is the same on off and on record", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [task("alpha-1")] });
+
+	installStandInRewriter(mac);
+	mac.profile("PLAIN_WORDS=record\n");
+	ask(mac, folder, "alpha-1", "decision", "Recorded unseen?");
+
+	// The background rewrite really runs on record: a version is kept, under record.
+	const plainFolder = join(mac.factory, "plain");
+	let recordedKept = false;
+
+	for (let waited = 0; waited < 15_000 && !recordedKept; waited += 100) {
+		recordedKept = existsSync(plainFolder) && readdirSync(plainFolder).some((name) => {
+			if (!name.endsWith(".json")) {return false;}
+
+			try {
+				return promised<{ mode?: string }>(readFileSync(join(plainFolder, name), "utf8")).mode === "record";
+			} catch {
+				return false;
+			}
+		});
+		await pause(0.1);
+	}
+
+	assert.ok(recordedKept, "on record a version was kept in the background");
+
+	const page = await servePage(mac);
+	const onRecord = await page.data();
+	const recordAsk = askOn(onRecord, "alpha", "alpha-1");
+	assert.deepEqual([recordAsk?.question, recordAsk?.original, recordAsk?.not_reworded], ["Recorded unseen?", undefined, undefined], "on record the page shows the question as written, with no mark and no original beside it");
+	assert.equal(onRecord.plain_words ?? null, null, "on record, before the layer has ever been on, no switch stands");
+
+	mac.profile("PLAIN_WORDS=off\n");
+	await pause(1.1);
+
+	// Past the served build's cache seconds, so the build compared below was taken on `off`, not the record build served again.
+	const onOff = await page.until("a build taken on off", (data) => data.built_at && data.built_at !== onRecord.built_at ? data : false);
+	assert.deepEqual(askOn(onOff, "alpha", "alpha-1"), recordAsk, "the question stands the same on off as on record");
+	assert.equal(onOff.plain_words ?? null, null, "on off, before the layer has ever been on, no switch stands");
+});

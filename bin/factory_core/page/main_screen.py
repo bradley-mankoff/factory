@@ -6,7 +6,7 @@ import contextvars
 import io
 import os
 from concurrent.futures import ThreadPoolExecutor
-from factory_core import managers, runs as runs_reader, settings, waking
+from factory_core import managers, plain as plain_module, runs as runs_reader, settings, waking
 from factory_core.asks import named_manager_pane
 from factory_core.managers import label_for
 from factory_core.page.bars import app_pages, bar_snapshot
@@ -350,9 +350,12 @@ def build_data(standing_projects=frozenset()):
     it stood on the page in the build last shown and its questions could not be read —
     by priority then name A to Z (a project with no root Bead
     counts at the P2 default). The data also carries this Mac's priority
-    floor for the global section's control, and beside it the Run limit with how many
-    Runs build now, as bin/run-slots counts them, and the project limit with how many
-    projects hold a place, as `factory motion` counts them. A count Archon could not
+    floor for the global section's control, and beside it the plain words switch's standing
+    (`plain_words`: the PLAIN_WORDS setting where the layer has ever been shown, and None
+    where it never has been on, so the page draws no switch there — plain.py alone knows
+    the showing), the Run limit with how many Runs build now, as bin/run-slots counts them,
+    and the project limit with how many projects hold a place, as `factory motion` counts
+    them. A count Archon could not
     answer is None, shown as nothing. Beside the counts stand the providers in use
     for the panel under them: each account a running Manager last answered on or
     a going Run's current step runs on, with its usage-bar section where the
@@ -479,6 +482,7 @@ def build_data(standing_projects=frozenset()):
         "providers": providers,
         "counts": counts_of(projects, runs_known),
         "priority_floor": priority_floor(),
+        "plain_words": settings.get_value("PLAIN_WORDS") if plain_module.has_been_shown() else None,
         "run_limit": waking.limit_number(settings.get_value("MAX_RUNS")),
         "runs_building": len(building_runs) if building_runs is not None else None,
         "project_limit": waking.project_limit(),

@@ -22,6 +22,12 @@ nothing. `on` rewrites in the call and keeps the result. `record` makes and keep
 result in the background — this module starts `factory plain --worker <file>` detached and
 returns at once — while every lookup answers with the original and no mark, so no screen,
 question file or mail has a rule of its own for record. Only this module knows the difference.
+Whether the layer has ever been shown is noted here too, so the status page keeps its plain
+words switch standing after the setting goes back to `off`: the first turning on — through
+`factory settings`, through the page, or by hand in the Profile, and a rewrite kept under
+`on` — stands a `shown` marker beside the kept files, which the clearing of old kept files
+never takes (`has_been_shown`). Before that marker stands, and while the setting is not
+`on`, no screen says the layer was ever shown.
 
 A screen's lookup (`shown_for`) never waits for a model. While a rewrite is running its
 marker file stands, from the rewrite's first moment until its kept file is written: a
@@ -234,6 +240,38 @@ _ABBREVIATION = re.compile(r"(?:\w\.)+\w")
 def mode():
     """The PLAIN_WORDS setting in use, read afresh: a change counts at the next message."""
     return settings_module.get_value("PLAIN_WORDS")
+
+
+_SHOWN_PATH = os.path.join(FOLDER, "shown")
+
+
+def note_shown():
+    """Notes that the plain words layer has been shown, standing its marker beside the kept files.
+
+    The marker is not a kept file — no `.json` ending, so clearing old kept files never reads
+    or removes it — and noting it is best effort: a rewrite or a setting change that cannot
+    stand it still counts, and the next reading of the setting catches the standing `on`.
+    """
+    try:
+        if not os.path.exists(_SHOWN_PATH):
+            _write(_SHOWN_PATH, {"mode": "on", "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+    except (OSError, ValueError):
+        pass
+
+
+def has_been_shown():
+    """Whether the layer has ever been shown: its marker stands, or the setting stands on now.
+
+    The standing `on` is noted as it is read, so an `on` written by hand in the Profile — no
+    Factory program changed it — keeps the status page's switch standing when it later goes
+    off, all the same as an `on` any program wrote.
+    """
+    if os.path.exists(_SHOWN_PATH):
+        return True
+    if mode() == "on":
+        note_shown()
+        return True
+    return False
 
 
 def _limit_seconds(running_mode):
@@ -1208,6 +1246,11 @@ def rewrite_and_keep(payload):
             _keep_latest_question(kept_path, record)
         except (OSError, ValueError):
             pass
+    if running_mode == "on":
+        # A rewrite under `on` is the layer shown, however it ended: noted here so the
+        # status page's switch stands after a later `off` even where no page poll read
+        # the setting while it was on (see `has_been_shown`).
+        note_shown()
     try:
         # Old files are cleared under the same deadline, after the rewrite is kept: a slow
         # read there costs the kept rewrite neither its version nor its reason, and cannot
@@ -1793,6 +1836,9 @@ def _reply_answer(reply, pane, running_mode, kept_only, folder, prune_after=True
         kept = True
     except OSError as error:
         sys.stderr.write(f"factory: warning: this reply's plain version could not be kept ({error.strerror or error})\n")
+    if kept and running_mode == "on":
+        # As a question's keeping: a reply drawn under `on` is the layer shown.
+        note_shown()
     if kept and prune_after:
         _prune(time.monotonic() + limit)
     return final, ("" if ending == "reworded" else _plain_reason(ending)), kept, reply_deadline, left_running

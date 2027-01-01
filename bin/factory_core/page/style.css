@@ -291,6 +291,10 @@ details details details { margin-left: var(--size-4); }
 /* While a limit stands at 0, what that means on its own line under the control, through every refresh. */
 #global .global-limit .limit-zero { flex: 1 1 100%; margin-top: var(--size-1); }
 #global .global-limit .limit-zero:empty { display: none; }
+/* The plain words switch, first in the global section where it stands: one tap turns the layer off and on, so its target is at least 44 pixels high — a thumb's height, not the smaller height the floor and limits share — and its refusal stands on its own line inside its row, as a limit's does. */
+#global .global-plain-words { display: flex; flex-wrap: wrap; align-items: center; margin-top: var(--size-1); }
+#global button.plain-words-switch { height: auto; min-height: 44px; }
+#global .global-plain-words .global-message { flex: 1 1 100%; margin-top: var(--size-1); }
 summary select, summary button { font-size: var(--font-size-1); height: var(--control-height); margin-left: var(--size-1); box-shadow: var(--shadow-2); }
 summary button { padding: 0 var(--size-1); }
 /* The priority choice draws its own chevron: the native arrow and its padding are wider than the

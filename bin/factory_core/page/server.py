@@ -14,8 +14,9 @@ import sys
 import threading
 from factory_core.page import actions
 from factory_core.page.actions import (
-    action_key, answer_ask, apply_upkeep, cancel_upkeep, change_priority_floor, change_project_limit,
-    change_run_limit, change_setting, refusal, set_all_projects_going, set_priority, set_project_going,
+    action_key, answer_ask, apply_upkeep, cancel_upkeep, change_plain_words, change_priority_floor,
+    change_project_limit, change_run_limit, change_setting, refusal, set_all_projects_going, set_priority,
+    set_project_going,
 )
 from factory_core.page.bars import (
     bar_page_has_settings, bar_settings, bar_snapshot, pages_on, save_bar_settings, sidebar_pages,
@@ -82,7 +83,8 @@ class Hub(BaseHTTPRequestHandler):
     and GET /demos/<file> with a demo, a slideshow or a video, that this
     server itself serves, records an answer at
     POST /answer, changes a priority at POST /priority, changes the priority
-    floor at POST /floor, sets projects going at POST /go and POST /go-all,
+    floor at POST /floor, turns plain words on or off at POST /plain-words, sets projects
+    going at POST /go and POST /go-all,
     changes the Run limit at POST /runs-limit and the project limit at POST /project-limit,
     changes one setting at POST /settings/save, asks for an Apply at
     POST /settings/apply and drops a waiting one at POST /settings/apply/cancel, and
@@ -241,7 +243,7 @@ class Hub(BaseHTTPRequestHandler):
         server's port or at this Mac's recorded Tailscale name with the
         person's recorded login (refusal). The writes this server ever
         takes are POST /answer, POST /priority, POST /floor, POST /runs-limit,
-        POST /project-limit, POST /go, POST /go-all, POST /settings/save,
+        POST /project-limit, POST /plain-words, POST /go, POST /go-all, POST /settings/save,
         POST /settings/apply and POST /settings/apply/cancel, POST /epics/place,
         which moves one Epic through place_epic (epics_screen.py), POST /chains/save,
         which saves one role's Chain through pi-chains-config and writes nothing itself,
@@ -262,6 +264,7 @@ class Hub(BaseHTTPRequestHandler):
             "/floor": (change_priority_floor, "only the person can change the priority floor from this page"),
             "/runs-limit": (change_run_limit, "only the person can change the Run limit from this page"),
             "/project-limit": (change_project_limit, "only the person can change the project limit from this page"),
+            "/plain-words": (change_plain_words, "only the person can turn plain words on or off from this page"),
             "/settings/save": (change_setting, "only the person can change a setting from this page"),
             "/settings/apply": (apply_upkeep, "only the person can apply settings from this page"),
             "/settings/apply/cancel": (cancel_upkeep, "only the person can cancel applying settings from this page"),
