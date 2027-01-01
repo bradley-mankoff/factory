@@ -8,13 +8,15 @@ the message. The line it records adds the pi its PATH resolves and the PI_CODING
 ran under, so a test can judge the environment the caller gave it. Its plain version prefixes
 each part with "Plain words: ", keeping every quoted
 passage inside it, and counts 17 tokens in and 9 out. Three files under STAND_INS change its
-ending, as the bad endings it stands in for: plain-hang sleeps thirty seconds, plain-refuse
-answers exit 3 with the originals, and plain-empty answers exit 4 with the originals, as a
-model that gave nothing does.
+ending, as the bad endings it stands in for: plain-hang sleeps thirty seconds, plain-hang-deaf
+sleeps thirty seconds ignoring the stop signal and leaves its process number in
+plain-hang-deaf.pid beside it, plain-refuse answers exit 3 with the originals, and plain-empty
+answers exit 4 with the originals, as a model that gave nothing does.
 """
 import json
 import os
 import shutil
+import signal
 import sys
 import time
 
@@ -25,6 +27,11 @@ if stand_ins:
         received.write(json.dumps({**request, "pi": shutil.which("pi"), "agent_dir": os.environ.get("PI_CODING_AGENT_DIR")}) + "\n")
 
 parts = request.get("parts") or {}
+if stand_ins and os.path.exists(os.path.join(stand_ins, "plain-hang-deaf")):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    with open(os.path.join(stand_ins, "plain-hang-deaf.pid"), "w", encoding="utf8") as pid:
+        pid.write(str(os.getpid()))
+    time.sleep(30)
 if stand_ins and os.path.exists(os.path.join(stand_ins, "plain-hang")):
     time.sleep(30)
 if stand_ins and os.path.exists(os.path.join(stand_ins, "plain-refuse")):

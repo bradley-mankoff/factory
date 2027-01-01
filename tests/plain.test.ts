@@ -1,5 +1,6 @@
 /**
- * Questions reworded in the background and kept (fac-as77.230.3): with PLAIN_WORDS on record, a
+ * Questions reworded in the background and kept (fac-as77.230.3), and closing replies reworded
+ * through the same caller (fac-as77.230.13): with PLAIN_WORDS on record, a
  * question and a round put with the real `factory ask` are kept reworded part by part, with the
  * seconds, the ending and the tokens; a hanging rewriter does not hold `factory ask` and ends
  * too slow in the kept file; everything the person and the agents see stays byte for byte what
@@ -12,7 +13,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { putProgram } from "./fixtures/copy-template.ts";
@@ -435,7 +436,9 @@ void test("kept files older than 60 days go, except one whose question still wai
 	const third = mac.run("factory", ["ask", "app-3", "decision", "A newer question?"], { cwd: folder });
 	assert.equal(third.status, 0, third.stderr);
 	await keptFor(mac, folder, "app-3");
-	assert.equal(existsSync(oldFile), false, "the old file went once its question stopped waiting");
+	// The worker writes the new kept file before it clears the old ones, so its clearing
+	// may still be running when the new file first shows: wait for it to take the old file.
+	assert.ok(await untilGone(oldFile), "the old file went once its question stopped waiting");
 });
 
 void test("a passage from his recorded answer, quoted over a line break, is handed over to keep, and a quoted word in none of his answers is not", async () => {
@@ -1203,4 +1206,509 @@ void test("his passage standing in two parts of a round comes back unchanged in 
 	assert.match(secondPlain, /\*\*You said "call it Archive"\*\*/, "his words stand in the title");
 	assert.match(secondPlain, /as you said "call it\nArchive" before\?/, "and in the text, with the line break it carries there");
 	assert.doesNotMatch(secondPlain, /name it Storage/, "neither part was reworded");
+});
+
+/** Runs `factory plain --reply` on one whole closing reply, as the sister package's drawing does. */
+const replyThrough = (mac: Home, folder: string, text: string, pane?: string, more: Array<string> = [], env?: Record<string, string>) => mac.run("factory", ["plain", "--reply", ...(pane ? ["--pane", pane] : []), ...more], { cwd: folder, input: text, env });
+
+/** The kept record of one closing reply, read whole from its file. */
+const replyKept = (mac: Home): { pane?: string; ending?: string; reason?: string; mode?: string; model?: string | null; question?: string; plain_question?: string } | undefined => {
+	const found = keptFiles(mac).find((one) => one.record.kind === "reply");
+
+	return found ? promised(readFileSync(found.path, "utf8")) : undefined;
+};
+
+/** Waits until a closing reply's kept file stands with the ending named. */
+const untilReplyKept = async (mac: Home, ending: string): Promise<NonNullable<ReturnType<typeof replyKept>>> => {
+	for (let waited = 0; waited < 15_000; waited += 50) {
+		const kept = replyKept(mac);
+
+		if (kept?.ending === ending) {
+			return kept;
+		}
+
+		await new Promise((resolve) => { setTimeout(resolve, 50); });
+	}
+
+	throw new Error(`no kept reply ending ${ending} within 15 seconds`);
+};
+
+/** Runs `factory plain --reply` and resolves when it exits, naming when its answer was printed: the drawing reads the printed answer, so a rewriter slow to stop may hold the command after the answer without holding him. */
+const replyThroughPrinted = (mac: Home, folder: string, text: string, pane: string) => new Promise<{ printedMs: number; status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+	const started = Date.now();
+	let printedMs = 0, stdout = "", stderr = "";
+	const child = spawn(join(root, "bin", "factory"), ["plain", "--reply", "--pane", pane], { cwd: folder, env: mac.env });
+	child.stdout.on("data", (chunk: Buffer) => {
+		stdout += chunk;
+
+		if (!printedMs && stdout.includes("\n")) {
+			printedMs = Date.now() - started;
+		}
+	});
+	child.stderr.on("data", (chunk: Buffer) => { stderr += chunk; });
+	child.on("error", reject);
+	child.on("close", (status) => resolve({ printedMs, status, stdout, stderr }));
+	child.stdin.end(text);
+});
+
+/** Sets one Bead's description in the stand-in store, as bd would hold it. */
+const setBeadDescription = (folder: string, bead: string, description: string): void => {
+	const store = join(folder, ".beads", "stand-in.json");
+	const beads = promised<Array<{ id: string; description?: string }>>(readFileSync(store, "utf8"));
+	writeFileSync(store, JSON.stringify(beads.map((one) => one.id === bead ? { ...one, description } : one)));
+};
+
+void test("a closing reply reuses the kept question inside it in other bold type and spacing, sends only the rest, and keeps the reply with its model", async () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.manager("em-app-app-epic", { role: "em", folder, epic: "app-epic" });
+	mac.profile("PLAIN_WORDS=record\n");
+
+	const question = "Should we ship the new page?";
+	const asked = mac.run("factory", ["ask", "app-1", "decision", question], { cwd: folder });
+	assert.equal(asked.status, 0, asked.stderr);
+	assert.match(await keptFor(mac, folder, "app-1"), /Model: the stand-in's model/, "the model is kept with the question's version");
+
+	mac.profile("PLAIN_WORDS=on\n");
+	const reply = "Here is the choice.\n\nShould we **ship**   the new\npage?\n\nTell me yes or no.";
+	const shown = replyThrough(mac, folder, reply, "em-app-app-epic");
+	assert.equal(shown.status, 0, shown.stderr);
+	const answered = promised<{ setting: string; text: string | null; reason: string }>(shown.stdout);
+	assert.deepEqual(Object.keys(answered), ["setting", "text", "reason"]);
+	assert.equal(answered.setting, "on");
+	assert.equal(answered.reason, "");
+	assert.match(answered.text ?? "", /Plain words: Here is the choice\./, "the rest before the question was reworded");
+	assert.match(answered.text ?? "", /Plain words: Should we ship the new page\?/, "the kept version of the question stands in the reply");
+	assert.match(answered.text ?? "", /Tell me yes or no\./);
+
+	const given = received(mac).at(-1);
+	assert.equal(received(mac).length, 2, "the question and the rest were sent, each once");
+	assert.doesNotMatch(Object.values(given?.parts ?? {}).join("\n"), /Should we/, "the rewriter was given only the rest, not the question it already has a version for");
+	assert.match(Object.values(given?.parts ?? {}).join("\n"), /Here is the choice\./);
+	assert.match(Object.values(given?.parts ?? {}).join("\n"), /Tell me yes or no\./);
+	assert.match(given?.background ?? "", /## Problem Statement\n\nPROBLEM INSIDE WORDS trouble\./, "an Epic agent's background is its Epic's Problem Statement");
+	assert.match(given?.background ?? "", /## Solution\n\nSOLUTION INSIDE WORDS help\./, "and its Solution");
+	assert.doesNotMatch(given?.background ?? "", /CHILD BEAD DESCRIPTION/, "not the Bead's description");
+
+	const kept = replyKept(mac);
+	assert.equal(kept?.ending, "reworded");
+	assert.equal(kept?.model, "the stand-in's model", "the model the rewriter names is kept with the reply's version");
+	assert.equal(kept?.question, reply);
+	assert.equal(kept?.plain_question, answered.text);
+});
+
+void test("a Project Manager's closing reply is reworded with its project's root Bead description as background", () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	setBeadDescription(folder, "app-root", "ROOT DESCRIPTION for the whole project.");
+	mac.manager("pm-app", { role: "pm", folder });
+	mac.profile("PLAIN_WORDS=on\n");
+
+	const shown = replyThrough(mac, folder, 'The "folder token" trouble is fixed.', "pm-app");
+	assert.equal(shown.status, 0, shown.stderr);
+	const answered = promised<{ setting: string; text: string | null; reason: string }>(shown.stdout);
+	assert.equal(answered.text, 'Plain words: The "folder token" trouble is fixed.');
+
+	const [given] = received(mac);
+	assert.match(given?.background ?? "", /ROOT DESCRIPTION for the whole project\./);
+	assert.doesNotMatch(given?.background ?? "", /PROBLEM INSIDE WORDS/, "an agent with no Epic gets no Epic's Spec parts");
+	assert.deepEqual(given?.keep, [], "an insider word an agent put in quotes is his in no recorded answer in the project, so it is not handed over to keep");
+});
+
+void test("on record a closing reply returns at once with nothing to draw while a slow rewriter runs, and its version is kept", async () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+
+	const slow = readFileSync(join(root, "tests", "fixtures", "stand-in-plain-voice-reword.py"), "utf8")
+		.replace('parts = request.get("parts") or {}', "import time\ntime.sleep(4)\nparts = request.get(\"parts\") or {}");
+
+	putProgram(join(dirname(mac.home), "bin", "plain-voice-reword"), slow);
+
+	mac.manager("em-app-app-epic", { role: "em", folder, epic: "app-epic" });
+	mac.profile("PLAIN_WORDS=record\n");
+
+	const started = Date.now();
+	const shown = replyThrough(mac, folder, "A slow closing reply.", "em-app-app-epic");
+	const elapsed = Date.now() - started;
+	assert.equal(shown.status, 0, shown.stderr);
+	assert.ok(elapsed < 3000, `the reply returned without waiting for the slow rewriter (${elapsed}ms)`);
+	const answered = promised<{ setting: string; text: string | null; reason: string }>(shown.stdout);
+	assert.deepEqual(answered, { setting: "record", text: null, reason: "" });
+
+	const kept = await untilReplyKept(mac, "reworded");
+	assert.equal(kept.mode, "record");
+	assert.equal(kept.question, "A slow closing reply.");
+	assert.equal(kept.plain_question, "Plain words: A slow closing reply.", "the version was kept when the background rewrite ended");
+	assert.equal(kept.model, "the stand-in's model");
+});
+
+void test("on on, absent, slow, refusing and empty each give the original with its reason within eight seconds, at the real limit", async () => {
+	const endings = { absent: "absent", slow: "too slow", refused: "refused", empty: "empty" } as const;
+	const reasons = { absent: /could not be found or started/, slow: /took too long to answer/, refused: /would not reword this/, empty: /gave no version/ } as const;
+	const keptReasons = { absent: /not installed on this Mac/, slow: /no answer within/, refused: /the stand-in refused/, empty: /the model gave nothing/ } as const;
+
+	for (const ending of ["absent", "slow", "refused", "empty"] as const) {
+		const mac = factoryHome();
+		const folder = project(mac);
+
+		if (ending !== "absent") {
+			installRewriter(mac);
+		}
+
+		if (ending === "refused") {
+			mac.stand("plain-refuse", "");
+		}
+
+		if (ending === "empty") {
+			mac.stand("plain-empty", "");
+		}
+
+		if (ending === "slow") {
+			mac.stand("plain-hang-deaf", "");
+		}
+
+		mac.manager("em-app-app-epic", { role: "em", folder, epic: "app-epic" });
+		mac.profile("PLAIN_WORDS=on\n");
+		const original = "A closing reply in insider words.";
+		let status: number | null, stdout: string, stderr: string, elapsed: number;
+
+		if (ending === "slow") {
+			// No shortened limit here: the answer must be printed inside the real eight
+			// seconds, before the rewriter that ignores the stop signal is ended afterwards.
+			const printed = await replyThroughPrinted(mac, folder, original, "em-app-app-epic");
+			({ status, stdout, stderr, printedMs: elapsed } = printed);
+			const pidFile = join(dirname(mac.home), "stand-ins", "plain-hang-deaf.pid");
+			assert.ok(existsSync(pidFile), "slow: the deaf rewriter recorded its process number");
+			const pid = Number(readFileSync(pidFile, "utf8"));
+
+			try {
+				assert.ok(await untilDead(pid), "slow: the rewriter ignoring the stop signal was ended after the answer was printed");
+			} finally {
+				if (processAlive(pid)) {
+					process.kill(pid, "SIGKILL");
+				}
+			}
+		} else {
+			const started = Date.now();
+			const shown = replyThrough(mac, folder, original, "em-app-app-epic");
+			elapsed = Date.now() - started;
+			({ status, stdout, stderr } = shown);
+		}
+
+		assert.equal(status, 0, stderr);
+		assert.ok(elapsed < 8000, `${ending}: the reply came back within eight seconds (${elapsed}ms)`);
+		const answered = promised<{ setting: string; text: string | null; reason: string }>(stdout);
+		assert.deepEqual(Object.keys(answered), ["setting", "text", "reason"]);
+		assert.equal(answered.setting, "on");
+		assert.equal(answered.text, original, `${ending}: the original is what is drawn`);
+		assert.match(answered.reason, reasons[ending], `${ending}: the reason he reads says why in plain words`);
+		assert.doesNotMatch(answered.reason, /\d/, `${ending}: the reason he reads carries no seconds or counts`);
+		assert.equal(replyKept(mac)?.ending, endings[ending], `${ending}: the kept file names the ending`);
+		assert.match(replyKept(mac)?.reason ?? "", keptReasons[ending], `${ending}: the kept file keeps the detailed reason for the study`);
+	}
+});
+
+void test("on off a closing reply draws nothing and the rewriter is never started", () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.manager("em-app-app-epic", { role: "em", folder, epic: "app-epic" });
+
+	const shown = replyThrough(mac, folder, "A quiet closing reply.", "em-app-app-epic");
+	assert.equal(shown.status, 0, shown.stderr);
+	assert.deepEqual(promised(shown.stdout), { setting: "off", text: null, reason: "" });
+	assert.deepEqual(received(mac), [], "off sent nothing to the rewriter");
+	assert.equal(replyKept(mac), undefined, "nothing was kept");
+});
+
+void test("plain --mode prints on, record and off as JSON and starts nothing", () => {
+	const mac = factoryHome();
+	project(mac);
+	installRewriter(mac);
+
+	for (const setting of ["on", "record", "off"] as const) {
+		mac.profile(`PLAIN_WORDS=${setting}\n`);
+		const shown = mac.run("factory", ["plain", "--mode"]);
+		assert.equal(shown.status, 0, shown.stderr);
+		assert.deepEqual(promised(shown.stdout), { setting });
+	}
+
+	assert.deepEqual(received(mac), [], "--mode started nothing");
+});
+
+void test("an empty reply and a wrong argument end at 2 with nothing printed, on on and on off", () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.profile("PLAIN_WORDS=on\n");
+
+	for (const input of ["", "  \n\n"]) {
+		const shown = replyThrough(mac, folder, input, "em-app-app-epic");
+		assert.equal(shown.status, 2, "an empty reply ends at 2");
+		assert.equal(shown.stdout, "", "nothing printed");
+		assert.equal(shown.stderr, "", "nothing printed");
+	}
+
+	for (const args of [["plain", "--reply", "--pane"], ["plain", "--reply", "--bogus"]]) {
+		const shown = mac.run("factory", args, { cwd: folder, input: "Some words." });
+		assert.equal(shown.status, 2, `${args.join(" ")} ends at 2`);
+		assert.equal(shown.stdout, "", "nothing printed");
+		assert.equal(shown.stderr, "", "nothing printed");
+	}
+
+	mac.profile("PLAIN_WORDS=off\n");
+	const off = replyThrough(mac, folder, "", "em-app-app-epic");
+	assert.equal(off.status, 2, "an empty reply ends at 2 on off too");
+	assert.equal(off.stdout, "");
+	assert.deepEqual(received(mac), [], "the rewriter was never started");
+});
+
+void test("--kept answers from kept versions only, never calls the rewriter, and draws nothing on record and off", async () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.manager("em-app-app-epic", { role: "em", folder, epic: "app-epic" });
+	mac.profile("PLAIN_WORDS=record\n");
+	const asked = mac.run("factory", ["ask", "app-1", "decision", "Should we ship the new page?"], { cwd: folder });
+	assert.equal(asked.status, 0, asked.stderr);
+	await keptFor(mac, folder, "app-1");
+
+	mac.profile("PLAIN_WORDS=on\n");
+	const reply = "Here is the choice.\n\nShould we ship the new page?";
+
+	const drawn = promised<{ text: string }>(
+		replyThrough(mac, folder, reply, "em-app-app-epic").stdout,
+	);
+
+	assert.equal(received(mac).length, 2);
+
+	const again = replyThrough(mac, folder, reply, "em-app-app-epic", ["--kept"]);
+	assert.equal(again.status, 0, again.stderr);
+	assert.deepEqual(promised(again.stdout), { setting: "on", text: drawn.text, reason: "" }, "the kept reply comes back as it was kept");
+
+	const fresh = replyThrough(mac, folder, "Words never sent anywhere.", "em-app-app-epic", ["--kept"]);
+	assert.deepEqual(promised(fresh.stdout), { setting: "on", text: "Words never sent anywhere.", reason: "" }, "a reply with no kept version comes back as the original with an empty reason");
+	assert.equal(received(mac).length, 2, "--kept never called the rewriter");
+
+	mac.profile("PLAIN_WORDS=record\n");
+	assert.deepEqual(promised(replyThrough(mac, folder, reply, "em-app-app-epic", ["--kept"]).stdout), { setting: "record", text: null, reason: "" });
+	mac.profile("PLAIN_WORDS=off\n");
+	assert.deepEqual(promised(replyThrough(mac, folder, reply, "em-app-app-epic", ["--kept"]).stdout), { setting: "off", text: null, reason: "" });
+	assert.equal(received(mac).length, 2, "still nothing was sent");
+});
+
+void test("without a pane name a closing reply is reworded with no background, as one of his own sessions", () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.profile("PLAIN_WORDS=on\n");
+
+	const shown = replyThrough(mac, folder, "My own closing words.");
+	assert.equal(shown.status, 0, shown.stderr);
+	assert.equal(promised<{ text: string }>(shown.stdout).text, "Plain words: My own closing words.");
+	assert.equal(received(mac)[0]?.background, "", "no background was added");
+});
+
+void test("a closing reply does not reuse a question kept for another Epic's Bead", async () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	const store = join(folder, ".beads", "stand-in.json");
+	const beads = promised<Array<{ id: string }>>(readFileSync(store, "utf8"));
+	writeFileSync(store, JSON.stringify([...beads, { id: "app-other", title: "other epic", issue_type: "epic", description: "## Problem Statement\n\nOTHER PROBLEM.\n\n## Solution\n\nOTHER SOLUTION." }]));
+	mac.manager("em-app-app-other", { role: "em", folder, epic: "app-other" });
+	mac.profile("PLAIN_WORDS=record\n");
+	const asked = mac.run("factory", ["ask", "app-1", "decision", "Should we ship the new page?"], { cwd: folder });
+	assert.equal(asked.status, 0, asked.stderr);
+	await keptFor(mac, folder, "app-1");
+
+	mac.profile("PLAIN_WORDS=on\n");
+	const shown = replyThrough(mac, folder, "Before.\n\nShould we ship the new page?\n\nAfter.", "em-app-app-other");
+	assert.equal(shown.status, 0, shown.stderr);
+	assert.match(Object.values(received(mac).at(-1)?.parts ?? {}).join("\n"), /Should we ship the new page\?/, "the question was sent again: its kept version is another Epic's");
+});
+
+void test("a closing reply hands the rewriter his quoted words recorded on a Bead of the agent's Epic, and no other quote", () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.manager("em-app-app-epic", { role: "em", folder, epic: "app-epic" });
+	mac.profile("PLAIN_WORDS=on\n");
+	appendComment(folder, "app-1", "The Human's answer, 2027-01-01 08:00 (yes): call it Archive");
+
+	const shown = replyThrough(mac, folder, 'You said "call it Archive" yesterday, not the insider "folder token" words.', "em-app-app-epic");
+	assert.equal(shown.status, 0, shown.stderr);
+	assert.deepEqual(received(mac)[0]?.keep, ["call it Archive"], "his words standing in his answer on a Bead of this Epic are handed over to keep; an agent's own quote is not");
+});
+
+void test("a closing reply that is only a kept question comes back in its kept version and the rewriter is not called again", async () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.manager("em-app-app-epic", { role: "em", folder, epic: "app-epic" });
+	mac.profile("PLAIN_WORDS=record\n");
+	const asked = mac.run("factory", ["ask", "app-1", "decision", "Should we ship the new page?"], { cwd: folder });
+	assert.equal(asked.status, 0, asked.stderr);
+	await keptFor(mac, folder, "app-1");
+
+	mac.profile("PLAIN_WORDS=on\n");
+	const shown = replyThrough(mac, folder, "Should we **ship** the new page?", "em-app-app-epic");
+	assert.equal(shown.status, 0, shown.stderr);
+	assert.deepEqual(promised(shown.stdout), { setting: "on", text: "Plain words: Should we ship the new page?", reason: "" });
+	assert.equal(received(mac).length, 1, "only the asking was sent to the rewriter");
+});
+
+void test("a kept question standing as whole blocks in other marks comes back in its kept version, and a block holding it beside other words is sent whole", async () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.manager("em-app-app-epic", { role: "em", folder, epic: "app-epic" });
+	mac.profile("PLAIN_WORDS=record\n");
+	const asked = mac.run("factory", ["ask", "app-1", "decision", "Should we ship the new page?"], { cwd: folder });
+	assert.equal(asked.status, 0, asked.stderr);
+	await keptFor(mac, folder, "app-1");
+	mac.profile("PLAIN_WORDS=on\n");
+
+	for (const reply of ["**Should we ship the new page?**", "## Should we ship the new page?", "> Should we ship the new page?", "**Should we** ship the new page?", "Should we ship **the new page?**", "**Should we ship the new page**?"]) {
+		const shown = replyThrough(mac, folder, reply, "em-app-app-epic");
+		assert.equal(shown.status, 0, shown.stderr);
+		assert.deepEqual(promised(shown.stdout), { setting: "on", text: "Plain words: Should we ship the new page?", reason: "" }, `${reply}: the block is the kept question however its marks stand, so its kept version stands and the marks go with the block`);
+	}
+
+	assert.equal(received(mac).length, 1, "only the asking was sent: a whole block that is the kept question is never sent again, in whatever marks");
+
+	for (const reply of ["1. Should we ship the new page?", "**Question: Should we ship the new page?**", "**Should we ship the new page? I need it today.**", "Here is the choice.\nShould we ship the new page?"]) {
+		const shown = replyThrough(mac, folder, reply, "em-app-app-epic");
+		assert.equal(shown.status, 0, shown.stderr);
+		assert.deepEqual(promised(shown.stdout), { setting: "on", text: `Plain words: ${reply}`, reason: "" }, `${reply}: a block holding the question beside other words is reworded like the rest`);
+		assert.deepEqual(received(mac).at(-1)?.parts, { part1: reply }, `${reply}: the rewriter was given the whole block, nothing taken out of it and nothing added`);
+	}
+
+	assert.equal(received(mac).length, 5, "the asking and the four whole blocks holding the question beside other words were sent, each once");
+
+	const surrounded = replyThrough(mac, folder, "Here is the choice.\n\n**Should we ship the new page?**\n\nTell me.", "em-app-app-epic");
+	assert.equal(surrounded.status, 0, surrounded.stderr);
+	const answered = promised<{ text: string }>(surrounded.stdout);
+	assert.match(answered.text ?? "", /Plain words: Here is the choice\./);
+	assert.match(answered.text ?? "", /Plain words: Should we ship the new page\?/);
+	assert.match(answered.text ?? "", /Plain words: Tell me\./);
+	assert.equal(received(mac).length, 6, "the asking, the four whole blocks beside other words, and the surrounded rest were sent: the whole-block replies sent nothing");
+	assert.doesNotMatch(Object.values(received(mac).at(-1)?.parts ?? {}).join("\n"), /Should we/, "the rest was sent without the kept question");
+	assert.doesNotMatch(Object.values(received(mac).at(-1)?.parts ?? {}).join("\n"), /\*\*/, "no bare bold marks were sent as parts");
+});
+
+void test("a kept question over several whole blocks is reused as those blocks, and only the other blocks are sent", async () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.manager("em-app-app-epic", { role: "em", folder, epic: "app-epic" });
+	mac.profile("PLAIN_WORDS=record\n");
+	const asked = mac.run("factory", ["ask", "app-1", "decision", "Should we ship the new page?\n\nAnd tell me why today?"], { cwd: folder });
+	assert.equal(asked.status, 0, asked.stderr);
+	await keptFor(mac, folder, "app-1");
+	mac.profile("PLAIN_WORDS=on\n");
+
+	const shown = replyThrough(mac, folder, "Here is the choice.\n\nShould we ship the new page?\n\nAnd tell me why today?\n\nTell me yes.", "em-app-app-epic");
+	assert.equal(shown.status, 0, shown.stderr);
+	assert.deepEqual(promised(shown.stdout), { setting: "on", text: "Plain words: Here is the choice.\n\nPlain words: Should we ship the new page?\n\nAnd tell me why today?\n\nPlain words: Tell me yes.", reason: "" }, "the two blocks together stand in the kept version of the whole question");
+	assert.deepEqual(received(mac).at(-1)?.parts, { part1: "Here is the choice.", part2: "Tell me yes." }, "the rewriter was given only the other blocks, whole");
+	assert.equal(received(mac).length, 2, "the asking and the rest were sent, each once");
+});
+
+void test("one question out of a kept round is reused in a closing reply, and only the rest is sent", async () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.manager("em-app-app-epic", { role: "em", folder, epic: "app-epic" });
+	mac.profile("PLAIN_WORDS=record\n");
+
+	const round = {
+		heading: "Round 2",
+		questions: [
+			{ number: 1, title: "Page name", text: "Pick the name of the page.", recommended: "Call it Archive." },
+			{ number: 2, title: "Colour", text: "Pick a colour for the page.", recommended: "Blue." },
+		],
+	};
+
+	const asked = mac.run("factory", ["ask", "app-1", "grilling", "--round"], { cwd: folder, input: JSON.stringify(round) });
+	assert.equal(asked.status, 0, asked.stderr);
+	await keptFor(mac, folder, "app-1");
+	mac.profile("PLAIN_WORDS=on\n");
+
+	const shown = replyThrough(mac, folder, "Here it is.\n\nPick the name of the page.\n\nSay yes.", "em-app-app-epic");
+	assert.equal(shown.status, 0, shown.stderr);
+
+	const answered = promised<{ text: string }>(shown.stdout);
+	assert.match(answered.text ?? "", /Plain words: Pick the name of the page\./, "the round question stands in its kept version");
+	assert.doesNotMatch(Object.values(received(mac).at(-1)?.parts ?? {}).join("\n"), /Pick the name/, "that question was not sent again");
+});
+
+void test("when the one Beads export does not answer, every quoted passage is handed over to keep and the rest is still reworded", () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.manager("em-app-app-epic", { role: "em", folder, epic: "app-epic" });
+	mac.profile("PLAIN_WORDS=on\n");
+	writeFileSync(join(folder, ".beads", "broken"), "");
+
+	const started = Date.now();
+	const shown = replyThrough(mac, folder, 'You said "call it Archive" yesterday.', "em-app-app-epic");
+	const elapsed = Date.now() - started;
+	assert.equal(shown.status, 0, shown.stderr);
+	assert.ok(elapsed < 8000, `the reply came back within eight seconds (${elapsed}ms)`);
+	assert.equal(promised<{ text: string }>(shown.stdout).text, 'Plain words: You said "call it Archive" yesterday.', "the rest was still reworded, with no background");
+	assert.deepEqual(received(mac)[0]?.keep, ["call it Archive"], "answers unread fall back to keeping every quoted passage");
+});
+
+void test("with Beads reads taking realistic seconds, a four-second rewriter still rewords a plain reply and the rest of a reply holding a kept question", async () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+
+	const slowRewriter = readFileSync(join(root, "tests", "fixtures", "stand-in-plain-voice-reword.py"), "utf8")
+		.replace('parts = request.get("parts") or {}', "import time\ntime.sleep(4)\nparts = request.get(\"parts\") or {}");
+
+	putProgram(join(dirname(mac.home), "bin", "plain-voice-reword"), slowRewriter);
+
+	mac.manager("em-app-app-epic", { role: "em", folder, epic: "app-epic" });
+	mac.profile("PLAIN_WORDS=record\n");
+	const asked = mac.run("factory", ["ask", "app-1", "decision", "Should we ship the new page?"], { cwd: folder });
+	assert.equal(asked.status, 0, asked.stderr);
+	await keptFor(mac, folder, "app-1");
+	writeFileSync(join(folder, ".beads", "slow.json"), JSON.stringify({ export: 2, show: 1 }));
+	mac.profile("PLAIN_WORDS=on\n");
+
+	const plainStarted = Date.now();
+	const plain = replyThrough(mac, folder, "A plain closing reply.", "em-app-app-epic");
+	assert.ok(Date.now() - plainStarted < 8000, "the plain reply came back within eight seconds");
+	assert.equal(plain.status, 0, plain.stderr);
+	assert.equal(promised<{ text: string }>(plain.stdout).text, "Plain words: A plain closing reply.", "a four-second rewrite fit after a two-second Beads read");
+	assert.match(received(mac).at(-1)?.background ?? "", /SOLUTION INSIDE WORDS help\./, "the background came from the one export");
+
+	const heldStarted = Date.now();
+	const held = replyThrough(mac, folder, "Here is the choice.\n\nShould we ship the new page?\n\nTell me yes.", "em-app-app-epic");
+	assert.ok(Date.now() - heldStarted < 8000, "the reply holding a kept question came back within eight seconds");
+	assert.equal(held.status, 0, held.stderr);
+	const heldText = promised<{ text: string }>(held.stdout).text ?? "";
+	assert.match(heldText, /Plain words: Here is the choice\./, "the rest before the kept question was reworded");
+	assert.match(heldText, /Plain words: Should we ship the new page\?/, "the kept question stands in its kept version");
+	assert.match(heldText, /Plain words: Tell me yes\./, "and the rest after it");
+	assert.doesNotMatch(Object.values(received(mac).at(-1)?.parts ?? {}).join("\n"), /Should we/, "the kept question was not sent again");
+});
+
+void test("on on, a kept file that cannot be written still draws the reworded reply and warns", () => {
+	const mac = factoryHome();
+	const folder = project(mac);
+	installRewriter(mac);
+	mac.manager("em-app-app-epic", { role: "em", folder, epic: "app-epic" });
+	mac.profile("PLAIN_WORDS=on\n");
+	const plainFolder = join(mac.factory, "plain");
+	mkdirSync(plainFolder, { recursive: true });
+	chmodSync(plainFolder, 0o500);
+	const shown = replyThrough(mac, folder, "A closing reply in insider words.", "em-app-app-epic");
+	chmodSync(plainFolder, 0o700);
+	assert.equal(shown.status, 0, shown.stderr);
+	assert.equal(promised<{ text: string }>(shown.stdout).text, "Plain words: A closing reply in insider words.");
+	assert.match(shown.stderr, /could not be kept/, "the keeping failure is warned, not a traceback");
 });

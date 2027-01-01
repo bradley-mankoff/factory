@@ -398,7 +398,17 @@ def _end_process_group(process):
         time.sleep(0.01)
 
 
-def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, limits=None, track=True, env=None, input=None, process_group=False):
+def end_process_group(process):
+    """Ends a cut-off command's whole process group, as at a timeout: SIGTERM first, SIGKILL after the grace.
+
+    For a caller that left a cut-off command standing (below) and must answer its reader
+    before ending it: printing that answer first costs the reader nothing for a command
+    slow to stop, and the command keeps its whole time until the limit.
+    """
+    _end_process_group(process)
+
+
+def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, limits=None, track=True, env=None, input=None, process_group=False, left_running=None):
     """Runs one external read, cut off at a hard deadline, or None when it does not answer.
 
     The one timeout plumbing every bounded read shares — a bd read, an Archon read, a
@@ -423,7 +433,11 @@ def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, lim
     With `process_group`, the command runs as the leader of its own process group and a
     cut-off command is ended whole: SIGTERM to the group, so the program can end what it
     started, and SIGKILL to the group after GROUP_TERM_GRACE_SECONDS, so nothing it
-    started runs on behind it (fac-as77.230.15).
+    started runs on behind it (fac-as77.230.15). Given a list as `left_running` with
+    `process_group`, a cut-off command is instead appended there and left standing, its
+    pipes closed: the caller answers its reader first and ends it afterwards with
+    `end_process_group`, so the grace for ending it is not waited on by that reader and
+    not taken from the command's time. A caller that does not end it leaves it running.
     """
     if limits is not None:
         timeout = limits.timeout()
@@ -441,7 +455,9 @@ def run_bounded(command, hard_deadline=None, cwd=None, default_timeout=None, lim
     except subprocess.TimeoutExpired:
         if limits is not None:
             limits.note_cutoff()
-        if process_group:
+        if process_group and left_running is not None:
+            left_running.append(process)
+        elif process_group:
             _end_process_group(process)
         else:
             process.kill()

@@ -61,6 +61,47 @@ as quoted, only where it stands — whatever the spaces and line ends — in one
 recorded answers on that Bead or its Epic; an insider word an agent put in quotes is in no
 answer and is reworded like any other word.
 
+A closing reply goes through this same caller. `factory plain --reply [--pane <agent name>]`
+takes the whole reply on standard input — the sister package's drawing in a pane hands it
+over (pi-plain-voice-uqs.1 draws it; this module only answers) — or, with no pane name, one
+of the person's own pi sessions, which gets no background. The pane name is a Manager's
+label, resolved through the Managers' record (`factory_core/managers.py`): an Epic agent's
+reply takes the Problem Statement and Solution parts of its Epic's Spec as background, a
+Project Manager's its project's root Bead description, and a name no record knows gets none,
+like the person's own sessions. A passage of the reply that already has a kept version —
+one or more whole blocks of it, a block being what blank lines part, word for word the
+same once Markdown marks and runs of spaces are taken out, as a question standing on the
+status page often is — comes back in that version and is never sent again; words inside a
+block that also holds something else are not searched for a kept version and go with the
+block whole:
+only a passage on a Bead of that agent's Epic, or of its project where it has no Epic (for a
+session of his own, of the project its folder stands in), is reused, so the same words on
+two Beads never share a version. His own quoted words in the rest are handed to the
+rewriter to keep where they stand in his recorded answers on that Epic or a Bead under
+it — read, with the parent chain themselves, in the one export of that project's Beads
+the background also comes from, bounded by the same deadline as the rewriter; where
+that read does not answer, every quoted passage is handed over instead. The rest goes to
+the rewriter part by part, each part a run of whole blocks between two reused passages,
+and is kept beside the whole reply and that
+version's model in one file named by the reply's hash alone, like a message with no
+Bead. The answer is one JSON object — `setting`, `text` and `reason` — printed with
+exit 0: on `on`, `text` is the whole reply to draw, his version or, where the rest
+could not be reworded, the original with `reason` one plain sentence saying why (the
+detailed wording stays in the kept file; a reused passage still stands in its kept
+version). The answer is printed at the limit, counted from this command's own start
+with a small margin for the start before that count and for the printing, and a rewriter
+cut off at the limit is left standing until the answer is printed and its process group
+is ended afterwards, so a rewriter slow to stop costs him nothing and the rewriter keeps
+its whole time; the clearing of old files runs after the answer is printed. On `record`
+it returns at once with `text` null and the rewrite goes on in the background, through
+the same `--worker` as a question, so the study sees closing
+replies too; on `off` nothing is sent and `text` is null. An empty reply or a wrong
+argument ends at 2 with nothing printed, and the drawing then leaves the reply as it
+stands. With `--kept` it answers from kept versions only and never calls the rewriter, for
+a pane drawing its old replies again: on `on` a reply with no kept version — whole, as a
+kept reply, or passage by passage — comes back as the original with an empty reason, and
+on `record` and `off` with `text` null.
+
 The rewriter is found first on PATH, then in a package folder a pi folder's `settings.json`
 names by a local path (relative to that folder, as pi records it), then in the installed
 packages of the Managers', the Runs' and the person's own pi folders (a
@@ -89,6 +130,8 @@ nothing readable) is the same error, never an empty list.
 
     factory plain --of <bead id>   what was kept for that Bead's latest question
     factory plain --mode           {"setting": ...} and nothing else, for the sister package
+    factory plain --reply [--pane <agent name>] [--kept]
+                                   a closing reply on standard input, reworded as above
     factory plain --worker <file>  the background half of record: removes its request file
                                    once read, rewrites and keeps it; not for people to run
     factory words [--json]         the insider words, most often reworded first
@@ -111,7 +154,7 @@ from datetime import datetime, timedelta, timezone
 from factory_core import settings as settings_module
 from factory_core.epics import BeadRecordUnreadable, ancestor_records
 from factory_core.place import BIN, FACTORY_ROOT, LASTING_FOLDER, adopt_person_path, verb_usage
-from factory_core.reads import _deadline_seconds_from_env, bd_json, run_bounded
+from factory_core.reads import _PROCESS_STARTED_AT, AskReadLimits, _deadline_seconds_from_env, bd_json, end_process_group, run_bounded
 
 COMMAND = "plain-voice-reword"
 WORDS_COMMAND = "plain-voice-words"
@@ -124,6 +167,11 @@ FOLDER = os.path.join(FACTORY_ROOT, "plain")
 FOREGROUND_SECONDS = 8
 BACKGROUND_SECONDS = 60
 BACKGROUND_PER_EPIC = 3500
+
+# What a closing reply's limit is counted back by, for the command's start before the
+# process's own start-count in reads.py and for printing the answer: reads.py keeps the
+# same margin between its quiet deadline and the kill that ends its command.
+_REPLY_START_MARGIN_SECONDS = 0.35
 
 KEPT_FOR = timedelta(days=60)
 
@@ -390,8 +438,8 @@ def _collapsed(text):
     return " ".join((text or "").split())
 
 
-def _own_answer_words(repo, bead, epic_id, deadline):
-    """The person's recorded answer words on a Bead and its Epic, under the deadline.
+def _answer_words_on(repo, beads, deadline):
+    """The person's recorded answer words on the Beads named, under the deadline.
 
     One reader: asks.py's `read_answer` over each Bead's comments, so no second reading of
     what an answer is stands here. None where bd could not answer for one of them within
@@ -403,7 +451,7 @@ def _own_answer_words(repo, bead, epic_id, deadline):
     from factory_core.asks import bead_comments, comment_text, read_answer
 
     words = []
-    for who in dict.fromkeys(one for one in (bead, epic_id) if one):
+    for who in beads:
         comments = bead_comments(repo, who, hard_deadline=deadline)
         if comments is None:
             return None
@@ -412,6 +460,11 @@ def _own_answer_words(repo, bead, epic_id, deadline):
             if answer:
                 words.append(answer.words)
     return words
+
+
+def _own_answer_words(repo, bead, epic_id, deadline):
+    """The person's recorded answer words on a Bead and its Epic, under the deadline."""
+    return _answer_words_on(repo, list(dict.fromkeys(one for one in (bead, epic_id) if one)), deadline)
 
 
 def _passages_to_keep(parts, answer_words):
@@ -590,57 +643,30 @@ def _background_time_reason(limit, took, had=None):
     return f"no answer within the {had:g} seconds left to it (reading the background took {took:g} of the {limit:g})"
 
 
-def rewrite_and_keep(payload):
-    """Rewrites one recorded message through the rewriter and keeps both texts, however it ends.
+def _call_rewriter(parts, background, keep, command, env, deadline, limit, gathering_started, left_running=None):
+    """One call of the rewriter on `parts`, to the one deadline the caller set.
 
-    The payload is one question as `factory ask` wrote it: bead, kind, question, its round
-    parts where it has them, the folder it was asked in and the setting it runs under. Answers
-    the kept record. Every asking is reworded again — a question put again, on its Bead or
-    another, is never handed a version kept for an earlier asking, whose record of his words
-    may not be this Bead's — and replaces that Bead's own file. A kept file is left for every
-    ending, failures included, so the study sees what would have been shown and why it was
-    not. One deadline bounds the rewrite: every bd read gathering its background and the
-    rewriter alike run to it, the limit being the background one on record and the foreground
-    one on on, so a busy bd cannot hold the call past it; where those reads took the time,
-    the kept reason says how long they took and how long the rewriter had. Old files are
-    cleared only after this rewrite is kept, under a fresh deadline of the same length.
+    Hands it the parts, the background and the passages to keep, and answers how the call
+    ended — `reworded`, `absent`, `too slow`, `refused`, `empty` or `unreadable`, in the
+    words the module's head gives them — with the plain parts (the originals on every
+    ending but `reworded`), the reason in words already written for the kept file, the
+    tokens and model where the rewriter named them, and the seconds the call itself took.
+    Where gathering the background used the time, the reason says how long it took and how
+    long the rewriter had, instead of blaming the rewriter. The one place a question and a
+    closing reply run the rewriter, so neither grows a second ending of its own. Given a
+    list as `left_running`, a rewriter cut off at the deadline is left standing in it for
+    the caller to end after answering its reader (a closing reply's foreground caller).
     """
-    bead, kind = payload.get("bead"), payload.get("kind")
-    question, round_parts = payload.get("question", ""), payload.get("round")
-    parts = parts_for(question, round_parts)
     plain_parts = dict(parts)
     ending, reason, tokens, seconds, model = "absent", "", None, 0.0, None
-    running_mode = payload.get("mode") or mode()
-    limit = _limit_seconds(running_mode)
-    kept_path = _kept_path(bead, question)
-    command = rewriter_command()
-    # The rewriter's environment is built before the deadline starts, so adopting the
-    # person's PATH is never time taken from the rewrite itself.
-    env = _rewriter_env() if command is not None else None
-    deadline = time.monotonic() + limit
-    gathering_started = time.monotonic()
-    if payload.get("repo") and bead:
-        bead_record, epic, background_read = _bead_and_epic(payload.get("repo"), bead, deadline)
-        background = _background_from(bead_record, epic)
-    else:
-        bead_record, epic, background, background_read = None, None, "", False
-    # Where the walk up to the Epic broke, his answers on it never arrived either: they
-    # are unread, not none, however the Bead's own comments read. His passages are judged
-    # for this Bead alone, and handed over to keep on every asking.
-    epic_id = epic.get("id") if epic else None
-    answer_words = None if not background_read else _own_answer_words(payload.get("repo"), bead, epic_id, deadline)
     if command is None:
         reason = f"{COMMAND} is not installed on this Mac"
     elif time.monotonic() >= deadline:
         ending = "too slow"
         reason = _background_time_reason(limit, round(time.monotonic() - gathering_started, 3))
     else:
-        request = json.dumps({
-            "parts": parts,
-            "background": background,
-            "keep": _passages_to_keep(parts, answer_words),
-        })
-        # Gathering the answers may itself have used the time up: then the rewriter is
+        request = json.dumps({"parts": parts, "background": background, "keep": keep})
+        # Gathering the background may itself have used the time up: then the rewriter is
         # never started, and the reason below says whose time it was.
         deadline_passed = time.monotonic() >= deadline
         started = time.monotonic()
@@ -648,7 +674,7 @@ def rewrite_and_keep(payload):
         rewriter_had = round(deadline - started, 3)
         failed_to_start = False
         try:
-            result = run_bounded([command], hard_deadline=deadline, input=request, env=env, process_group=True)
+            result = run_bounded([command], hard_deadline=deadline, input=request, env=env, process_group=True, left_running=left_running)
         except OSError as error:
             result, reason = None, f"{COMMAND} could not be started ({error.strerror or error})"
             ending, failed_to_start = "absent", True
@@ -689,6 +715,49 @@ def rewrite_and_keep(payload):
                 ending, reason = "unreadable", "the rewriter could not read its input"
             else:
                 ending, reason = "unreadable", f"the rewriter ended with status {result.returncode} and printed nothing readable"
+    return plain_parts, ending, reason, tokens, seconds, model
+
+
+def rewrite_and_keep(payload):
+    """Rewrites one recorded message through the rewriter and keeps both texts, however it ends.
+
+    The payload is one question as `factory ask` wrote it: bead, kind, question, its round
+    parts where it has them, the folder it was asked in and the setting it runs under. Answers
+    the kept record. Every asking is reworded again — a question put again, on its Bead or
+    another, is never handed a version kept for an earlier asking, whose record of his words
+    may not be this Bead's — and replaces that Bead's own file. A kept file is left for every
+    ending, failures included, so the study sees what would have been shown and why it was
+    not. One deadline bounds the rewrite: every bd read gathering its background and the
+    rewriter alike run to it, the limit being the background one on record and the foreground
+    one on on, so a busy bd cannot hold the call past it; where those reads took the time,
+    the kept reason says how long they took and how long the rewriter had. Old files are
+    cleared only after this rewrite is kept, under a fresh deadline of the same length.
+    """
+    bead, kind = payload.get("bead"), payload.get("kind")
+    question, round_parts = payload.get("question", ""), payload.get("round")
+    parts = parts_for(question, round_parts)
+    running_mode = payload.get("mode") or mode()
+    limit = _limit_seconds(running_mode)
+    kept_path = _kept_path(bead, question)
+    command = rewriter_command()
+    # The rewriter's environment is built before the deadline starts, so adopting the
+    # person's PATH is never time taken from the rewrite itself.
+    env = _rewriter_env() if command is not None else None
+    deadline = time.monotonic() + limit
+    gathering_started = time.monotonic()
+    if payload.get("repo") and bead:
+        bead_record, epic, background_read = _bead_and_epic(payload.get("repo"), bead, deadline)
+        background = _background_from(bead_record, epic)
+    else:
+        bead_record, epic, background, background_read = None, None, "", False
+    # Where the walk up to the Epic broke, his answers on it never arrived either: they
+    # are unread, not none, however the Bead's own comments read. His passages are judged
+    # for this Bead alone, and handed over to keep on every asking.
+    epic_id = epic.get("id") if epic else None
+    answer_words = None if not background_read else _own_answer_words(payload.get("repo"), bead, epic_id, deadline)
+    plain_parts, ending, reason, tokens, seconds, model = _call_rewriter(
+        parts, background, _passages_to_keep(parts, answer_words), command, env, deadline, limit, gathering_started,
+    )
     record = {
         "bead": bead,
         "kind": kind,
@@ -713,6 +782,27 @@ def rewrite_and_keep(payload):
     return record
 
 
+def _spawn_worker(payload, key_text):
+    """Starts `factory plain --worker` detached on one request file beside the kept files.
+
+    The one background start, for a question on `record` and a closing reply alike: the
+    request stands in `payload` as JSON in a file named by the hash of `key_text` and this
+    process's number, and the worker runs in the payload's folder where it stands. The
+    caller returns at once; the worker removes the request file as soon as it has read it.
+    """
+    os.makedirs(FOLDER, exist_ok=True)
+    request = os.path.join(FOLDER, f"{_key(key_text)}-{os.getpid()}.request.json")
+    _write(request, payload)
+    subprocess.Popen(
+        [os.path.join(BIN, "factory"), "plain", "--worker", request],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        cwd=payload["repo"] if payload.get("repo") and os.path.isdir(payload["repo"]) else None,
+        start_new_session=True,
+    )
+
+
 def question_recorded(bead, kind, question, round_parts=None, repo=None):
     """Records one written question for plain words, under the setting as it stands now.
 
@@ -735,17 +825,7 @@ def question_recorded(bead, kind, question, round_parts=None, repo=None):
     }
     try:
         if current == "record":
-            os.makedirs(FOLDER, exist_ok=True)
-            request = os.path.join(FOLDER, f"{_key(question)}-{os.getpid()}.request.json")
-            _write(request, payload)
-            subprocess.Popen(
-                [os.path.join(BIN, "factory"), "plain", "--worker", request],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                cwd=payload["repo"] if os.path.isdir(payload["repo"]) else None,
-                start_new_session=True,
-            )
+            _spawn_worker(payload, question)
         else:
             rewrite_and_keep(payload)
     except OSError as error:
@@ -777,8 +857,549 @@ def _show_kept(record):
     return "\n".join(lines)
 
 
+def _agent_for_pane(pane, folder):
+    """Who a closing reply's pane name is: its folder, Epic and role, from the Managers' record.
+
+    The name is a Manager's label, and `factory_core/managers.py`'s `last_known` is the one
+    reader for what a label was last known as, running or gone. A label it knows nothing of
+    — and no pane name at all, which is one of the person's own pi sessions — stands for the
+    folder the caller is in, with no Epic and no role: no background is added for it. A
+    record that cannot be read falls back the same way rather than stopping the drawing: a
+    reply with no background is still reworded, and one whose record could be read is not
+    guessed at from the label's spelling, which `bin/pm-pane` may have shortened.
+    """
+    agent = {"pane": pane, "folder": folder, "epic": "", "role": ""}
+    if not pane:
+        return agent
+    try:
+        from factory_core.managers import last_known
+
+        manager = last_known(pane)
+    except Exception:
+        manager = None
+    if manager is not None:
+        agent.update(folder=manager.folder or folder, epic=manager.epic or "", role=manager.role or "")
+    return agent
+
+
+def _reply_background(agent, deadline):
+    """A closing reply's background, read bead by bead under the deadline.
+
+    An Epic agent's background is the Problem Statement and Solution parts of its Epic's
+    Spec; a Project Manager's is its project's root Bead's description; anyone else's -
+    the GM, a name no record knows, and the person's own sessions, who get no background -
+    is empty. `readable` is False where bd could not answer: missing, never none. This is
+    the background half of the record worker's fallback, where the background limit gives
+    the bead-by-bead reads room; on `on` the background comes from the one export instead
+    (`_background_from_export`).
+    """
+    folder, epic = agent.get("folder"), agent.get("epic") or ""
+    if epic and folder:
+        record, epic_record, readable = _bead_and_epic(folder, epic, deadline)
+        return _background_from(record, epic_record), readable
+    if agent.get("role") == "pm" and folder:
+        from factory_core.projects import root_beads
+
+        roots = root_beads(folder, hard_deadline=deadline)
+        if roots:
+            return (roots[0].get("description") or "").strip(), True
+        return "", roots is not None
+    return "", False
+
+
+def _reply_export(agent, deadline):
+    """One export of the agent's project Beads, bounded by the caller's deadline.
+
+    The one Beads read a closing reply gathers from: the background text, the parent
+    map a reused passage is judged by, and the comments his answers are read from,
+    however many Beads the Epic holds - one `bd export` through
+    projects.exported_beads, cut off at `deadline` (the rewriter's own deadline), so
+    it can never carry the call past it. None where it does not answer inside that
+    bound - missing, never read as no Beads - and the caller then falls back as its
+    docstring says.
+    """
+    repo = agent.get("folder")
+    remaining = deadline - time.monotonic()
+    if not repo or remaining <= 0:
+        return None
+    from factory_core.projects import exported_beads
+
+    try:
+        return exported_beads(repo, limits=AskReadLimits(remaining, remaining))
+    except Exception:
+        return None
+
+
+def _background_from_export(agent, exported):
+    """A closing reply's background and its Epic, taken from the one export read.
+
+    An Epic agent's is the Problem Statement and Solution parts of its Epic's Spec, its
+    Epic row read from the export; a Project Manager's is its project's root Bead's
+    description, the earliest root among the exported Beads; anyone else's is empty.
+    """
+    epic = agent.get("epic") or ""
+    if epic:
+        for row in exported:
+            if row.get("id") == epic:
+                return _spec_parts(row.get("description") or ""), epic
+        return "", epic
+    if agent.get("role") == "pm":
+        from factory_core.projects import roots_among
+
+        roots = roots_among(exported)
+        if roots:
+            return (roots[0].get("description") or "").strip(), None
+    return "", None
+
+
+def _parents_from(exported):
+    """The parent map of one export's Beads: each Bead to the Bead it sits under, or None.
+
+    An export row names its parent in its dependencies, as a `parent-child` entry
+    pointing at it; a row that also carries the parent itself, as a list answer does,
+    is read the same way. A Bead under nothing maps to None.
+    """
+    parents = {}
+    for row in exported:
+        parent = row.get("parent")
+        if not parent:
+            for dependency in row.get("dependencies") or []:
+                if isinstance(dependency, dict) and dependency.get("type") == "parent-child":
+                    parent = dependency.get("depends_on_id")
+                    break
+        parents[row["id"]] = parent or None
+    return parents
+
+
+def _epic_descendants(parents, epic):
+    """Every Bead under an Epic in a parent map, at any depth, the Epic itself aside."""
+    children = {}
+    for bead, parent in parents.items():
+        if parent:
+            children.setdefault(parent, []).append(bead)
+    found, stack = set(), [epic]
+    while stack:
+        for child in children.get(stack.pop(), []):
+            if child not in found:
+                found.add(child)
+                stack.append(child)
+    return found
+
+
+def _reply_answer_words(epic_id, exported, parents):
+    """His recorded answer words judging a closing reply's quoted passages, from one export.
+
+    For an Epic agent, his answers on that Epic and every Bead under it — the same Beads,
+    walked on the same parent map, whose kept versions the reply may reuse; for an agent
+    with no Epic, his answers on every Bead of the project the export was read from. None
+    where the export did not answer: an answer that never arrived is missing, and the
+    caller hands every quoted passage over rather than guess at his words.
+    """
+    if exported is None:
+        return None
+    from factory_core.asks import comment_text, read_answer
+
+    wanted = ({epic_id} | _epic_descendants(parents, epic_id)) if epic_id else set(parents)
+    words = []
+    for row in exported:
+        if row.get("id") not in wanted:
+            continue
+        for comment in row.get("comments") or []:
+            answer = read_answer(comment_text(comment))
+            if answer:
+                words.append(answer.words)
+    return words
+
+
+# What the pane reads where a reply was not reworded, ending by ending: one plain sentence
+# each, with no times or counts in it. The detailed reason (how long each part took, the
+# rewriter's own words) stays in the kept file, which the study reads.
+_REPLY_REASONS = {
+    "absent": "The plain-words tool could not be found or started on this Mac, so this is shown as written.",
+    "too slow": "The plain-words tool took too long to answer, so this is shown as written.",
+    "refused": "The plain-words tool would not reword this, so this is shown as written.",
+    "empty": "The plain-words tool gave no version, so this is shown as written.",
+    "unreadable": "The plain-words tool gave an answer that could not be read, so this is shown as written.",
+}
+
+
+def _plain_reason(ending):
+    """The reason a closing reply shows its reader for one ending, in plain words."""
+    return _REPLY_REASONS.get(ending, "The plain-words tool could not reword this, so this is shown as written.")
+
+
+# What blank lines part a reply at: a run of one or more blank lines standing between
+# whole blocks, each block a passage a kept version may stand for.
+_BLOCK_SEPARATOR = re.compile(r"(\n[ \t\r]*\n(?:[ \t\r]*\n)*)")
+
+
+def _reply_segments(reply):
+    """A reply parted into its whole blocks and the blank-line runs between them, in order.
+
+    Answers `(kind, text)` segments: `block` for each block, what blank lines part, and
+    `text` for each such run between blocks. A block is never parted here: no search for a
+    kept version looks inside one, so no Markdown mark inside it is ever parted from its
+    partner by taking a passage out of the middle of the block.
+    """
+    segments = []
+    for at, piece in enumerate(_BLOCK_SEPARATOR.split(reply or "")):
+        if at % 2:
+            segments.append(("text", piece))
+        elif piece:
+            segments.append(("block", piece))
+    return segments
+
+
+def _kept_records():
+    """Every kept record standing in the plain folder, unreadable files passed over as none."""
+    try:
+        names = os.listdir(FOLDER)
+    except OSError:
+        return []
+    records = []
+    for name in names:
+        if name.endswith(".request.json") or not name.endswith(".json"):
+            continue
+        record = _load_kept(os.path.join(FOLDER, name))
+        if record:
+            records.append(record)
+    return records
+
+
+def _record_for_agent(record, agent, deadline, checked, parents=None):
+    """Whether a kept record's Bead is one whose version this agent's reply may reuse.
+
+    The same project first — the record's folder and the agent's standing for one main
+    checkout — then, for an Epic agent, that Epic itself or a Bead under it: walked up
+    the parent map of the one export where it answered (`parents`), and otherwise up
+    the parent chain in the record's own repo under the deadline; for an agent with no
+    Epic, any Bead of the project. A walk bd could not finish is not eligible: reuse
+    is never guessed.
+    """
+    key = id(record)
+    if key in checked:
+        return checked[key]
+    eligible = False
+    repo, folder, bead = record.get("repo"), agent.get("folder"), record.get("bead")
+    if repo and folder and bead:
+        from factory_core.projects import main_checkout, same_repo
+
+        if same_repo(main_checkout(repo), main_checkout(folder)):
+            epic = agent.get("epic") or ""
+            if not epic or bead == epic:
+                eligible = True
+            elif parents is not None:
+                seen, current = set(), bead
+                while current and current not in seen and current != epic:
+                    seen.add(current)
+                    current = parents.get(current)
+                eligible = current == epic
+            else:
+                try:
+                    eligible = any(found.get("id") == epic for found in ancestor_records(repo, bead, hard_deadline=deadline))
+                except BeadRecordUnreadable:
+                    eligible = False
+    checked[key] = eligible
+    return eligible
+
+
+def _reused_blocks(segments, agent, deadline, parents, records):
+    """The passages of a reply, as whole blocks, that already have a kept version this agent may reuse.
+
+    A passage is one or more whole blocks: it is reused when those blocks together, with
+    Markdown marks and runs of spaces taken out, are exactly a kept question or the text
+    of one question of a kept round, on an eligible Bead (`_record_for_agent` says which).
+    The newest kept version stands where two Beads kept the same words, and the longest
+    passage stands where passages overlap. Answers segment spans `(start, end, kept
+    plain text)` in order. Words inside a block that also holds something else are no
+    passage here and are reworded with the block whole. A reply kept whole is not a
+    passage here: `_reply_answer` answers that from its own file before this search runs.
+    """
+    # The reply's own runs first: eligibility walks a Bead's parent chain, so only a
+    # record whose passage stands in the reply as whole blocks is ever judged by it.
+    blocks = [at for at, (kind, _text) in enumerate(segments) if kind == "block"]
+    runs = []
+    for position, start in enumerate(blocks):
+        for end_position in range(position, len(blocks)):
+            end = blocks[end_position] + 1
+            key = _normalized("".join(text for _kind, text in segments[start:end]))
+            if key:
+                runs.append((start, end, key))
+    if not runs:
+        return []
+    wanted = {key for _start, _end, key in runs}
+    passages, checked = {}, {}
+    for record in records:
+        if record.get("kind") == "reply" or record.get("ending") != "reworded":
+            continue
+        items = [(record.get("question") or "", record.get("plain_question") or "")]
+        originals = record.get("original") if isinstance(record.get("original"), dict) else {}
+        plains = record.get("plain") if isinstance(record.get("plain"), dict) else {}
+        for name, original in originals.items():
+            if re.fullmatch(r"q\d+_text", name) and isinstance(original, str) and isinstance(plains.get(name), str):
+                items.append((original, plains[name]))
+        at = str(record.get("at") or "")
+        for original, plain in items:
+            if not original.strip() or not plain.strip():
+                continue
+            key = _normalized(original)
+            if key not in wanted:
+                continue
+            if not _record_for_agent(record, agent, deadline, checked, parents):
+                continue
+            if key not in passages or at > passages[key][1]:
+                passages[key] = (plain, at)
+    if not passages:
+        return []
+    candidates = [(start, end, passages[key][0], passages[key][1], len(key)) for start, end, key in runs if key in passages]
+    candidates.sort(key=lambda one: one[3], reverse=True)
+    candidates.sort(key=lambda one: (-one[4], one[0]))
+    spans, taken = [], []
+    for start, end, plain, _at, _length in candidates:
+        if any(start < taken_end and taken_start < end for taken_start, taken_end in taken):
+            continue
+        taken.append((start, end))
+        spans.append((start, end, plain))
+    spans.sort(key=lambda one: one[0])
+    return spans
+
+
+def _reply_pieces(segments, spans):
+    """A reply as literal, reused and to-be-reworded pieces, and the parts to send.
+
+    Each part is a run of whole blocks between two reused passages or the reply's ends,
+    the blank-line runs inside the run standing in the part and those beside a reused
+    passage standing outside it as literal text, so only the other blocks are handed to
+    the rewriter, whole, and the reply's own spacing comes back around whatever it
+    answers. A run holding no letter at all — marks or a bare number alone — stays
+    literal text and is never sent: a model is not called on bare punctuation.
+    """
+    pieces, parts, buffer = [], {}, []
+    kept_blocks = {at for start, end, _plain in spans for at in range(start, end) if segments[at][0] == "block"}
+    starts = {start: (end, plain) for start, end, plain in spans}
+
+    def run():
+        if not buffer:
+            return
+        text = "".join(buffer)
+        buffer.clear()
+        if any(char.isalpha() for char in text):
+            name = f"part{len(parts) + 1}"
+            parts[name] = text
+            pieces.append(("part", name))
+        else:
+            pieces.append(("text", text))
+
+    at = 0
+    while at < len(segments):
+        if at in starts:
+            run()
+            end, plain = starts[at]
+            pieces.append(("kept", plain))
+            at = end
+            continue
+        kind, text = segments[at]
+        if kind == "block":
+            buffer.append(text)
+        elif (
+            at > 0
+            and segments[at - 1][0] == "block"
+            and at - 1 not in kept_blocks
+            and at + 1 < len(segments)
+            and segments[at + 1][0] == "block"
+            and at + 1 not in kept_blocks
+        ):
+            buffer.append(text)
+        else:
+            run()
+            pieces.append(("text", text))
+        at += 1
+    run()
+    return pieces, parts
+
+
+def _assembled(pieces, plain_parts):
+    """A reply put back together: literal text, kept passages and reworded parts in order."""
+    return "".join(plain_parts[piece[1]] if piece[0] == "part" else piece[1] for piece in pieces)
+
+
+def _reply_answer(reply, pane, running_mode, kept_only, folder, prune_after=True):
+    """One closing reply answered: the text to draw, its plain reason, and whether it was kept.
+
+    Answers `(text, reason, kept, reply_deadline, left_running)`: `reason` is one plain
+    sentence from `_plain_reason` (the detailed wording stays in the kept file),
+    `reply_deadline` bounds the whole call, and `left_running` holds a rewriter cut off
+    at that deadline, left standing for the caller to end after it has printed its
+    answer (reads.end_process_group), empty where nothing was cut off. A reply already
+    kept whole for this pane comes back in that version without a call. Otherwise its reused passages stand in their kept versions
+    and, unless `kept_only`, the rest is reworded through the one caller and the whole
+    reply, its version and the model that read it are kept in one file named by the
+    reply's hash, however the call ended, as a question's file is — a keeping that fails
+    is warned on standard error and the finished reply is still answered. With
+    `kept_only` nothing is called and nothing kept: the rest stands as written and the
+    reason is empty. Old files are cleared after a keeping, as after a question's,
+    inside this call unless `prune_after` hands that to a foreground caller, which
+    prints its answer first and clears after, inside the same deadline.
+
+    The answer is printed at the limit: it is counted from this command's own start
+    (reads' process start, where this process is the command, and from here in a
+    longer-lived caller), less a small margin for the start before that count and for
+    the printing, and a rewriter cut off there is ended by the caller afterwards, so
+    the grace for ending it is neither waited on by the reader nor taken from the
+    rewriter's time. Every Beads read gathering makes is the one export (the background,
+    the parent map and his answers from it), bounded by the same deadline, except on
+    `record`, where a
+    failed export falls back to the bead-by-bead reads the long limit allows. The
+    limit is the background one when this runs in a `--worker` on `record`.
+    """
+    limit = _limit_seconds(running_mode)
+    started_at = time.monotonic()
+    # Counted from this command's own start, less the margin for the start before it
+    # and for printing the answer. Where this process started long before the call, it
+    # is not the command answering a reply now, so the count runs from here instead.
+    counted_from = _PROCESS_STARTED_AT if started_at - _PROCESS_STARTED_AT < limit else started_at
+    margin = 0.0 if kept_only else _REPLY_START_MARGIN_SECONDS
+    reply_deadline = counted_from + limit - margin
+    gathering_started = started_at
+    command, env = None, None
+    if not kept_only:
+        command = rewriter_command()
+        env = _rewriter_env() if command is not None else None
+    agent = _agent_for_pane(pane, folder)
+    whole = kept_for(None, reply)
+    if whole and whole.get("kind") == "reply" and whole.get("ending") == "reworded" and whole.get("pane") == pane and whole.get("plain_question"):
+        return whole["plain_question"], "", False, reply_deadline, []
+    records = _kept_records()
+    segments = _reply_segments(reply)
+    background, epic_id, background_read, exported, parents = "", agent.get("epic") or None, False, None, None
+    if not kept_only:
+        # One Beads read gathers all three: the background, the parent map reuse is
+        # judged by, and the comments his answers are read from. It is read where any
+        # of the three is needed - a background to send, a passage that may reuse
+        # under an Epic, or a quote in the reply - and bounded by the same deadline
+        # as the rewriter. Reuse under no Epic needs no parent map.
+        if epic_id or agent.get("role") == "pm" or '"' in reply or "“" in reply:
+            exported = _reply_export(agent, reply_deadline)
+            if exported is not None:
+                parents = _parents_from(exported)
+                background, epic_id = _background_from_export(agent, exported)
+                background_read = True
+            elif running_mode == "record":
+                # The background worker has the long limit to spend: the bead-by-bead
+                # reads and parent walks it allows, where the one export failed.
+                background, background_read = _reply_background(agent, reply_deadline)
+                parents = None
+            else:
+                # On `on` no parent is walked bead by bead: an empty map reuses
+                # nothing for an Epic agent (a Project Manager's scope needs no map),
+                # and with no export his answers are unread, so every quote is kept.
+                parents = {}
+    pieces, parts = _reply_pieces(segments, _reused_blocks(segments, agent, reply_deadline, parents, records))
+    if kept_only or not parts:
+        return _assembled(pieces, parts), "", False, reply_deadline, []
+    # His answers come from that same export, and only where a part holds a quoted
+    # passage to judge: a reply with no quote in its rest pays nothing for them.
+    answer_words = _reply_answer_words(epic_id, exported, parents) if any('"' in part or "“" in part for part in parts.values()) else []
+    left_running = []
+    plain_parts, ending, reason, tokens, seconds, model = _call_rewriter(
+        parts, background, _passages_to_keep(parts, answer_words), command, env, reply_deadline, limit, gathering_started, left_running,
+    )
+    final = _assembled(pieces, plain_parts)
+    record = {
+        "bead": None,
+        "kind": "reply",
+        "repo": agent.get("folder"),
+        "pane": pane,
+        "epic": agent.get("epic") or None,
+        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "mode": running_mode,
+        "seconds": seconds,
+        "ending": ending,
+        "reason": reason,
+        "tokens": tokens,
+        "model": model,
+        "background_read": background_read,
+        "original": {"reply": reply},
+        "plain": {"reply": final},
+        "question": reply,
+        "plain_question": final,
+        "round": None,
+        "plain_round": None,
+    }
+    kept = False
+    try:
+        _write(_kept_path(None, reply), record)
+        kept = True
+    except OSError as error:
+        sys.stderr.write(f"factory: warning: this reply's plain version could not be kept ({error.strerror or error})\n")
+    if kept and prune_after:
+        _prune(time.monotonic() + limit)
+    return final, ("" if ending == "reworded" else _plain_reason(ending)), kept, reply_deadline, left_running
+
+
+def _reply_command(argv):
+    """`factory plain --reply [--pane <agent name>] [--kept]`: one closing reply on standard input.
+
+    Prints one JSON object — `setting`, `text`, `reason` — at exit 0, as the module's head
+    gives them. A wrong argument or an empty reply ends at 2 with nothing printed, so the
+    drawing that called it leaves the reply as it stands.
+    """
+    pane, kept, seen, at = None, False, set(), 0
+    while at < len(argv):
+        argument = argv[at]
+        if argument == "--reply" and "reply" not in seen:
+            seen.add("reply")
+            at += 1
+        elif argument == "--kept" and "kept" not in seen:
+            seen.add("kept")
+            kept = True
+            at += 1
+        elif argument == "--pane" and "pane" not in seen and at + 1 < len(argv) and argv[at + 1] and not argv[at + 1].startswith("-"):
+            seen.add("pane")
+            pane = argv[at + 1]
+            at += 2
+        else:
+            sys.exit(2)
+    if "reply" not in seen:
+        sys.exit(2)
+    text = sys.stdin.read()
+    if not text.strip():
+        sys.exit(2)
+    current = mode()
+    if kept:
+        if current == "on":
+            drawn, _reason, _kept_file, _reply_deadline, _left = _reply_answer(text, pane, "on", True, os.getcwd())
+            print(json.dumps({"setting": "on", "text": drawn, "reason": ""}))
+        else:
+            print(json.dumps({"setting": current, "text": None, "reason": ""}))
+        return
+    if current == "off":
+        print(json.dumps({"setting": "off", "text": None, "reason": ""}))
+        return
+    if current == "record":
+        try:
+            _spawn_worker({"kind": "reply", "reply": text, "pane": pane, "repo": os.getcwd(), "mode": "record"}, text)
+        except OSError as error:
+            sys.stderr.write(f"factory: warning: this reply could not be handed to the plain-words rewriter ({error.strerror or error})\n")
+        print(json.dumps({"setting": "record", "text": None, "reason": ""}))
+        return
+    drawn, reason, kept_file, reply_deadline, left_running = _reply_answer(text, pane, "on", False, os.getcwd(), prune_after=False)
+    print(json.dumps({"setting": "on", "text": drawn, "reason": reason}), flush=True)
+    # The answer stands printed: now end a rewriter cut off at the limit, however long
+    # ending its group takes, so it holds neither the drawing nor anything afterwards.
+    for process in left_running:
+        end_process_group(process)
+    if kept_file:
+        # The clearing of old files runs after the answer is printed, for at most a
+        # second and never past the call's own deadline: it must not hold the drawing.
+        _prune(min(reply_deadline, time.monotonic() + 1.0))
+
+
 def plain(argv):
-    """`factory plain --of <bead id>`, `--mode`, or `--worker <file>` (see the top of this module)."""
+    """`factory plain --of <bead id>`, `--mode`, `--reply`, or `--worker <file>` (see the top of this module)."""
+    if "--reply" in argv:
+        _reply_command(argv)
+        return
     if argv == ["--mode"]:
         print(json.dumps({"setting": mode()}))
         return
@@ -806,7 +1427,12 @@ def plain(argv):
                 os.unlink(request)
             except OSError:
                 pass
-            rewrite_and_keep(payload)
+            if payload.get("kind") == "reply":
+                _text, _reason, _kept, _deadline, left_running = _reply_answer(payload.get("reply", ""), payload.get("pane"), payload.get("mode") or "record", False, payload.get("repo") or os.getcwd())
+                for process in left_running:
+                    end_process_group(process)
+            else:
+                rewrite_and_keep(payload)
         except (OSError, ValueError) as error:
             sys.stderr.write(f"factory: warning: a background plain-words rewrite could not be kept ({error}): {request}\n")
         finally:
@@ -815,7 +1441,7 @@ def plain(argv):
             except OSError:
                 pass
         return
-    sys.exit(f"factory: plain takes --of <bead id>, --mode or --worker <file>\n{verb_usage('plain')}")
+    sys.exit(f"factory: plain takes --of <bead id>, --mode, --reply or --worker <file>\n{verb_usage('plain')}")
 
 
 def _glossary_terms():

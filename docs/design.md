@@ -42,6 +42,7 @@ Each fact has one writer and one reader, and everything else asks that reader. T
 | Starts that wait | `run-requests/`, one file for each, written by `bin/run-slots` and taken back with `factory unqueue` | `factory runs` |
 | Managers, sessions, tokens, guides opened | `record.db`, written by each agent about itself | `factory managers`, `factory sessions`, `factory costs`, `factory guides` |
 | What happened | `news.jsonl`, with a bookmark for each reader | `factory news` |
+| Messages in plain words, questions and closing replies as written and his version | one kept file for each message in the Factory's `plain/` folder, aged out after 60 days | `bin/factory_core/plain.py`, through `factory plain` |
 | This Mac's choices | the Profile | `factory settings`, the Settings page |
 | A project's own choices, of who approves its Specs and how it lands | `.archon/.env` in its main checkout | `factory settings <KEY> --here` |
 | Which add-ons each pi loads | the list in `bin/factory_core/addons.py` and this Mac's `ADDONS` | `factory settings ADDONS` |
