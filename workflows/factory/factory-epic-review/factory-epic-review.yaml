@@ -313,8 +313,9 @@ nodes:
             $LOOP_PREV.verdict.output.earlier_findings
 
             This Run reviews a whole Epic as one change, not one Bead. The Bead below is the
-            Epic: its description is the Spec, and every Bead under it is part of the change.
-            Read each one (`bd list --parent <the Epic's id>`, then `bd show <child id>`) and
+            Epic: its description is the Spec, and every Bead under it is part of the change,
+            with one line for each of them below, after the Epic.
+            Open each one whole (`bd show <child id>`) and
             judge the diff criterion by criterion against the Spec and every child's
             acceptance criteria together: no less than the Spec asks, no more than it asks,
             and nothing left half-done in one Bead that another was to finish.

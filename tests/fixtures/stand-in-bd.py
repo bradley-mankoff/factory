@@ -4,9 +4,9 @@
 It answers the calls the Factory and its tests make, in bd's own shapes, and refuses any other call or
 option. tests/stand-in-bd.test.ts makes each of those calls on the real bd too and compares the answers,
 so a call or an option added here is added there. Four things are not as in bd: a list comes in the
-order the Beads were made, `show` without --json prints the heading of bd's prose alone, `init` writes
-its files with one line each and hangs no git hooks, and a Bead a test wrote into the store may name in
-`waits_for` the Beads that must close before it is ready.
+order the Beads were made, `show` without --json prints bd's heading, DESCRIPTION and COMMENTS unwrapped
+and padded with blanks as bd pads them, `init` writes its files with one line each and hangs no git hooks,
+and a Bead a test wrote into the store may name in `waits_for` the Beads that must close before it is ready.
 
 It changes a Dolt manifest on every write, as bd does. Called in one repo for another with -C, its lists
 come back empty, as bd's do where the caller's repo has the contributor role and the project routes
@@ -18,8 +18,9 @@ refusal, so a test can count how often a caller asked. A project's lessons (`mem
 stand in `.beads/stand-in-memories.json` beside the Beads, as {key: text}.
 
 When BD_STATE names a file, the Beads live there instead of in the repo: a JSON object holding
-the Beads as a list under "beads", with two hooks a test names in the same object: "unreadable"
-(Bead ids whose `show` fails, as a broken Beads read does) and "waitingExtras" (raw entries a
+the Beads as a list under "beads", with hooks a test names in the same object: "unreadable"
+(Bead ids whose `show` fails, as a broken Beads read does), "unlistable" (parent ids whose children
+`list --parent` refuses to list) and "waitingExtras" (raw entries a
 `list --label waiting-on-human` answers beside the Beads, malformed ones included). The
 contributor routing above does not apply then: the file is the store, wherever the caller stands.
 Five environment hooks stand in for a bd that refuses one write: BD_FAIL_LABEL (the label whose
@@ -227,10 +228,12 @@ with open(store, encoding="utf8") as handle:
 if isinstance(state, dict):
     beads = state.get("beads", [])
     unreadable = state.get("unreadable", [])
+    unlistable = state.get("unlistable", [])
     waiting_extras = state.get("waitingExtras", [])
 else:
     beads = state
     unreadable = []
+    unlistable = []
     waiting_extras = []
 
 
@@ -388,6 +391,24 @@ def commented(bead):
     return [{"id": str(number), "issue_id": bead["id"], "author": "t", **comment} for number, comment in enumerate(bead.get("comments", []))]
 
 
+def prose(bead):
+    """A Bead as `show` prints it for a person: heading, DESCRIPTION and COMMENTS, padded as bd pads them."""
+    lines = [heading(bead)]
+    description = bead.get("description") or ""
+    if description:
+        lines += ["", "DESCRIPTION", ""]
+        lines += [("  " + line).ljust(78) for line in description.splitlines()]
+    comments = bead.get("comments", [])
+    if comments:
+        lines += ["", "COMMENTS"]
+        for comment in comments:
+            lines.append(f"  {comment.get('created_at', '')} t")
+            lines.append("    ")
+            lines += [("      " + line).ljust(82) for line in comment.get("text", "").splitlines()]
+            lines.append("")
+    return "\n".join(lines)
+
+
 def memories_path():
     """Where this project's lessons stand in the stand-in: beside the Beads store."""
     return os.path.join(os.path.dirname(store), "stand-in-memories.json")
@@ -432,6 +453,9 @@ elif verb == "export":
     for bead in beads:
         print(json.dumps(row(bead)))
 elif verb in ("list", "ready"):
+    if verb == "list" and option("--parent") in unlistable:
+        sys.stderr.write(f"bd: could not list the children of {option('--parent')}\n")
+        sys.exit(1)
     skipped = option("--exclude-type", default="").split(",")
     found = [bead for bead in beads if bead.get("issue_type", "task") not in skipped]
     if verb == "ready":
@@ -492,7 +516,7 @@ elif verb == "show":
             print(json.dumps({"error": "no issues found matching the provided IDs", "schema_version": 1, "hint": "some IDs may reference"
                               " deleted/purged records with no trace left in the live database — try 'bd history <id>' to check"}))
         sys.exit(1)
-    print(json.dumps([row(bead) for bead in found]) if "--json" in given else "\n".join(heading(bead) for bead in found))
+    print(json.dumps([row(bead) for bead in found]) if "--json" in given else "\n".join(prose(bead) for bead in found))
 elif verb == "comments add":
     bead = the_bead(words[0], 'Error: resolving {id}: no issue found matching "{id}"')
     if os.environ.get("BD_FAIL_COMMENTS") == words[0]:
