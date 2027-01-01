@@ -1,12 +1,12 @@
 """Whether an Epic is ready to land, answered in seconds with no model call.
 
-bin/epic-ready asks `ready_to_land` for the Epic Owner, `factory land` asks it in
-its own process, and `factory_core/building.py` asks it before it starts an
-Epic's final review. It answers True, and says nothing, only when every child Bead of the
-Epic is closed or carries the `after-landing` label, the label `factory land` already
+`factory land` asks `ready_to_land` in its own process for the Epic Manager,
+and `factory_core/building.py` asks it before it starts an Epic's final review.
+It answers True, and says nothing, only when every child Bead of the Epic is
+closed or carries the `after-landing` label, the label `factory land` already
 leaves open on purpose for steps that follow the landing (fac-mre8.49), and -- where the
 Epic names an Epic branch in its `epic-branch:` label -- that branch's local tip and
-origin's tip name the same commit, fetched fresh from origin: the Epic Owner never
+origin's tip name the same commit, fetched fresh from origin: the Epic Manager never
 reports an Epic ready that origin does not hold, nor one whose local copy stands behind
 what origin holds (fac-as77.75).
 
@@ -81,7 +81,7 @@ def report_epic_branch_not_ready(repo, epic, branch):
         return False
     if not fetch_epic_branch_from_origin(repo, branch):
         sys.stderr.write(
-            f"epic-ready: origin could not be fetched, so whether {epic} is ready to land could not be checked\n"
+            f"origin could not be fetched, so whether {epic} is ready to land could not be checked\n"
         )
         return True
     local = git_tip(repo, f"refs/heads/{branch}")
@@ -91,7 +91,7 @@ def report_epic_branch_not_ready(repo, epic, branch):
     local_tip_words = local or "no commit git can name"
     origin_tip_words = origin or "no commit git can name"
     sys.stderr.write(
-        f"epic-ready: the Epic branch {branch} stands at {local_tip_words} in this repo "
+        f"the Epic branch {branch} stands at {local_tip_words} in this repo "
         f"and at {origin_tip_words} on origin, so push or pull {branch} until both name "
         f"the same commit before {epic} is reported ready to land\n"
     )
@@ -102,7 +102,7 @@ def could_not_read(epic, detail=""):
     """The one refusal for a Beads read that cannot answer whether the Epic is ready to land."""
     suffix = f" ({detail})" if detail else ""
     sys.stderr.write(
-        f"epic-ready: {epic}'s Beads could not be read{suffix}, "
+        f"{epic}'s Beads could not be read{suffix}, "
         "so whether it is ready to land could not be checked\n"
     )
     return False
@@ -129,12 +129,12 @@ def ready_to_land(repo, epic):
     )
     if epic_bead is None:
         sys.stderr.write(
-            f"epic-ready: {epic} is not a Bead bd can show here, "
+            f"{epic} is not a Bead bd can show here, "
             "so whether it is ready to land could not be checked\n"
         )
         return False
     # A stale or unpushed Epic branch is caught first, in its one sentence, so an
-    # Epic Owner never has to read a blocking-child list to learn the copy it
+    # Epic Manager never has to read a blocking-child list to learn the copy it
     # reports ready is not the copy origin holds (fac-as77.75).
     if report_epic_branch_not_ready(repo, epic, epic_branch_of(epic_bead)):
         return False
@@ -155,7 +155,7 @@ def ready_to_land(repo, epic):
             return could_not_read(epic)
         blocking.append(bead)
     if blocking:
-        sys.stderr.write(f"epic-ready: {epic} is not ready to land:\n")
+        sys.stderr.write(f"{epic} is not ready to land:\n")
         for bead in blocking:
             bead_id = bead["id"]
             title = bead.get("title") or ""

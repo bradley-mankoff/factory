@@ -83,7 +83,7 @@ def project_name(repo):
 
 
 def epic_worktree(repo, epic):
-    """An Epic's own worktree: where its Owner and its builds stand, one composition for them all."""
+    """An Epic's own worktree: where its Manager and its builds stand, one composition for them all."""
     return os.path.join(FACTORY_ROOT, "epics", project_name(repo), epic)
 
 

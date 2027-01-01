@@ -27,7 +27,7 @@ def managers_of_epics_up(repos, up):
     """Each listed project's Managers of Epics that run, as {label, epic, role} each, whatever their role,
     from the Managers already read for this build (`up`).
 
-    An Epic Owner running is something going on in its Epic, and the page's Epic sections
+    An Epic Manager running is something going on in its Epic, and the page's Epic sections
     are for Epics, never for the Manager that happens to run there.
     """
     names = {project_name(repo) for repo in repos}
@@ -52,7 +52,7 @@ def runs_marked_waiting(runs, asks):
     return sorted(marked, key=lambda run: (not run["waiting"], not run.get("paused")))
 
 
-def group_into_epics(beads, asks, runs, held_epics, owners, incomplete_epics=frozenset(), incomplete_all=False):
+def group_into_epics(beads, asks, runs, held_epics, managers, incomplete_epics=frozenset(), incomplete_all=False):
     """One project's questions and Runs sorted between the project itself and its Epics.
 
     Which Epic a question or a Run belongs to is the nearest Epic up from its Bead, the Epic
@@ -62,8 +62,8 @@ def group_into_epics(beads, asks, runs, held_epics, owners, incomplete_epics=fro
     only counted in its project's heading. A Run or a question belonging to no Epic stands at
     the project's own level. Sections stand in the order the Epics page reads them
     (`ordered_epics`: by level, then by place in the root Bead's `epic_order`), each named by
-    its short name else its title, with its Epic Owner's facts (`owners`, by Epic id) or nothing
-    where no Owner runs. Each section carries `ask_count`, how many open questions it holds:
+    its short name else its title, with its Epic Manager's facts (`managers`, by Epic id) or nothing
+    where no Manager runs. Each section carries `ask_count`, how many open questions it holds:
     the number its heading shows, counted here once so the view counts nothing a second way (a
     project's is its `open_ask_count`, made with its entry, its Epics' questions included), and
     `asks_incomplete`, whether a read that could have found more of its questions did not finish
@@ -114,7 +114,7 @@ def group_into_epics(beads, asks, runs, held_epics, owners, incomplete_epics=fro
         sections.append((order, {
             "id": epic_id,
             "name": name,
-            "manager": owners.get(epic_id),
+            "manager": managers.get(epic_id),
             "run_count": len(runs_by_epic.get(epic_id, [])),
             "ask_count": len(asks_by_epic.get(epic_id, [])),
             "asks_incomplete": bool(incomplete_all or epic_id in incomplete_epics),
@@ -412,16 +412,16 @@ def build_data(standing_projects=frozenset()):
         bead_reads[beads_folder(repo)] = (state.get("_read_signature"), state.get("_read_taken_at"))
         name = project_name(repo)
         runs = runs_by_project.get(name, [])
-        # An Epic section's Manager row comes from its Epic Owner alone.
+        # An Epic section's Manager row comes from its Epic Manager alone.
         panes = managers_by_project.get(name, [])
         held_epics = {pane["epic"] for pane in panes if pane["epic"]}
-        owners = {
+        epic_managers = {
             pane["epic"]: manager_fact(pane["label"], turns)
             for pane in panes
             if pane["role"] in ("em", "eo")
         }
         project_asks, project_runs, epics = group_into_epics(
-            state["beads"], state["asks"], runs, held_epics, owners,
+            state["beads"], state["asks"], runs, held_epics, epic_managers,
             state.get("_bead_asks_incomplete_epics") or frozenset(),
             bool(state.get("_incomplete_all")),
         )

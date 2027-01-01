@@ -1402,7 +1402,7 @@ WRAPPER
 	# pm: the shorthand a session starts with, in the project folder it is in. The link
 	# goes in only where the Profile names the commands part (fac-amz.5).
 	if part_on commands; then ln -sfn "$factory/project-manager/pm" "$HOME/.local/bin/pm"; fi
-	# em: the Epic Owner for one Epic, beside pm under the same part (fac-as77.1.3).
+	# em: the Epic Manager for one Epic, beside pm under the same part (fac-as77.1.3).
 	if part_on commands; then ln -sfn "$factory/project-manager/em" "$HOME/.local/bin/em"; fi
 	# gm: the one pane over the Project Managers, beside pm on PATH under the same part,
 	# linked only where no other gm already answers to that name (link_gm, fac-mre8.14).
@@ -1493,8 +1493,8 @@ WRAPPER
 	# The folders a Manager trusts, so pi does not stop at a trust prompt: the Archon
 	# workspaces folder of the Mac install runs on, written from that Mac's Archon home
 	# rather than shipped as one person's path, so a stranger's Managers trust their own
-	# folders, and the Factory's epics folder, where em puts every Epic Owner's
-	# worktree, so an Epic Owner's pi starts working instead of stopping at the trust
+	# folders, and the Factory's epics folder, where em puts every Epic Manager's
+	# worktree, so an Epic Manager's pi starts working instead of stopping at the trust
 	# question (fac-as77.1.9); project setup adds the project's repo in the same file below.
 	merge_json "$pm_dir/trust.json" "{\"$ARCHON_HOME/workspaces\": true, \"$factory/epics\": true}"
 	# A Manager borrows the person's login, never a copy. The installer says so in one line,

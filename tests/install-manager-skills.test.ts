@@ -83,11 +83,11 @@ function standInHerdr(bin: string): void {
  * that pane's HERDR_PANE_ID, which start would otherwise rename the live Manager's pane
  * with through the real herdr (fac-v8yg). The Archon home is a scratch one inside the
  * test's temporary HOME, and the Manager launch variables are cleared: a shell in a live
- * Epic Owner pane exports the live ARCHON_HOME with its FACTORY_EO_EPIC
+ * Epic Manager pane exports the live ARCHON_HOME with its FACTORY_EO_EPIC
  * and its FACTORY_PM_BRANCH, and start would take the throwaway repo
  * for that Epic and register it in the live Archon through bin/archon-register
  * (fac-as77.41.1). A test that means
- * to start an Epic Owner names those variables itself, over this environment, exactly
+ * to start an Epic Manager names those variables itself, over this environment, exactly
  * as project-manager/em names them in its pane.
  */
 function startEnv(home: string, bin: string, capture: string, herdrLog: string): NodeJS.ProcessEnv {
@@ -440,8 +440,8 @@ function setLiveManagerEnv(fixture: ReturnType<typeof managerStartFixture>): () 
 
 	process.env.HOME = fixture.liveHome;
 	process.env.ARCHON_HOME = fixture.liveArchonHome;
-	process.env.FACTORY_EM_EPIC = "fac-live-canary-owner";
-	process.env.FACTORY_EO_EPIC = "fac-live-canary-owner";
+	process.env.FACTORY_EM_EPIC = "fac-live-canary-manager";
+	process.env.FACTORY_EO_EPIC = "fac-live-canary-manager";
 	process.env.FACTORY_PM_BRANCH = "live-canary-branch";
 	process.env.FACTORY_NOTICES_FILE = join(fixture.liveHome, "live-notices.md");
 
@@ -476,7 +476,7 @@ function runManagerStart(fixture: ReturnType<typeof managerStartFixture>, extraE
 void test("a Manager start through startEnv carries no live Archon home or Manager launch variables from the calling shell", () => {
 	// The seam is the fixture's child environment and the archon-register call a
 	// start makes (fac-as77.41.1): run from a shell naming the live Archon home and
-	// an Epic Owner's launch variables, start must run as a plain Project Manager
+	// an Epic Manager's launch variables, start must run as a plain Project Manager
 	// against a scratch Archon home, or it registers the throwaway repo in the live
 	// Archon. The Profile names no Archon home, so only startEnv can name the scratch
 	// one. This fails before the fixture change: the child inherits the canary home
@@ -515,7 +515,7 @@ void test("a Manager start through startEnv carries no live Archon home or Manag
 	}
 });
 
-void test("an Epic Owner start through startEnv registers only with the scratch Archon home, never the calling shell's live one", () => {
+void test("an Epic Manager start through startEnv registers only with the scratch Archon home, never the calling shell's live one", () => {
 	// The other half of the same seam (fac-as77.41.1): an Epic the test means to
 	// start, named the way project-manager/em names it for its pane, still
 	// registers its repo with Archon, but the registration goes to the scratch
@@ -542,7 +542,7 @@ void test("an Epic Owner start through startEnv registers only with the scratch 
 		assert.equal(
 			env["notices_file"],
 			join(fixture.home, ".local", "share", "factory", "notices", "em-repo-fac-test-epic.md"),
-			"the Notice file is the scratch Epic Owner pane's, never the inherited live one",
+			"the Notice file is the scratch Epic Manager pane's, never the inherited live one",
 		);
 	} finally {
 		rmSync(fixture.root, { recursive: true, force: true });

@@ -154,7 +154,7 @@ void test("a missing shared page still fails, naming its path", () => {
 });
 
 void test("an Epic in place of a Bead is followed by its own pages", () => {
-	const { stdout } = shown({ metadata: { pages: "docs/conventions/tools.md" } }, tools, "eo-app-app-1 · app-1");
+	const { stdout } = shown({ metadata: { pages: "docs/conventions/tools.md" } }, tools, "em-app-app-1 · app-1");
 
 	assert.equal(stdout, `${theEpic}\n${sentence}\n${toolsShown}`);
 });
@@ -198,7 +198,7 @@ void test("an Epic that only mentions the shared design adds nothing to what bd 
 });
 
 void test("an Epic in place of a Bead does not have its shared design printed a second time", () => {
-	const { stdout } = shown({ description: design }, {}, "eo-app-app-1 · app-1");
+	const { stdout } = shown({ description: design }, {}, "em-app-app-1 · app-1");
 
 	assert.equal(stdout, theEpic);
 });

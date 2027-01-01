@@ -7,7 +7,7 @@
  * remains is a fact Beads holds, and a Manager asked to remember the check would one day forget it.
  *
  * It runs when a run settles, so also after a turn a Notice began or the person ended early, and only
- * in a Project Manager's own session: an Epic Owner sees one Epic, and the GM leads no project. It is
+ * in a Project Manager's own session: an Epic Manager sees one Epic, and the GM leads no project. It is
  * waited for, because a session that idles or exits could lose it, for at most fifteen seconds. A
  * check that fails breaks nothing: the next turn runs it again.
  */

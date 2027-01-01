@@ -35,7 +35,7 @@ for a waiting resume whose Bead Archon has not yet named, which counts as this E
 says otherwise. A build of this Epic whose process was killed, though Archon still lists it as
 going, likewise starts nothing and leaves one line naming that Run for the Epic's agent, told
 once for that Run however often a later call meets it. A start Archon refuses, or one Archon never answered, leaves one line for the
-Epic's agent, through bin/tell-pm, which opens a closed Owner -- from inside a Run too, as here
+Epic's agent, through bin/tell-pm, which opens a closed Manager -- from inside a Run too, as here
 when bin/finish calls this program, by telling it the caller is a fixed program allowed to open
 him (`--allow-in-run`); this program opens nobody itself beyond that telling.
 
@@ -167,20 +167,20 @@ def _say(say, words):
         print(words)
 
 
-def _owner(repo, epic):
-    """The label of the Epic's Owner, from bin/pm-pane through factory_core/managers.py."""
+def _manager_label(repo, epic):
+    """The label of the Epic's Manager, from bin/pm-pane through factory_core/managers.py."""
     return label_for(repo, epic, "em")
 
 
-def _tell_owner(repo, epic, line):
-    """Leaves one line for the Epic's Owner through bin/tell-pm, which opens a closed Owner.
+def _tell_manager(repo, epic, line):
+    """Leaves one line for the Epic's Manager through bin/tell-pm, which opens a closed Manager.
 
     Called by bin/finish, this program runs inside a Run, where tell-pm opens a closed Manager
     only for a fixed program that says it may (`--allow-in-run`, as bin/finish itself tells
-    with): without it the line would lie unread in a stopped Owner's file, and _tell_once would
+    with): without it the line would lie unread in a stopped Manager's file, and _tell_once would
     then keep later calls from telling it again."""
     options = ("--allow-in-run",) if os.environ.get("WORKFLOW_ID") else ()
-    tell_pane(_owner(repo, epic), line, *options)
+    tell_pane(_manager_label(repo, epic), line, *options)
 
 
 def _marker_path(epic, name):
@@ -259,7 +259,7 @@ def _told_entries(epic):
 
 
 def _tell_once(repo, epic, line, key):
-    """Leaves a line for the Epic's Owner, unless the same line under the same key was told and
+    """Leaves a line for the Epic's Manager, unless the same line under the same key was told and
     not yet settled by a success. One call can meet several such failures -- a by-hand piece
     unclaimed and the next piece unpushed -- so each is told once under its own key. Held under
     the Epic's lock, where every caller of this program's own calls already stands, so two calls
@@ -268,7 +268,7 @@ def _tell_once(repo, epic, line, key):
     if (key, line) in entries:
         return
     _write_marker(epic, "could-not-start", "\n".join(f"{each_key}\t{each_line}" for each_key, each_line in [*entries, (key, line)]))
-    _tell_owner(repo, epic, line)
+    _tell_manager(repo, epic, line)
 
 
 def _clear_told(epic, keys):
@@ -330,9 +330,9 @@ def _asked(archon, arguments, folder, env):
 
 
 def _env(repo, epic, branch):
-    """The environment of the Owner's pane, as a start asked for here carries it."""
+    """The environment of the Manager's pane, as a start asked for here carries it."""
     env = dict(os.environ)
-    env["FACTORY_PM_AGENT"] = _owner(repo, epic)
+    env["FACTORY_PM_AGENT"] = _manager_label(repo, epic)
     env["FACTORY_EM_EPIC"] = epic
     env["FACTORY_PM_BRANCH"] = branch
     return env
@@ -376,10 +376,10 @@ def _start_piece(repo, epic, branch, bead, workflow, say):
         _tell_once(repo, epic, line, f"bead:{bead}")
         _say(say, line)
         return
-    owner = _owner(repo, epic)
+    manager = _manager_label(repo, epic)
     accepted, reason = _asked(
         archon,
-        ["workflow", "run", workflow, "--base", branch, "--detach", run_message(owner, bead)],
+        ["workflow", "run", workflow, "--base", branch, "--detach", run_message(manager, bead)],
         worktree,
         _env(repo, epic, branch),
     )
@@ -389,11 +389,11 @@ def _start_piece(repo, epic, branch, bead, workflow, say):
         _say(say, f"factory: started {workflow} for Bead {bead}")
     elif accepted is None:
         line = f"factory build: {reason} for Bead {bead} with {workflow}. Bead {bead} stays claimed"
-        _tell_owner(repo, epic, line)
+        _tell_manager(repo, epic, line)
         _say(say, line)
     else:
         line = f"factory build: Archon refused to start {workflow} for Bead {bead}: {reason}. Bead {bead} stays claimed; set it open again with bd update {bead} --status open"
-        _tell_owner(repo, epic, line)
+        _tell_manager(repo, epic, line)
         _say(say, line)
 
 
@@ -426,7 +426,7 @@ def _start_review(repo, epic, branch, say, by_itself=False):
     base = landing_branch(repo)
     accepted, reason = _asked(
         archon,
-        ["workflow", "run", EPIC_REVIEW, "--from", branch, "--base", base, "--detach", run_message(_owner(repo, epic), epic)],
+        ["workflow", "run", EPIC_REVIEW, "--from", branch, "--base", base, "--detach", run_message(_manager_label(repo, epic), epic)],
         worktree,
         _env(repo, epic, branch),
     )
@@ -434,13 +434,13 @@ def _start_review(repo, epic, branch, say, by_itself=False):
         _clear_told(epic, {"review", "start"})
         if not label_bead(repo, epic, BUILDING, "remove"):
             line = f"factory build: {EPIC_REVIEW} started for Epic {epic} with {base} as its base, but the building mark could not be taken off {epic}"
-            _tell_owner(repo, epic, line)
+            _tell_manager(repo, epic, line)
             _say(say, line)
             return
         _say(say, f"factory: started {EPIC_REVIEW} for Epic {epic} with {base} as its base")
     elif accepted is None:
         line = f"factory build: {reason} for the final review of Epic {epic}"
-        _tell_owner(repo, epic, line)
+        _tell_manager(repo, epic, line)
         _say(say, line)
     else:
         _clear_marker(epic, "review-start")
@@ -776,7 +776,7 @@ def _advance(repo, epic, say, ignore_run="", by_itself=False):
                 _clear_told(epic, {f"bead:{bead}"})
                 _clear_marker(epic, "review-start")
                 line = f"factory build: Bead {bead} is labelled by-hand, so it is claimed for the Epic's agent and no Run was started for it"
-                _tell_owner(repo, epic, line)
+                _tell_manager(repo, epic, line)
                 _say(say, line)
             else:
                 line = f"factory build: Bead {bead} could not be claimed"

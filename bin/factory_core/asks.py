@@ -9,7 +9,7 @@ listed whatever its Bead's status, closed Beads included, so an open question ne
 when its Bead closes. --open leaves the answered ones out. --project limits the list to one project. A Project Manager runs in the checkout
 pm was typed in and the projects file can list linked checkouts beside main checkouts, so
 --project matches either spelling and resolves a linked worktree to its main checkout before
-matching, in the way an Epic Owner in its Epic's worktree reads the same Asks as its project's
+matching, in the way an Epic Manager in its Epic's worktree reads the same Asks as its project's
 Project Managers; checkouts sharing one Beads database are read once, grouped by
 bin/beads-groups (fac-uf8d.1, fac-uf8d.3). A gate is listed while its
 project's Archon queue lists the Run paused at it, with the Run's id and the Bead the Run's

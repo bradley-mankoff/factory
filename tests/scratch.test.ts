@@ -209,7 +209,7 @@ const paneAndRunEnv = {
 	FACTORY_MANAGER_STARTED_MODEL: "canary-model",
 	FACTORY_MANAGER_STARTED_STAMP: "canary-stamp",
 	FACTORY_PM_AGENT: "em-canary",
-	FACTORY_EO_EPIC: "canary-owner-epic",
+	FACTORY_EO_EPIC: "canary-manager-epic",
 	FACTORY_PM_BRANCH: "canary-branch",
 	GIT_AUTHOR_NAME: "Hostile Author",
 	GIT_AUTHOR_EMAIL: "hostile@example.invalid",

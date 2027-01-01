@@ -747,7 +747,7 @@ def _name_worktrees(candidates, repo, main, project, acting, log):
     such Manager naming all of theirs that are due: an unfinished REVIEW row (its trouble
     None) and a finished row still standing after its removal command (its trouble the
     words of why). Grouping is by that Manager, not by Epic: an Epic that never had an
-    Owner receives nothing there, so its worktrees go to the Project Manager with the
+    Epic Manager receives nothing there, so its worktrees go to the Project Manager with the
     Project Manager's own worktrees, in the one line that Manager receives. A worktree
     told of within the week is left out. A line is counted as told only when the message
     program left it (`managers.leave_line`'s `left`), so one that could not be left is
@@ -762,12 +762,12 @@ def _name_worktrees(candidates, repo, main, project, acting, log):
 
     def recipient(kind, epic_id):
         """The (label, to_project_manager) a worktree's line goes to: its Epic Manager's label
-        when `managers.owner_of` finds that Manager on record -- the one rule tell-pm asks --
+        when `managers.epic_manager_of` finds that Manager on record -- the one rule tell-pm asks --
         else its Project Manager's."""
         if kind == "em" and epic_id:
-            owner = managers.owner_of(main, epic_id)
-            if owner is not None:
-                return owner.label, False
+            manager = managers.epic_manager_of(main, epic_id)
+            if manager is not None:
+                return manager.label, False
         if project_manager["label"] is None:
             project_manager["label"] = managers.label_for(main)
         return project_manager["label"], True
@@ -1065,23 +1065,21 @@ def _open_all(everyone, needed, unreadable, unlisted, awaiting, acting, log, say
     running_by_label = {manager.label: manager for manager in everyone if manager.running}
     # One Manager stands once in the list, however many of its labels `needed` carries:
     # who_is_needed holds both labels of an Epic's agent when a Run or an Ask names the
-    # other one, and by_label answers to both, so keying by label alone would take the
-    # one agent up twice -- typed twice when acting (the second finds it running), and
-    # written twice on record. A Manager offered for both reasons keeps the waiting
-    # line's entry, as below.
+    # other one, and by_label answers to both, so keying by the label `needed` happened
+    # to carry would take the one agent up twice -- typed twice when acting (the second
+    # finds it running), and written twice on record -- and would keep it under
+    # whichever of the two labels the set read first, so the openings and sightings
+    # noted under that label between looks could be lost to the next look reading the
+    # other first. Each Manager therefore stands under the label in its own record
+    # (`manager.label`), so one agent has one key at every look. A Manager offered for
+    # both reasons keeps the waiting line's entry, as below.
     holders = {}
-    held_by = {}
     for label in needed - running_labels:
         manager = by_label.get(label)
-        if manager is not None and id(manager) not in held_by:
-            held_by[id(manager)] = label
-            holders[label] = (manager, False)
+        if manager is not None:
+            holders[manager.label] = (manager, False)
     for manager in awaiting:
         if running_by_label.get(manager.label) is None and _waiting_notice(manager):
-            previous = held_by.get(id(manager))
-            if previous is not None and previous != manager.label:
-                del holders[previous]
-            held_by[id(manager)] = manager.label
             holders[manager.label] = (manager, True)
     ordered = sorted(holders.items(), key=lambda held: (ABOVE_FIRST.get(held[1][0].role, len(ABOVE_FIRST)), held[0]))
 

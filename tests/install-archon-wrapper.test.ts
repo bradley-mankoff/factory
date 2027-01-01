@@ -96,9 +96,9 @@ esac`);
 	return `${dir}:${mac.env.PATH ?? ""}`;
 };
 
-/** An Epic Owner's shell for these tests: its Epic named, its branch named, and the stand-in bd first on PATH. */
-const eoEnv = (mac: Mac, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({
-	FACTORY_EO_EPIC: "fac-epic",
+/** An Epic Manager's shell for these tests: its Epic named, its branch named, and the stand-in bd first on PATH. */
+const managerEnv = (mac: Mac, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({
+	FACTORY_EM_EPIC: "fac-epic",
 	FACTORY_PM_BRANCH: "fac-epic-build-the-epic",
 	PATH: bdOnPath(mac),
 	...extra,
@@ -177,7 +177,7 @@ void test("install replaces a symlinked ~/.local/bin/archon rather than writing 
 });
 
 void test("the wrapper adds --base from FACTORY_PM_BRANCH alone, with no old workspace key named", () => {
-	// An Epic Owner's shell exports FACTORY_PM_BRANCH with its Epic's branch, and Archon would cut
+	// An Epic Manager's shell exports FACTORY_PM_BRANCH with its Epic's branch, and Archon would cut
 	// the Run from the project's default branch instead, landing it there; the Epic branch
 	// is the right base (fac-02k, fac-as77.1.6).
 	const mac = installedMac();
@@ -228,7 +228,7 @@ void test("a --base the caller passed is kept, not doubled, when FACTORY_PM_BRAN
 });
 
 void test("a shell with no FACTORY_PM_BRANCH gets the wrapper's command unchanged", () => {
-	// FactoryClaw and the Human's own shells call the same archon; only an Epic Owner's shell names
+	// FactoryClaw and the Human's own shells call the same archon; only an Epic Manager's shell names
 	// FACTORY_PM_BRANCH, so only its Runs take the branch default.
 	const mac = installedMac();
 
@@ -243,15 +243,15 @@ void test("a shell with no FACTORY_PM_BRANCH gets the wrapper's command unchange
 	}
 });
 
-void test("in an Epic Owner's shell the wrapper starts a Run for a Bead two levels under its Epic", () => {
+void test("in an Epic Manager's shell the wrapper starts a Run for a Bead two levels under its Epic", () => {
 	// fac-epic.1.1 sits under fac-epic.1 under fac-epic, so the wrapper asks bd up the parent
 	// chain and lets the Run start, with its Epic branch as --base as before (fac-as77.9.1).
 	const mac = installedMac();
 
 	try {
 		assert.equal(
-			wrapperArgs(mac, ["workflow", "run", "factory-build", "--detach", "eo-repo-fac-epic · fac-epic.1.1"], eoEnv(mac)),
-			"workflow run factory-build --base fac-epic-build-the-epic eo-repo-fac-epic · fac-epic.1.1 --detach",
+			wrapperArgs(mac, ["workflow", "run", "factory-build", "--detach", "em-repo-fac-epic · fac-epic.1.1"], managerEnv(mac)),
+			"workflow run factory-build --base fac-epic-build-the-epic em-repo-fac-epic · fac-epic.1.1 --detach",
 			"the Run for the Epic's own Bead starts, on the Epic branch",
 		);
 	} finally {
@@ -259,13 +259,13 @@ void test("in an Epic Owner's shell the wrapper starts a Run for a Bead two leve
 	}
 });
 
-void test("in an Epic Owner's shell the wrapper starts a Run for the Epic itself", () => {
+void test("in an Epic Manager's shell the wrapper starts a Run for the Epic itself", () => {
 	const mac = installedMac();
 
 	try {
 		assert.equal(
-			wrapperArgs(mac, ["workflow", "run", "factory-build", "--detach", "eo-repo-fac-epic · fac-epic"], eoEnv(mac)),
-			"workflow run factory-build --base fac-epic-build-the-epic eo-repo-fac-epic · fac-epic --detach",
+			wrapperArgs(mac, ["workflow", "run", "factory-build", "--detach", "em-repo-fac-epic · fac-epic"], managerEnv(mac)),
+			"workflow run factory-build --base fac-epic-build-the-epic em-repo-fac-epic · fac-epic --detach",
 			"the Run for the Epic itself starts",
 		);
 	} finally {
@@ -273,30 +273,30 @@ void test("in an Epic Owner's shell the wrapper starts a Run for the Epic itself
 	}
 });
 
-void test("in an Epic Owner's shell the wrapper refuses a Run for a Bead outside its Epic before calling Archon", () => {
+void test("in an Epic Manager's shell the wrapper refuses a Run for a Bead outside its Epic before calling Archon", () => {
 	// fac-other.1 sits under fac-other, not under fac-epic: the wrapper refuses before Archon
-	// starts anything, naming the Bead, the Epic and that its Epic Owner plans other work.
+	// starts anything, naming the Bead, the Epic and that its Epic Manager plans other work.
 	const mac = installedMac();
 
 	try {
-		const refused = refusedRun(mac, ["workflow", "run", "factory-build", "--detach", "eo-repo-fac-epic · fac-other.1"], eoEnv(mac));
+		const refused = refusedRun(mac, ["workflow", "run", "factory-build", "--detach", "em-repo-fac-epic · fac-other.1"], managerEnv(mac));
 		assert.match(refused.stderr, /fac-other\.1/, "the refusal names the Bead");
 		assert.match(refused.stderr, /fac-epic/, "the refusal names the Epic");
-		assert.match(refused.stderr, /its Epic Owner plans other work/, "the refusal says who plans other work");
+		assert.match(refused.stderr, /its Epic Manager plans other work/, "the refusal says who plans other work");
 	} finally {
 		removeMac(mac);
 	}
 });
 
-void test("in an Epic Owner's shell the wrapper refuses an adopting Run for a Bead outside its Epic", () => {
+void test("in an Epic Manager's shell the wrapper refuses an adopting Run for a Bead outside its Epic", () => {
 	// An adopting Run names its Bead the same way, so the same refusal reaches it (fac-as77.9.1).
 	const mac = installedMac();
 
 	try {
 		const refused = refusedRun(
 			mac,
-			["workflow", "run", "factory-build", "--adopt", "withheld-1", "--detach", "eo-repo-fac-epic · fac-other.1"],
-			eoEnv(mac),
+			["workflow", "run", "factory-build", "--adopt", "withheld-1", "--detach", "em-repo-fac-epic · fac-other.1"],
+			managerEnv(mac),
 		);
 
 		assert.match(refused.stderr, /fac-other\.1/, "the refusal names the Bead");
@@ -305,7 +305,7 @@ void test("in an Epic Owner's shell the wrapper refuses an adopting Run for a Be
 	}
 });
 
-void test("in an Epic Owner's shell the wrapper starts a research Run, whose message ends in a question", () => {
+void test("in an Epic Manager's shell the wrapper starts a research Run, whose message ends in a question", () => {
 	// A factory-research message ends in its question, not a Bead id, so it passes as today
 	// even though the question names a Bead of another Epic (fac-as77.9.1).
 	const mac = installedMac();
@@ -314,10 +314,10 @@ void test("in an Epic Owner's shell the wrapper starts a research Run, whose mes
 		assert.equal(
 			wrapperArgs(
 				mac,
-				["workflow", "run", "factory-research", "--detach", "eo-repo-fac-epic · why does fac-other.1 fail?"],
-				eoEnv(mac),
+				["workflow", "run", "factory-research", "--detach", "em-repo-fac-epic · why does fac-other.1 fail?"],
+				managerEnv(mac),
 			),
-			"workflow run factory-research --base fac-epic-build-the-epic eo-repo-fac-epic · why does fac-other.1 fail? --detach",
+			"workflow run factory-research --base fac-epic-build-the-epic em-repo-fac-epic · why does fac-other.1 fail? --detach",
 			"the research Run starts",
 		);
 	} finally {
@@ -325,9 +325,9 @@ void test("in an Epic Owner's shell the wrapper starts a research Run, whose mes
 	}
 });
 
-void test("outside an Epic Owner's shell the wrapper refuses nothing, even for another Epic's Bead when bd cannot answer", () => {
-	// No FACTORY_EO_EPIC, so nothing changes: bd is not asked at all, which BD_FAILS proves,
-	// because a bd that could not answer would have refused an Epic Owner's Run.
+void test("outside an Epic Manager's shell the wrapper refuses nothing, even for another Epic's Bead when bd cannot answer", () => {
+	// No FACTORY_EM_EPIC, so nothing changes: bd is not asked at all, which BD_FAILS proves,
+	// because a bd that could not answer would have refused an Epic Manager's Run.
 	const mac = installedMac();
 
 	try {
@@ -344,7 +344,7 @@ void test("outside an Epic Owner's shell the wrapper refuses nothing, even for a
 	}
 });
 
-void test("in an Epic Owner's shell the wrapper refuses rather than guess when bd cannot answer", () => {
+void test("in an Epic Manager's shell the wrapper refuses rather than guess when bd cannot answer", () => {
 	// The message names a Bead, but bd cannot say where it sits: refusing, saying bd could
 	// not answer, replaces a guess one way or the other (fac-as77.9.1).
 	const mac = installedMac();
@@ -352,8 +352,8 @@ void test("in an Epic Owner's shell the wrapper refuses rather than guess when b
 	try {
 		const refused = refusedRun(
 			mac,
-			["workflow", "run", "factory-build", "--detach", "eo-repo-fac-epic · fac-epic.1"],
-			eoEnv(mac, { BD_FAILS: "1" }),
+			["workflow", "run", "factory-build", "--detach", "em-repo-fac-epic · fac-epic.1"],
+			managerEnv(mac, { BD_FAILS: "1" }),
 		);
 
 		assert.match(refused.stderr, /bd could not answer/, "the refusal says bd could not answer");

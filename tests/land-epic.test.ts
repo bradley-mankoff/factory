@@ -432,8 +432,9 @@ void test("a fresh epic review approving a new head lands an Epic again after it
 		writeFileSync(join(mac.epicWorktree, "epic-again.txt"), "more Epic work\n");
 		git(mac.epicWorktree, "add", "epic-again.txt");
 		git(mac.epicWorktree, "commit", "-qm", "more Epic work");
-		// Pushed, as a reviewed Epic's branch is: bin/epic-ready now refuses a landing
-		// whose Epic branch tips differ, unpushed commits included (fac-as77.75). The
+		// Pushed, as a reviewed Epic's branch is: the ready check factory land
+		// runs first refuses a landing whose Epic branch tips differ, unpushed
+		// commits included (fac-as77.75). The
 		// branch was reset onto the develop the first landing moved to above, so the
 		// push force-updates origin's copy of this scratch branch to that new head.
 		git(mac.epicWorktree, "push", "-qf", "origin", epicBranch);
@@ -575,7 +576,7 @@ void test("factory land keeps the EM's worktree when it holds an untracked file,
 
 void test("factory land refuses an Epic branch holding a commit origin does not have, and the EM's worktree stands with its commit", () => {
 	// The kept-worktree landing this test used to prove is now stopped earlier, at
-	// the gate that reads before any branch moves: bin/epic-ready fails when the
+	// the gate that reads before any branch moves: the ready check fails when the
 	// Epic branch's local and origin tips differ (fac-as77.75), so an unpushed
 	// commit is pushed first and reviewed, never landed holding work origin lacks.
 	const mac = makeMac();
@@ -868,9 +869,9 @@ void test("factory land names a failed Epic pane close in its last line as a ste
 	}
 });
 
-/** Lands the Epic from a Mac whose one tab holds an Epic Owner and an Epic Manager, asserts the landing itself (it ends well, develop moves, the Epic closes), then hands the Mac and the result to `check` for what each test is about. */
-function landEpicHeldByOwnerAndManager(env: Record<string, string>, check: (mac: Mac, result: { stdout: string }) => void): void {
-	const mac = makeMac({ ownerPane: true });
+/** Lands the Epic on a Mac whose Epic Manager has its one pane (in its own tab, unless `env` says herdr names none), asserts the landing itself (it ends well, develop moves, the Epic closes), then hands the Mac and the result to `check` for what each test is about. */
+function landEpic(env: Record<string, string>, check: (mac: Mac, result: { stdout: string }) => void): void {
+	const mac = makeMac();
 
 	try {
 		mac.approveEpicReview();
@@ -887,31 +888,30 @@ function landEpicHeldByOwnerAndManager(env: Record<string, string>, check: (mac:
 	}
 }
 
-void test("factory land on an Epic whose tab holds an Epic Owner and an Epic Manager closes the tab once, both panes with it", () => {
-	// An Epic opened with an Owner holds the Owner in the top pane and the Epic Manager
-	// below it in one tab: landing closes that whole tab, not the Epic Manager's pane
-	// alone, so no idle Owner is left behind (fac-as77.81.6).
-	landEpicHeldByOwnerAndManager({}, (mac, result) => {
+void test("factory land closes the Epic Manager's tab once, its one pane with it", () => {
+	// The Epic Manager is the Epic's one agent, in one pane in one tab: landing
+	// closes that tab once, not a pane alone (fac-as77.81.6).
+	landEpic({}, (mac, result) => {
 		assert.deepEqual(
 			mac.herdrCalls().filter((call) => call.startsWith("tab close") || call.startsWith("pane close")),
 			["tab close w1:t9"],
-			"herdr is asked once to close the tab holding both panes, and no pane alone",
+			"herdr is asked once to close the tab holding the Epic Manager's pane, and no pane alone",
 		);
 		assert.match(result.stdout, /closed the Epic's tab w1:t9/, "the output names the closed tab");
 		assert.ok(!existsSync(mac.epicWorktree), "the clean worktree is removed");
 	});
 });
 
-void test("factory land closes the Epic Owner's pane when herdr names no tab for it", () => {
-	// The Epic Owner's pane carries no tab id in herdr's list, so there is no tab to close
-	// by id: its pane is closed itself (fac-as77.81.6, fac-as77.189.8).
-	landEpicHeldByOwnerAndManager({ HERDR_NO_TAB_ID: "1" }, (mac, result) => {
+void test("factory land closes the Epic Manager's pane when herdr names no tab for it", () => {
+	// The Epic Manager's one pane carries no tab id in herdr's list, so there is no
+	// tab to close by id: its pane is closed itself (fac-as77.81.6, fac-as77.189.8).
+	landEpic({ HERDR_NO_TAB_ID: "1" }, (mac, result) => {
 		assert.deepEqual(
 			new Set(mac.herdrCalls().filter((call) => call.startsWith("tab close") || call.startsWith("pane close"))),
-			new Set(["pane close w1:p8"]),
-			"herdr is asked to close the Epic Owner's pane, and no tab by an id herdr never named",
+			new Set(["pane close w1:p9"]),
+			"herdr is asked to close the Epic Manager's one pane, and no tab by an id herdr never named",
 		);
-		assert.match(result.stdout, /closed the Epic's pane w1:p8 \(eo-repo-fac-9\)/, "the output names the Epic Owner's closed pane");
+		assert.match(result.stdout, /closed the Epic's pane w1:p9 \(em-repo-fac-9\)/, "the output names the Epic Manager's closed pane");
 	});
 });
 
@@ -1401,6 +1401,88 @@ void test("factory land refuses an Epic with a deferred child before any push or
 		assert.equal(mac.bead(epic).status, "open", "the Epic Bead stays open");
 		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
 		assert.ok(existsSync(mac.epicWorktree), "the EM's worktree stands");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land refuses an Epic branch whose local tip stands behind origin's, naming both tips, and leaves the approval unused", () => {
+	// The other way the two tips can differ from the unpushed case above: origin
+	// holds a commit this copy lacks, so the copy that would land is not the copy
+	// origin holds (fac-as77.75). These are the cases the deleted ready
+	// command's own test held before factory land became the seam (fac-as77.189.10).
+	const mac = makeMac();
+
+	try {
+		writeFileSync(join(mac.epicWorktree, "epic-extra.txt"), "more Epic work\n");
+		git(mac.epicWorktree, "add", "epic-extra.txt");
+		git(mac.epicWorktree, "commit", "-qm", "Epic work, pushed");
+		git(mac.epicWorktree, "push", "-q", "origin", epicBranch);
+		const originTip = ref(mac, epicBranch);
+		git(mac.epicWorktree, "reset", "-q", "--hard", "HEAD~1");
+		const localTip = execFileSync("git", ["-C", mac.epicWorktree, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+		assert.notEqual(localTip, originTip, "the setup leaves the local tip behind origin's");
+		mac.approveEpicReview();
+		const before = ref(mac, "develop");
+
+		const result = mac.run(["land", epic]);
+
+		assert.notEqual(result.status, 0, "an Epic branch behind origin does not land");
+		assert.match(result.stderr, new RegExp(epicBranch), "the refusal names the Epic branch");
+		assert.ok(result.stderr.includes(localTip), "the refusal names the local tip");
+		assert.ok(result.stderr.includes(originTip), "the refusal names origin's tip");
+		assert.match(result.stderr, /push or pull/, "the refusal says to make the two tips match");
+		assert.equal(ref(mac, "develop"), before, "develop does not move");
+		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land refuses when origin cannot be fetched, saying so in one sentence, and leaves the approval unused", () => {
+	const mac = makeMac();
+
+	try {
+		mac.approveEpicReview();
+		const before = git(mac.repo, "rev-parse", "develop");
+		rmSync(mac.remote, { recursive: true });
+
+		const result = mac.run(["land", epic]);
+
+		assert.notEqual(result.status, 0, "an Epic whose branch cannot be fetched from origin is not ready, however stale a remote-tracking tip stands");
+		assert.match(result.stderr, /origin could not be fetched/, "the refusal says origin could not be fetched");
+		assert.equal(git(mac.repo, "rev-parse", "develop"), before, "develop does not move");
+		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("factory land refuses naming each child still in the way by id, title and status, and names neither a closed nor an after-landing child", () => {
+	const mac = makeMac();
+
+	try {
+		const inTheWay: Array<[string, string, string]> = [["fac-10", "open", "open"], ["fac-11", "in_progress", "in progress"], ["fac-12", "blocked", "blocked"], ["fac-13", "deferred", "deferred"]];
+
+		for (const [id, status] of inTheWay) {
+			mac.addBead(id, epic, { status });
+		}
+
+		mac.addBead("fac-14", epic, { status: "closed" });
+		mac.addBead("fac-15", epic, { labels: ["after-landing"] });
+		mac.approveEpicReview();
+
+		const result = mac.run(["land", epic]);
+
+		assert.notEqual(result.status, 0, "an Epic with children still in the way is refused");
+
+		for (const [id, , said] of inTheWay) {
+			assert.match(result.stderr, new RegExp(`${id} ${id} work \\(${said}\\)`), `${id} is named by id, title and status`);
+		}
+
+		assert.ok(!result.stderr.includes("fac-14"), "a closed child is not named");
+		assert.ok(!result.stderr.includes("fac-15"), "an after-landing child is not named");
+		assert.equal(mac.bead(epic).labels.includes("landing-used"), false, "the approval is left unused");
 	} finally {
 		rmSync(mac.dir, { recursive: true, force: true });
 	}

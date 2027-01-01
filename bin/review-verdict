@@ -36,7 +36,7 @@ always carried after it, its last line the no-check note the final review saved 
 place the checks output is saved. A failed full check passed in with
 `--failed-check-output` is a refusal reason of its own, even when the review approved
 (the only way a real caller passes one in, because the full check runs after an
-approval): the round reworks, or heads for the Epic Owner when a finding already
+approval): the round reworks, or heads for the Epic Manager when a finding already
 does, and where the check is the reason the comment, a reworking round's brief and
 the earlier findings for the next reviewer all say the full check failed and name
 where its whole output is saved, under the same opening a refusal carries today;
@@ -248,7 +248,7 @@ def main():
         # and speaks of no finding. The sentence below belongs to a brief that has findings to
         # change a file for (fac-as77.206.3).
         if not (check_is_reason and not lines.strip()):
-            rework_brief += "\nChange a file for at least one finding that holds. A rework that changes no file ends the Run, and the Epic Owner judges your reasons from the last message."
+            rework_brief += "\nChange a file for at least one finding that holds. A rework that changes no file ends the Run, and the Epic Manager judges your reasons from the last message."
         earlier_findings = f"This is a later round. {earlier_opening}\n\n"
         if check_failed:
             # The next reviewer only judges: it is told where the output is saved and asked

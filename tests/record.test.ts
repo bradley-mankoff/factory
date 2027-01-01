@@ -646,15 +646,15 @@ void test("a sub-agent on a Chain role takes the Chain's role, not its sending M
 	const machine = makeMachine();
 
 	try {
-		// The sending pane is an Owner's, whose role is eo; the sub-agent sits on
+		// The sending pane is a Manager's, whose role is em; the sub-agent sits on
 		// chain/pm, so its role is pm before its answer and after it.
-		const print = runPrintSession(machine, { FACTORY_PM_AGENT: "eo-factory-x" }, chainModelFixture, "chain/pm");
+		const print = runPrintSession(machine, { FACTORY_PM_AGENT: "em-factory-x" }, chainModelFixture, "chain/pm");
 		assert.equal(print.status, 0, print.stderr);
 		assert.match(print.stdout, /answered/);
 
 		const subAgent = await waitForRow(() => sessionRecords(machine, ["--all"]), (row) => row.kind === "helper", "the Chain sub-agent's own row");
-		assert.equal(subAgent.pane, "eo-factory-x", "the row still names the pane that sent it");
-		assert.equal(subAgent.role, "pm", "the Chain's role, not the pane's eo");
+		assert.equal(subAgent.pane, "em-factory-x", "the row still names the pane that sent it");
+		assert.equal(subAgent.role, "pm", "the Chain's role, not the pane's em");
 		assert.equal(subAgent.login, "claude-bridge");
 		assert.equal(subAgent.model, "claude-opus-served");
 		assert.equal(subAgent.thinking_level, "high");
@@ -1083,10 +1083,10 @@ void test("a Chain session records its role with login and model empty until its
 void test("a Chain session with no announcement takes its login, model and thinking level from its answer, and a thinking-level change on the Chain changes nothing", async () => {
 	const machine = makeMachine();
 
-	// The pane is an Owner's (eo), so the Chain's pm is the only place role pm can
+	// The pane is a Manager's (em), so the Chain's pm is the only place role pm can
 	// come from before the answer and after it.
 	const pi = startPi(machine, {
-		FACTORY_PM_AGENT: "eo-factory-x",
+		FACTORY_PM_AGENT: "em-factory-x",
 	}, ["-ne", "-e", chainModelFixture, "-e", extension], "chain/pm");
 
 	try {
@@ -1900,15 +1900,15 @@ void test("a Project Manager session ends its turn with the out-of-work check fo
 	}
 });
 
-void test("an Epic Owner session ends its turn with no out-of-work check", async () => {
-	// The event is the Project Manager's: an Epic Owner sees only its own Epic, so
+void test("an Epic Manager session ends its turn with no out-of-work check", async () => {
+	// The event is the Project Manager's: an Epic Manager sees only its own Epic, so
 	// its turns never run the project's check (fac-as77.31.6).
 	const machine = makeMachine();
 	const stub = stubFactory(machine);
 
 	const pi = startManagerSession(
 		machine,
-		{ FACTORY_PM_AGENT: "eo-calc-fac-9", FACTORY_STUB_LOG: stub.log, PATH: stub.childPath },
+		{ FACTORY_PM_AGENT: "em-calc-fac-9", FACTORY_STUB_LOG: stub.log, PATH: stub.childPath },
 		outOfWorkExtension,
 	);
 

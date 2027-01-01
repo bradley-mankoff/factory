@@ -230,11 +230,11 @@ def main(argv):
         return
     folder, branch = worktree_for(repo, epic, bead, asked)
     message = f"*Epic {epic}: get to work. Read the Epic with bd show {epic}, then plan it in this worktree: grill, write the Spec and Beads, and start building with factory build {epic} when they are ready."
-    known = managers.owner_of(repo.main, epic)
+    known = managers.epic_manager_of(repo.main, epic)
     if known is not None and known.session_file:
         # A Manager brought back must read what is new on its Epic, or an Idea written there
         # would lie unread. It comes back under the em label and role on the planning
-        # conversation owner_of chose, whichever label that conversation was recorded under.
+        # conversation epic_manager_of chose, whichever label that conversation was recorded under.
         manager = replace(known, folder=folder, branch=branch, label=label, role="em", epic=epic)
         first_message = f"*Epic {epic}: read the Epic with bd show {epic} and its newest comments, act on what is new there, and otherwise go on from where you stopped."
     else:

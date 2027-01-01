@@ -5,7 +5,7 @@ work all run the same `factory wake`, and a clock or an always-on agent can late
 
 A project holds one of this Mac's places (the Profile's MAX_PROJECTS: four unless it says
 otherwise, `none` for no limit, and 0 for no project set going by itself) while a Run of it is going or waiting to start, its Project Manager or an Epic
-Owner is working, or it was woken in the last few minutes and has not started yet. An idle Epic Owner holds no place on its own account. A project goes
+Manager is working, or it was woken in the last few minutes and has not started yet. An idle Epic Manager holds no place on its own account. A project goes
 next when all of these hold: it is active on the roadmap, its priority is at or above the floor,
 it holds no place, it was not woken in the last three hours, and it has something to do, which is
 ready work in its Beads or an answer of the person's nobody has acted on. The next ones go by

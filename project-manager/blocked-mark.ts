@@ -37,14 +37,14 @@
  * above still rises and falls, and the Manager runs as it did before the tab mark.
  *
  * Only Asks this pane asked mark its pane. An Ask records the pane that asked it, and this pane
- * counts only its own: an Epic Owner's Ask blocks the Epic Owner's pane, not the
+ * counts only its own: an Epic Manager's Ask blocks the Epic Manager's pane, not the
  * Project Manager's, so the Project Manager's view stays clean of minute-to-minute
  * questions (fac-as77.1.1). The Epic agent's own Asks are its under either of its two
  * labels (who.ts's `isOwnAsk`): a question put in as eo-... before the rename still
  * blocks the pane once the agent restarts as em-... (fac-as77.189.9). An Ask naming no
  * asking pane still counts, as every Ask did before asking panes were recorded;
  * `factory asks` names the project's Project Manager for such an Ask, so a list from the
- * current command leaves no Epic Owner counting another pane's old Ask. An Epic has one
+ * current command leaves no Epic Manager counting another pane's old Ask. An Epic has one
  * agent and its pane stands alone in its tab, so the tab mark follows this pane's own Asks.
  *
  * The mark is checked at four points: when a session starts, so a Manager brought back with a

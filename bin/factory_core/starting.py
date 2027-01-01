@@ -1,8 +1,8 @@
 """The rules for starting a Run, before it asks for a place (bin/run-slots).
 
-An Epic Owner starts Runs only for its own Epic: a Bead named at the end of the Run's message must
-be that Epic or sit under it, at any depth, or nothing starts, because another Epic's Owner plans the rest.
-A bd that cannot answer refuses too, rather than guess. A Run an Epic Owner starts
+An Epic Manager starts Runs only for its own Epic: a Bead named at the end of the Run's message must
+be that Epic or sit under it, at any depth, or nothing starts, because another Epic's Manager plans the rest.
+A bd that cannot answer refuses too, rather than guess. A Run an Epic Manager starts
 lands on its Epic's branch: `--base` is added to a fresh Run unless the caller chose where it starts
 or lands.
 
@@ -43,7 +43,7 @@ def refuse_outside_epic(arguments, epic):
             return
     except BeadRecordUnreadable:
         sys.exit(f"archon: bd could not answer whether Bead {bead} is under Epic {epic}, so this Run is refused rather than guessed.")
-    sys.exit(f"archon: Bead {bead} is outside Epic {epic}, so this Run is refused; its Epic Owner plans other work.")
+    sys.exit(f"archon: Bead {bead} is outside Epic {epic}, so this Run is refused; its Epic Manager plans other work.")
 
 
 def prepared(arguments):

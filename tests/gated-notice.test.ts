@@ -53,7 +53,7 @@ type BeadFixture = {
 /** The three sentences the gate's message is made from, for the Bead below. */
 const footerSentences = "The bottom line of pi, on your Mac. It names the sign-in your next message will use. Is that the right amount of text in that corner?";
 
-/** A Bead whose demo section holds Where, Now and Judge, as the Epic Owner writes them. */
+/** A Bead whose demo section holds Where, Now and Judge, as the Epic Manager writes them. */
 const footerBead: BeadFixture = {
 	title: "The footer names the sign-in",
 	description: `## What to build

@@ -739,11 +739,11 @@ void test("no open Ask raises no event at all", async () => {
 });
 
 void test("an open Ask another pane asked does not mark this pane", async () => {
-	// An Epic Owner's Ask waits on the Human in its own pane, not the Project Manager's, so
+	// An Epic Manager's Ask waits on the Human in its own pane, not the Project Manager's, so
 	// the PM's pane stays unblocked and its view stays clean (fac-as77.1.1).
 	const machine = makeMachine({
 		paneName: "pm-calc",
-		asks: [{ ...OPEN_ASK[0], asking_pane: "eo-calc-fac-9" }],
+		asks: [{ ...OPEN_ASK[0], asking_pane: "em-calc-fac-9" }],
 	});
 
 	const pi = startPi(machine);
@@ -762,7 +762,7 @@ void test("with another pane's Ask open beside its own, the mark names this pane
 	const machine = makeMachine({
 		paneName: "pm-calc",
 		asks: [
-			{ ...OPEN_ASK[0], bead: "fac-9", question: "Which feed_id wins?", asking_pane: "eo-calc-fac-9" },
+			{ ...OPEN_ASK[0], bead: "fac-9", question: "Which feed_id wins?", asking_pane: "em-calc-fac-9" },
 			{ ...OPEN_ASK[0], asking_pane: "pm-calc" },
 		],
 	});
@@ -1140,7 +1140,7 @@ void test("an open Ask asked under the eo- name marks the renamed em- session an
 		paneName: "em-calc-fac-9",
 		tabId: "w1:t1",
 		tabLabel: "fac-9",
-		asks: [{ ...OPEN_ASK[0], bead: "fac-9", asking_pane: "eo-calc-fac-9" }],
+		asks: [{ ...OPEN_ASK[0], bead: "fac-9", asking_pane: "em-calc-fac-9" }],
 	});
 
 	const pi = startPi(machine);
@@ -1184,7 +1184,7 @@ void test("when this pane has no open Ask, a session restarted since the hand we
 	}
 });
 
-void test("an open Ask from another Epic's Owner does not keep the raised hand on this tab", async () => {
+void test("an open Ask from another Epic's Manager does not keep the raised hand on this tab", async () => {
 	// A different Epic has its own tab: its Manager's Ask leaves this tab's hand to be taken
 	// off by a check here that finds neither of this Epic's Managers waiting (fac-as77.179.7).
 	const machine = makeMachine({
@@ -1207,7 +1207,7 @@ void test("an open Ask from another Epic's Owner does not keep the raised hand o
 	}
 });
 
-void test("an open Ask from the Project Manager does not keep the raised hand on an Epic Owner's tab", async () => {
+void test("an open Ask from the Project Manager does not keep the raised hand on an Epic Manager's tab", async () => {
 	// The Project Manager sits in its own tab (its label reads PM): its Ask is not a question
 	// from either Manager sharing this Epic's tab, so it does not hold this tab's hand up
 	// (fac-as77.179.7).

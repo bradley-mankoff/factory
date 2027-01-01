@@ -980,10 +980,10 @@ void test("in a herdr pane, a Project Manager's start renames its tab PM while i
 	]);
 });
 
-void test("an Epic Manager's start names its pane em-<project>-<epic id>, starts on the em Chain with the shared file and the Manager's file, and renames no tab", () => {
-	// The Epic Owner runs on its own Chain (the eo role, fac-as77.133.2), in its
+void test("an Epic Manager's start names its pane em-<project>-<epic id>, starts on the em Chain with the shared file and the Epic Manager's file, and renames no tab", () => {
+	// The Epic Manager runs on its own Chain (fac-as77.133.2), in its
 	// Epic's worktree, under its own pane name from bin/pm-pane, reading the common
-	// Manager file and its own Owner file and nothing else (fac-as77.81.2). Its tab was
+	// Manager file and its Epic Manager file and nothing else (fac-as77.81.2). Its tab was
 	// labelled for its Epic when em opened it, so its start renames no tab PM.
 	const h = makeHarness({ shippedSettings: true });
 
@@ -1001,17 +1001,17 @@ void test("an Epic Manager's start names its pane em-<project>-<epic id>, starts
 	assert.equal(launch.env.FACTORY_MANAGER_STARTED_MODEL, "chain/em", "the Manager's start names its Chain as the model it started on");
 	const sharedAt = launch.args.indexOf(path.join(repoRoot, "project-manager", "shared.md"));
 	assert.ok(sharedAt >= 0, "the shared rules file is appended first");
-	const told = fs.readFileSync(result.capture, "utf8").slice(fs.readFileSync(result.capture, "utf8").indexOf("arg=# The Epic Owner"));
-	assert.match(told, /You are the Epic Owner for Epic fac-123, in this worktree on its branch, main\./, "its own file, with its Epic and branch filled in");
+	const told = fs.readFileSync(result.capture, "utf8").slice(fs.readFileSync(result.capture, "utf8").indexOf("arg=# The Epic Manager"));
+	assert.match(told, /You are the Epic Manager for Epic fac-123, in this worktree on its branch, main\./, "its own file, with its Epic and branch filled in");
 	assert.doesNotMatch(told, /<epic branch>/, "no placeholder of its own branch is left");
-	assert.ok(!launch.args.some((arg) => arg.endsWith("instructions.md")), "the Owner is given no Project Manager file");
+	assert.ok(!launch.args.some((arg) => arg.endsWith("instructions.md")), "the Manager is given no Project Manager file");
 	assert.deepEqual(fs.readFileSync(h.herdrLog, "utf8").split("\n").filter(Boolean), [
 		"pane rename w1:p1 em-repo-fac-123",
 	], "the Manager's start renames its pane and no tab");
-	assert.ok(archonCalls(h.archonLog).some((line) => line.includes("workflow run factory-register")), "the Owner's start registers its repo with Archon, since it stands in a worktree");
+	assert.ok(archonCalls(h.archonLog).some((line) => line.includes("workflow run factory-register")), "the Manager's start registers its repo with Archon, since it stands in a worktree");
 });
 
-void test("an Epic Owner loads the planning skills from the Managers' pi folder, and pi discovers no others", () => {
+void test("an Epic Manager loads the planning skills from the Managers' pi folder, and pi discovers no others", () => {
 	const h = makeHarness();
 	const factory = scratchFactory(h);
 
@@ -1032,7 +1032,7 @@ void test("an Epic Owner loads the planning skills from the Managers' pi folder,
 	);
 });
 
-void test("an Epic Owner start in a second pane says where the running Owner is before the jump", () => {
+void test("an Epic Manager start in a second pane says where the running Manager is before the jump", () => {
 	const h = makeHarness();
 
 	const panes = running(h, "em-repo-fac-123", "w9:p7");
@@ -1130,7 +1130,7 @@ void test("an inherited live pane id never reaches herdr", () => {
 
 void test("a Manager start inherits no live Archon home or Manager launch variables from the calling shell", () => {
 	// The seam is this harness's child environment (fac-as77.41.1): a check run from
-	// an Epic Owner's pane exports the live ARCHON_HOME with its FACTORY_EO_EPIC,
+	// an Epic Manager's pane exports the live ARCHON_HOME with its FACTORY_EO_EPIC,
 	// FACTORY_PM_BRANCH and FACTORY_NOTICES_FILE, and start would take the throwaway
 	// repo for that Epic and register it in the live Archon. The Profile here names
 	// no Archon home, so only the harness can name the scratch one. This fails
@@ -1158,7 +1158,7 @@ void test("a Manager start inherits no live Archon home or Manager launch variab
 			path.join(h.home, ".local", "share", "factory", "archon"),
 			"the child carries the scratch Archon home, never the calling shell's live one",
 		);
-		assert.equal(launch.env.FACTORY_EO_EPIC, "<unset>", "no inherited Epic Owner identity reaches the child");
+		assert.equal(launch.env.FACTORY_EO_EPIC, "<unset>", "no inherited Epic Manager identity reaches the child");
 		assert.equal(launch.env.FACTORY_PM_BRANCH, "<unset>", "no inherited branch reaches the child");
 		assert.equal(
 			launch.env.FACTORY_NOTICES_FILE,
@@ -1400,7 +1400,7 @@ void test("pm-pane refuses an unknown role, naming it, and names no pane for it"
 
 void test("pm-pane gives two long folder names sharing their first 29 characters different pane names", () => {
 	// A name over herdr's limit takes the hashed form, the same truncation the
-	// Epic Owner form takes, so the first 29 characters of the folder name
+	// Epic Manager form takes, so the first 29 characters of the folder name
 	// alone never decide the pane: two checkouts sharing that prefix, such as
 	// data-oaklawn-providers-<one suffix> and data-oaklawn-providers-<another>,
 	// keep different panes and a second start cannot jump to the first one's

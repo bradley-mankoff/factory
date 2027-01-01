@@ -145,7 +145,7 @@ void test("a stopped Project Manager is opened without waiting for its session, 
 });
 
 void test("a stopped Project Manager whose newest record names no conversation is opened on its older conversation", async () => {
-	// As for an Epic Owner: a launcher that ends before pi opens its conversation leaves a
+	// As for an Epic Manager: a launcher that ends before pi opens its conversation leaves a
 	// newest record with none, while the older conversation file still stands.
 	const mac = factoryHome();
 	const folder = mac.project("radio");

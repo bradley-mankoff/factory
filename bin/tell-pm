@@ -4,8 +4,8 @@
     tell-pm [--now | --later] "<epic id, or a Bead under it>" "<line>"
     tell-pm [--now | --later] "<manager label>" "<line>"
 
-An Epic's id reaches its Epic Owner: an Epic has one agent, and everyone who writes to it, its
-Project Manager and its own pane included, uses the same id. Only when the Epic is closed or never had an Owner does the line
+An Epic's id reaches its Epic Manager: an Epic has one agent, and everyone who writes to it, its
+Project Manager and its own pane included, uses the same id. Only when the Epic is closed or never had a Manager does the line
 go to the project's Project Manager instead, naming the Epic it was for, and the sender is told.
 
 Name an Epic by its id and never by a label typed by hand: labels are shortened by a rule
@@ -32,11 +32,11 @@ already safe, and prints one sentence saying so. For a running Manager it opens 
 Where nobody can or should be opened -- managers.why_it_waits holds that one rule --
 the line stays in its Notice file for its next session, and the sender is told at once that nobody
 reads it yet, and why; where herdr fails the line stays there too, told the same way.
-An Epic Owner that never ran has no record to open it on, so a line for its Epic goes to its
+An Epic Manager that never ran has no record to open it on, so a line for its Epic goes to its
 Project Manager as above; a Project
 Manager that never ran is opened only when its caller asks with --open-new, as
 bin/report-pm does from that project's folder, and then tell-pm waits for its first session, naming its pane when it is not
-ready in time; the Project Manager tell-pm itself names for a closed or ownerless Epic is
+ready in time; the Project Manager tell-pm itself names for a closed Epic, or one that never had a Manager, is
 opened without that wait, its line already safe. A label with a status file but no record --
 a Manager that last ran before this Mac's record of Managers began -- is opened the same way
 when it is a listed project's Project Manager, in that project's folder and under
@@ -203,7 +203,7 @@ def main(argv):
             if not epic or not epic.get("id"):
                 sys.exit(f"tell-pm: {address} names no Epic of this project and no Manager, so nothing was left.")
             epic_id = str(epic["id"])
-            owner = managers.label_for(repo, epic_id, "em")
+            manager_label = managers.label_for(repo, epic_id, "em")
             fallback = None
             if epic.get("status") == "closed":
                 fallback = f"Epic {epic_id} is closed"
@@ -212,25 +212,25 @@ def main(argv):
                 except ManagersRecordUnreadable as failure:
                     return unreadable(failure)
             else:
-                # Whether an Owner stands is known only from its record. Where the record
-                # cannot be read the Owner's file is still the one its label names, so the
+                # Whether a Manager stands is known only from its record. Where the record
+                # cannot be read the Manager's file is still the one its label names, so the
                 # line is written there first and the unreadable record told as the reason
                 # nobody was opened, as on every other path where the label came first.
                 try:
-                    target = managers.owner_of(repo, epic_id)
+                    target = managers.epic_manager_of(repo, epic_id)
                 except sqlite3.Error as failure:
-                    if owner:
-                        write_line(owner, line, now, later)
-                    return unreadable(ManagersRecordUnreadable(owner, str(failure)))
+                    if manager_label:
+                        write_line(manager_label, line, now, later)
+                    return unreadable(ManagersRecordUnreadable(manager_label, str(failure)))
                 if target is not None:
                     # A Manager still running under its pre-rename label reads that file, so
                     # its line goes there; a stopped one is brought back under the em label
                     # and reads the em file, where its line is written instead.
-                    label = target.label if target.running else (owner or canonical_label(target.label, target))
+                    label = target.label if target.running else (manager_label or canonical_label(target.label, target))
                     write_line(label, line, now, later)
                     never_ran = False
                 else:
-                    fallback = f"Epic {epic_id} has never had an Owner"
+                    fallback = f"Epic {epic_id} has never had a Manager"
                     try:
                         label, target, never_ran = project_manager(repo, labelled=lambda pm: write_line(pm, f"For Epic {epic_id}: {line}", now, later))
                     except ManagersRecordUnreadable as failure:

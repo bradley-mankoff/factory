@@ -386,7 +386,7 @@ void test("the pane is named gm, with the shared file, the GM's file and the glo
     path.join(h.home, ".local", "share", "factory", "archon"),
     "the GM carries the scratch Archon home, never the calling shell's live one",
   );
-  assert.equal(launch.env.FACTORY_EO_EPIC, "<unset>", "no inherited Epic Owner identity reaches the GM");
+  assert.equal(launch.env.FACTORY_EO_EPIC, "<unset>", "no inherited Epic Manager identity reaches the GM");
   assert.equal(launch.env.FACTORY_CHECK, "<unset>", "no project's full check reaches the GM");
   assert.equal(launch.env.FACTORY_BEAD_CHECK, "<unset>", "no project's Bead check reaches the GM");
   assert.equal(launch.env.BEADS_BOARD_PORT, "3917");

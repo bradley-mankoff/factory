@@ -373,7 +373,7 @@ def folder_for_label(label, folder):
     return standing
 
 
-def owner_of(repo, epic):
+def epic_manager_of(repo, epic):
     """The Epic Manager of an Epic as it was last known, running or stopped, or None when this
     Mac has no record of one: a rejected gate goes to the Manager also when it is closed and
     its Epic is open, and only an Epic that never had a Manager goes elsewhere. The one rule
@@ -426,17 +426,17 @@ def _counterpart_label(manager):
 
 def _known_for(manager):
     """The record a way back for `manager` opens its conversation from: for an Epic's agent,
-    `owner_of` for its Epic, which asks both labels across the rename exactly and keeps the
+    `epic_manager_of` for its Epic, which asks both labels across the rename exactly and keeps the
     newest conversation under either; for any other Manager, `last_known` for its label."""
     if manager.role in ("em", "eo", RETIRED_EPIC_ROLE) and manager.epic:
-        # owner_of names both labels exactly from the folder's main checkout; where that
+        # epic_manager_of names both labels exactly from the folder's main checkout; where that
         # folder names no checkout whose labels match this Manager's records (a folder
         # since moved), its own label across the rename is asked instead. Either way the
         # pair rules in `_last_known` choose, and a record install set aside answers
         # through its own label here, which `command_to_bring_back` treats specially: a
         # way back from its pane opens the planning conversation where one stands, and
         # no conversation where it is the only record.
-        return owner_of(main_checkout(manager.folder), manager.epic) or last_known(manager.label)
+        return epic_manager_of(main_checkout(manager.folder), manager.epic) or last_known(manager.label)
     return last_known(manager.label)
 
 

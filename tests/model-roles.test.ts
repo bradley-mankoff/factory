@@ -735,8 +735,8 @@ void test("the GM is refused the same way while a role has no model", async (t) 
 	await assertRefusedWhileRoleMissing(t, "gm", "the GM");
 });
 
-void test("an Epic Owner is refused the same way while a role has no model", async (t) => {
-	await assertRefusedWhileRoleMissing(t, "em-calc-fac-1", "the Epic Owner");
+void test("an Epic Manager is refused the same way while a role has no model", async (t) => {
+	await assertRefusedWhileRoleMissing(t, "em-calc-fac-1", "the Epic Manager");
 });
 
 void test("a Manager whose pane Chains file does not exist yet is checked against the agent folder's Chains file", async (t) => {

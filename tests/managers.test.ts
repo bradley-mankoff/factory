@@ -1,7 +1,7 @@
 /**
  * Who runs on this Mac (factory_core/managers.py over factory_core/record.py), and how the programs
  * that need a Manager find one, write to one and bring one back: `factory managers`, `factory
- * restart`, pm-find-manager, epic-owner-pane, manager-resume and tell-pm.
+ * restart`, pm-find-manager, epic-manager-pane, manager-resume and tell-pm.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -36,10 +36,10 @@ const askedProject = (mac: Home): string => {
 };
 
 /** An Epic with its one agent, its Epic Manager, running. */
-const epic = (mac: Home, owner = true) => {
+const epic = (mac: Home, manager = true) => {
 	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }, { id: "app-1.1", parent: "app-1" }] });
 
-	if (owner) {mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p2", state: "working" });}
+	if (manager) {mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p2", state: "working" });}
 
 	return folder;
 };
@@ -85,7 +85,7 @@ void test("every Manager's project is named from its folder, and thirty Managers
 	mac.git(app, "worktree", "remove", gone);
 	const others = Array.from({ length: 27 }, (_, place) => `in-linked-${place}`);
 
-	for (const label of others) {mac.manager(label, { role: "eo", epic: label, folder: linked(join(mac.home, "elsewhere", label)) });}
+	for (const label of others) {mac.manager(label, { role: "em", epic: label, folder: linked(join(mac.home, "elsewhere", label)) });}
 
 	assert.deepEqual(projects(), Object.fromEntries(["in-main", "in-epic", "in-gone", ...others].map((label) => [label, "app"])));
 	assert.deepEqual(started.take(), forTwo);
@@ -146,7 +146,7 @@ void test("a restart asked for is left for the Manager itself, and typed into no
 	assert.equal(mac.run("factory", ["restart", "pm-nowhere"]).status, 1);
 });
 
-void test("a line sent to an Epic reaches its Owner, from the Owner itself included, and without an Owner the Project Manager", () => {
+void test("a line sent to an Epic reaches its Manager, from the Manager itself included, and without a Manager the Project Manager", () => {
 	const mac = factoryHome();
 	const cwd = epic(mac);
 
@@ -156,12 +156,12 @@ void test("a line sent to an Epic reaches its Owner, from the Owner itself inclu
 	] as const) {
 		const told = mac.run("tell-pm", [address, text], { cwd, env });
 		assert.equal(told.status, 0, told.stderr);
-		assert.equal(told.stdout, "", "a running Owner is told nothing");
+		assert.equal(told.stdout, "", "a running Manager is told nothing");
 	}
 
-	const fromOwner = mac.run("tell-pm", ["app-1", "from the Manager"], { cwd, env: { FACTORY_PM_AGENT: "em-app-app-1" } });
-	assert.equal(fromOwner.status, 0, fromOwner.stderr);
-	assert.equal(fromOwner.stdout, "", "a running Owner is told nothing");
+	const fromManager = mac.run("tell-pm", ["app-1", "from the Manager"], { cwd, env: { FACTORY_PM_AGENT: "em-app-app-1" } });
+	assert.equal(fromManager.status, 0, fromManager.stderr);
+	assert.equal(fromManager.stdout, "", "a running Manager is told nothing");
 	assert.deepEqual(lines(mac, "em-app-app-1").map((line) => line.slice(17)), ["from another pane", "named by a Bead", "from the Manager"], "every sender's line lands with the one agent of the Epic, the Manager itself included");
 	assert.deepEqual(lines(mac, "eo-app-app-1"), [], "the file of its pre-rename label is not written for the renamed agent");
 	assert.equal(mac.log("herdr"), "", "running Managers open nothing");
@@ -173,7 +173,7 @@ void test("a line sent to an Epic reaches its Owner, from the Owner itself inclu
 	const toldAlone = alone.run("tell-pm", ["app-1", "nobody owns it now"], { cwd: folder });
 	assert.equal(toldAlone.status, 0, toldAlone.stderr);
 	assert.deepEqual(lines(alone, "pm-app").map((line) => line.slice(17)), ["For Epic app-1: nobody owns it now"]);
-	assert.match(toldAlone.stdout, /Epic app-1 has never had an Owner.*pm-app/, "the sender is told the line went to the Project Manager naming the Epic");
+	assert.match(toldAlone.stdout, /Epic app-1 has never had a Manager.*pm-app/, "the sender is told the line went to the Project Manager naming the Epic");
 	assert.match(alone.log("herdr"), /^workspace create --cwd .* --label app --no-focus/m, "the Project Manager that never ran is opened in a new space to read it");
 });
 
@@ -189,41 +189,41 @@ void test("the limit on leaving a line is longer than the wait bin/tell-pm allow
 	assert.ok(session !== undefined && limit !== undefined && limit > session, `the limit ${String(limit)} exceeds tell-pm's wait ${String(session)}`);
 });
 
-void test("a line for a stopped Epic Owner is in its Notice file before herdr is asked, and the Owner is opened on its conversation in one sentence", async () => {
+void test("a line for a stopped Epic Manager is in its Notice file before herdr is asked, and the Manager is opened on its conversation in one sentence", async () => {
 	const mac = factoryHome();
 	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }, { id: "app-1.1", parent: "app-1" }] });
 	mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
 	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p9", workspace_id: "w2", tab_id: "t9" }] } }));
-	const conversation = join(mac.home, "the-owners.jsonl");
+	const conversation = join(mac.home, "the-managers.jsonl");
 	writeFileSync(conversation, "{}\n");
 	await stopManager(mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p5", state: "idle", session: conversation }));
 
-	const told = mac.run("tell-pm", ["app-1", "a stopped Owner hears this"], { cwd: folder });
+	const told = mac.run("tell-pm", ["app-1", "a stopped Manager hears this"], { cwd: folder });
 
 	assert.equal(told.status, 0, told.stderr);
-	assert.match(told.stdout, /^tell-pm: the line is in em-app-app-1's Notice file, and started em-app-app-1 in pane \S+\.\n$/, "one sentence says the Owner was opened");
-	assert.deepEqual(lines(mac, "em-app-app-1").map((line) => line.slice(17)), ["a stopped Owner hears this"]);
-	assert.match(mac.log("herdr"), /^pane run \S+ FACTORY_EM_EPIC=app-1 FACTORY_PM_BRANCH=work \S+ --session \S*the-owners\.jsonl$/m, "the Owner was started on its last conversation");
+	assert.match(told.stdout, /^tell-pm: the line is in em-app-app-1's Notice file, and started em-app-app-1 in pane \S+\.\n$/, "one sentence says the Manager was opened");
+	assert.deepEqual(lines(mac, "em-app-app-1").map((line) => line.slice(17)), ["a stopped Manager hears this"]);
+	assert.match(mac.log("herdr"), /^pane run \S+ FACTORY_EM_EPIC=app-1 FACTORY_PM_BRANCH=work \S+ --session \S*the-managers\.jsonl$/m, "the Manager was started on its last conversation");
 });
 
-void test("a stopped Epic Owner whose newest record names no conversation is opened on its older conversation", async () => {
+void test("a stopped Epic Manager whose newest record names no conversation is opened on its older conversation", async () => {
 	// The launcher writes a record before pi opens its conversation, so a Manager that ends in
 	// those seconds leaves a newest record with no conversation while its older one stands.
 	const mac = factoryHome();
 	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }, { id: "app-1.1", parent: "app-1" }] });
 	mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
 	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p9", workspace_id: "w2", tab_id: "t9" }] } }));
-	const conversation = join(mac.home, "the-owners.jsonl");
+	const conversation = join(mac.home, "the-managers.jsonl");
 	writeFileSync(conversation, "{}\n");
 	await stopManager(mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p5", state: "idle", session: conversation }));
 	// In the same pane it died in, as the watchdog restarts it there: the older record is
 	// still a record of this label, pane or no pane.
 	await stopManager(mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p5", state: "idle" }));
 
-	const told = mac.run("tell-pm", ["app-1", "a stopped Owner hears this"], { cwd: folder });
+	const told = mac.run("tell-pm", ["app-1", "a stopped Manager hears this"], { cwd: folder });
 
 	assert.equal(told.status, 0, told.stderr);
-	assert.match(mac.log("herdr"), new RegExp(`^pane run \\S+ FACTORY_EM_EPIC=app-1 FACTORY_PM_BRANCH=work \\S+ --session ${conversation}$`, "m"), "the Owner was started on its older conversation, not on an empty one");
+	assert.match(mac.log("herdr"), new RegExp(`^pane run \\S+ FACTORY_EM_EPIC=app-1 FACTORY_PM_BRANCH=work \\S+ --session ${conversation}$`, "m"), "the Manager was started on its older conversation, not on an empty one");
 });
 
 void test("a Manager that restarted itself under the same process number and ended before it reported a conversation is opened by tell-pm on the conversation it had", async () => {
@@ -264,14 +264,14 @@ void test("a Manager that ran two conversations is opened by tell-pm on the late
 	assert.doesNotMatch(mac.log("herdr"), new RegExp(`--session ${older}`), "not the older conversation");
 });
 
-void test("two lines close together open a stopped Owner once, not twice", async () => {
+void test("two lines close together open a stopped Manager once, not twice", async () => {
 	// The start command is typed and bring_back returns before the Manager's record exists,
 	// so a second line in that window must find the start noted, not open another pane.
 	const mac = factoryHome();
 	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }, { id: "app-1.1", parent: "app-1" }] });
 	mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
 	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p9", workspace_id: "w2", tab_id: "t9" }] } }));
-	const conversation = join(mac.home, "the-owners.jsonl");
+	const conversation = join(mac.home, "the-managers.jsonl");
 	writeFileSync(conversation, "{}\n");
 	await stopManager(mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p5", state: "idle", session: conversation }));
 
@@ -281,7 +281,7 @@ void test("two lines close together open a stopped Owner once, not twice", async
 	assert.equal(first.status, 0, first.stderr);
 	assert.match(first.stdout, /started em-app-app-1 in pane \S+/);
 	assert.equal(second.status, 0, second.stderr);
-	assert.match(second.stdout, /is being started/, "the second sender is told the Owner is being started, not that it already runs");
+	assert.match(second.stdout, /is being started/, "the second sender is told the Manager is being started, not that it already runs");
 	const asked = mac.log("herdr").split("\n");
 	assert.equal(asked.filter((line) => line.startsWith("tab create")).length, 1, "one tab was made");
 	assert.equal(asked.filter((line) => line.startsWith("pane run ")).length, 1, "one start was typed");
@@ -296,7 +296,7 @@ void test("a Manager tell-pm opened that recorded itself running and ended again
 	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }, { id: "app-1.1", parent: "app-1" }] });
 	mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
 	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p9", workspace_id: "w2", tab_id: "t9" }] } }));
-	const conversation = join(mac.home, "the-owners.jsonl");
+	const conversation = join(mac.home, "the-managers.jsonl");
 	writeFileSync(conversation, "{}\n");
 	await stopManager(mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p5", state: "idle", session: conversation }));
 
@@ -372,24 +372,24 @@ void test("a line for a closed Epic goes to the Project Manager naming the Epic,
 	assert.equal(told.status, 0, told.stderr);
 	assert.match(told.stdout, /Epic app-1 is closed.*pm-app/, "the sender is told where the line went");
 	assert.deepEqual(lines(mac, "pm-app").map((line) => line.slice(17)), ["For Epic app-1: the Epic is shut"]);
-	assert.deepEqual(lines(mac, "em-app-app-1"), [], "the closed Epic's Owner is not opened for it");
+	assert.deepEqual(lines(mac, "em-app-app-1"), [], "the closed Epic's Manager is not opened for it");
 	assert.equal(mac.log("herdr"), "");
 });
 
-void test("a line for an Epic that never had an Owner goes to the running Project Manager naming the Epic, and the sender is told", () => {
+void test("a line for an Epic that never had a Manager goes to the running Project Manager naming the Epic, and the sender is told", () => {
 	const mac = factoryHome();
 	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }, { id: "app-1.1", parent: "app-1" }] });
 	mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
 
-	const told = mac.run("tell-pm", ["app-1", "no Owner ever stood here"], { cwd: folder });
+	const told = mac.run("tell-pm", ["app-1", "no Manager ever stood here"], { cwd: folder });
 
 	assert.equal(told.status, 0, told.stderr);
-	assert.match(told.stdout, /Epic app-1 has never had an Owner.*pm-app/);
-	assert.deepEqual(lines(mac, "pm-app").map((line) => line.slice(17)), ["For Epic app-1: no Owner ever stood here"]);
+	assert.match(told.stdout, /Epic app-1 has never had a Manager.*pm-app/);
+	assert.deepEqual(lines(mac, "pm-app").map((line) => line.slice(17)), ["For Epic app-1: no Manager ever stood here"]);
 	assert.equal(mac.log("herdr"), "");
 });
 
-void test("when herdr fails the line stays in the stopped Owner's file and the sender is told nobody reads it yet and why", async () => {
+void test("when herdr fails the line stays in the stopped Manager's file and the sender is told nobody reads it yet and why", async () => {
 	const mac = factoryHome();
 	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }, { id: "app-1.1", parent: "app-1" }] });
 		await stopManager(mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p5", state: "idle" }));
@@ -403,7 +403,7 @@ void test("when herdr fails the line stays in the stopped Owner's file and the s
 	assert.match(mac.log("herdr"), /^workspace create/m, "herdr was asked after the line was written");
 });
 
-void test("nothing is opened and the sender is told why when the stopped Owner's project is paused", async () => {
+void test("nothing is opened and the sender is told why when the stopped Manager's project is paused", async () => {
 	const mac = factoryHome();
 	const folder = mac.project("app", { state: "paused", beads: [{ id: "app-1", issue_type: "epic" }] });
 	await stopManager(mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p5", state: "idle" }));
@@ -416,7 +416,7 @@ void test("nothing is opened and the sender is told why when the stopped Owner's
 	assert.equal(mac.log("herdr"), "");
 });
 
-void test("nothing is opened and the sender is told why when the stopped Owner's project is retired", async () => {
+void test("nothing is opened and the sender is told why when the stopped Manager's project is retired", async () => {
 	const mac = factoryHome();
 	const folder = mac.project("app", { state: "retired", beads: [{ id: "app-1", issue_type: "epic" }] });
 	await stopManager(mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p5", state: "idle" }));
@@ -429,7 +429,7 @@ void test("nothing is opened and the sender is told why when the stopped Owner's
 	assert.equal(mac.log("herdr"), "");
 });
 
-void test("nothing is opened and the sender is told why when the stopped Owner's project is below the priority floor", async () => {
+void test("nothing is opened and the sender is told why when the stopped Manager's project is below the priority floor", async () => {
 	const mac = factoryHome();
 	mac.profile("PRIORITY_FLOOR=P1\n");
 	const folder = mac.project("app", { priority: 2, beads: [{ id: "app-1", issue_type: "epic" }] });
@@ -526,8 +526,8 @@ void test("with a record that cannot be read, tell-pm for a closed Epic leaves t
 	assert.deepEqual(lines(mac, "pm-app").map((line) => line.slice(17)), ["For Epic app-1: hi"], "the line was left in the Project Manager's Notice file");
 });
 
-void test("with a record that cannot be read, tell-pm from an Owner to its Epic leaves the line in the Owner's file and says nobody could be opened", () => {
-	// From the Owner's own pane a line for its Epic belongs to the Owner, whose label is
+void test("with a record that cannot be read, tell-pm from a Manager to its Epic leaves the line in the Manager's file and says nobody could be opened", () => {
+	// From the Manager's own pane a line for its Epic belongs to the Manager, whose label is
 	// worked out from the Epic alone: where its record cannot be read to tell whether it
 	// stands, the line is written in its file and the unreadable record is told as the reason.
 	const mac = factoryHome();
@@ -538,7 +538,7 @@ void test("with a record that cannot be read, tell-pm from an Owner to its Epic 
 
 	assert.equal(told.status, 0, told.stderr);
 	assert.match(told.stdout, /^tell-pm: the line is in em-app-app-1's Notice file, but nobody reads it yet: nobody could be opened: .+\.\n$/);
-	assert.deepEqual(lines(mac, "em-app-app-1").map((line) => line.slice(17)), ["hi"], "the line was left in the Epic Owner's Notice file");
+	assert.deepEqual(lines(mac, "em-app-app-1").map((line) => line.slice(17)), ["hi"], "the line was left in the Epic Manager's Notice file");
 });
 
 void test("with a record that cannot be read, tell-pm for a typed label with a status file leaves the line and says nobody could be opened", () => {
@@ -668,7 +668,7 @@ void test("a line for a listed project's Project Manager with a status file and 
 	assert.ok(mac.log("herdr").split("\n").includes(`workspace create --cwd ${folder} --label app --no-focus`), "pm-app was opened in its listed project's folder");
 });
 
-void test("a line for an Epic Owner label with a status file and no record is left unread, and the sender is told why", () => {
+void test("a line for an Epic Manager label with a status file and no record is left unread, and the sender is told why", () => {
 	const mac = factoryHome();
 	const folder = mac.project("app", { beads: [{ id: "app-1", issue_type: "epic" }] });
 	mkdirSync(join(mac.factory, "notices"), { recursive: true });
@@ -696,33 +696,33 @@ void test("a line for a label no Manager ever had is refused, naming the ones th
 	assert.equal(lines(mac, "em-later").length, 1);
 });
 
-void test("the Manager that hears of an Epic is its Owner where he qualifies and otherwise its Project Manager, in the one answer bin/finish and a Workflow both ask", async () => {
+void test("the Manager that hears of an Epic is its Manager where he qualifies and otherwise its Project Manager, in the one answer bin/finish and a Workflow both ask", async () => {
 	const mac = factoryHome();
 	const cwd = epic(mac);
 
-	assert.equal(mac.run("epic-owner-pane", ["--owner", "app-1.1"], { cwd }).stdout, "em-app-app-1\n", "a running Owner is the Owner that qualifies");
-	assert.equal(mac.run("epic-owner-pane", ["--hears", "app-1.1", "pm-app"], { cwd }).stdout, "em-app-app-1\n", "a running Owner hears of its Epic");
+	assert.equal(mac.run("epic-manager-pane", ["--manager", "app-1.1"], { cwd }).stdout, "em-app-app-1\n", "a running Manager is the Manager that qualifies");
+	assert.equal(mac.run("epic-manager-pane", ["--hears", "app-1.1", "pm-app"], { cwd }).stdout, "em-app-app-1\n", "a running Manager hears of its Epic");
 
 	const alone = factoryHome();
 	const aloneFolder = epic(alone, false);
 
-	assert.equal(alone.run("epic-owner-pane", ["--owner", "app-1.1"], { cwd: aloneFolder }).stdout, "", "an Owner this Mac has no record of does not qualify");
-	assert.equal(alone.run("epic-owner-pane", ["--hears", "app-1.1", "pm-app"], { cwd: aloneFolder }).stdout, "pm-app\n", "where no Owner qualifies, the Project Manager hears of the Epic");
+	assert.equal(alone.run("epic-manager-pane", ["--manager", "app-1.1"], { cwd: aloneFolder }).stdout, "", "a Manager this Mac has no record of does not qualify");
+	assert.equal(alone.run("epic-manager-pane", ["--hears", "app-1.1", "pm-app"], { cwd: aloneFolder }).stdout, "pm-app\n", "where no Manager qualifies, the Project Manager hears of the Epic");
 
 	const stoppedOpen = factoryHome();
 	const openFolder = stoppedOpen.project("app", { beads: [{ id: "app-1", issue_type: "epic" }, { id: "app-1.1", parent: "app-1" }] });
 	await stopManager(stoppedOpen.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder: openFolder, pane: "p1", state: "idle" }));
 
-	assert.equal(stoppedOpen.run("epic-owner-pane", ["--owner", "app-1.1"], { cwd: openFolder }).stdout, "em-app-app-1\n", "a stopped Owner on an Epic that is not closed qualifies");
-	assert.equal(stoppedOpen.run("epic-owner-pane", ["--hears", "app-1.1", "pm-app"], { cwd: openFolder }).stdout, "em-app-app-1\n", "a stopped Owner on an open Epic hears of it");
+	assert.equal(stoppedOpen.run("epic-manager-pane", ["--manager", "app-1.1"], { cwd: openFolder }).stdout, "em-app-app-1\n", "a stopped Manager on an Epic that is not closed qualifies");
+	assert.equal(stoppedOpen.run("epic-manager-pane", ["--hears", "app-1.1", "pm-app"], { cwd: openFolder }).stdout, "em-app-app-1\n", "a stopped Manager on an open Epic hears of it");
 
 	const stopped = factoryHome();
 	const stoppedFolder = stopped.project("app", { beads: [{ id: "app-1", issue_type: "epic", status: "closed" }, { id: "app-1.1", parent: "app-1" }] });
 	await stopManager(stopped.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder: stoppedFolder, pane: "p1", state: "idle" }));
 
-	assert.equal(stopped.run("epic-owner-pane", ["--owner", "app-1.1"], { cwd: stoppedFolder }).stdout, "", "a stopped Owner on a closed Epic does not qualify");
-	assert.equal(stopped.run("epic-owner-pane", ["--hears", "app-1.1", "em-app-app-1"], { cwd: stoppedFolder }).stdout, "pm-app\n", "where the Epic is closed, the Project Manager hears of it");
-	assert.equal(stopped.run("epic-owner-pane", ["--hears", "app-9", "em-app-app-1"], { cwd: stoppedFolder }).stdout, "pm-app\n", "where bd names no Epic, the Project Manager hears of it");
+	assert.equal(stopped.run("epic-manager-pane", ["--manager", "app-1.1"], { cwd: stoppedFolder }).stdout, "", "a stopped Manager on a closed Epic does not qualify");
+	assert.equal(stopped.run("epic-manager-pane", ["--hears", "app-1.1", "em-app-app-1"], { cwd: stoppedFolder }).stdout, "pm-app\n", "where the Epic is closed, the Project Manager hears of it");
+	assert.equal(stopped.run("epic-manager-pane", ["--hears", "app-9", "em-app-app-1"], { cwd: stoppedFolder }).stdout, "pm-app\n", "where bd names no Epic, the Project Manager hears of it");
 });
 
 /** Calls factory_core.managers.bring_back for a label's newest record, as a caller that opens a stopped Manager does. */
@@ -770,7 +770,7 @@ void test("bring_back uses another running Manager's space when herdr cannot pla
 	mac.manager("pm-app", { role: "pm", folder, pane: "p9", state: "idle" });
 	mac.manager("em-app-app-2", { role: "em", epic: "app-2", branch: "work", folder, pane: "p2", state: "working" });
 	mac.stand("panes.json", JSON.stringify({ result: { panes: [{ pane_id: "p2", workspace_id: "w2", tab_id: "t2" }] } }));
-	const conversation = join(mac.home, "the-owners.jsonl");
+	const conversation = join(mac.home, "the-managers.jsonl");
 	writeFileSync(conversation, "{}\n");
 	await stopManager(mac.manager("em-app-app-1", { role: "em", epic: "app-1", branch: "work", folder, pane: "p5", state: "idle", session: conversation }));
 
@@ -984,7 +984,7 @@ void test("an Epic with only the retired agent's records, set aside at the insta
 	const told = mac.run("tell-pm", ["app-1", "only the retired agent ran"], { cwd: folder });
 
 	assert.equal(told.status, 0, told.stderr);
-	assert.match(told.stdout, /Epic app-1 has never had an Owner.*pm-app/, "no planning agent ever ran, so the Project Manager is told, as before");
+	assert.match(told.stdout, /Epic app-1 has never had a Manager.*pm-app/, "no planning agent ever ran, so the Project Manager is told, as before");
 	assert.deepEqual(lines(mac, "pm-app").map((line) => line.slice(17)), ["For Epic app-1: only the retired agent ran"]);
 	assert.deepEqual(lines(mac, "em-app-app-1"), [], "no file under the new label is written");
 	assert.deepEqual(lines(mac, "retired-em-app-app-1"), [], "and the retired agent's file is not written either");

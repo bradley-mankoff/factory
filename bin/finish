@@ -43,13 +43,13 @@
 #   removes that worktree itself once this node has run, and a second removal would collide with it.
 #
 # The Notice goes to the pane the Run started from, with three exceptions. After a rejected demo it
-# goes to the Epic's Owner when that Owner runs, whatever the Epic's status, or when he has run and
+# goes to the Epic's Manager when that Manager runs, whatever the Epic's status, or when he has run and
 # stopped on an Epic that is not closed (bin/tell-pm opens a stopped one), because the rework is his
-# to decide; where no Owner qualifies it stays with the pane the Run started from. A final review
-# that landed closed its Owner's tab, so it goes to the Project Manager. A resolver was started by a
+# to decide; where no Manager qualifies it stays with the pane the Run started from. A final review
+# that landed closed its Manager's tab, so it goes to the Project Manager. A resolver was started by a
 # landing, or by em clearing a landing branch's clash before its Epic opens: one that landed goes
-# to the Project Manager, and one that did not goes to the Manager bin/epic-owner-pane --hears
-# names for its Epic (the Owner where he qualifies, otherwise the Project Manager), which is also
+# to the Project Manager, and one that did not goes to the Manager bin/epic-manager-pane --hears
+# names for its Epic (the Manager where he qualifies, otherwise the Project Manager), which is also
 # the Manager its decision Ask is recorded for, so the hand and the telling meet in one pane.
 #
 # This node runs again on each pass of a resumed Run, and each pass sends one Notice, unless
@@ -334,7 +334,7 @@ else
 			how="ended review-only after the review approved the joined tree and the check passed, but nothing was landed ($review_only)"
 		fi
 		# An approved final review's notes are named here as a landed one's are below, so
-		# whoever receives this Notice — the Epic's Owner, or its Project Manager — hears
+		# whoever receives this Notice — the Epic's Manager, or its Project Manager — hears
 		# how many notes the comment on the Epic holds (fac-as77.47.4). With no
 		# `spec-notes` count there is nothing to name, and the Notice reads as it did.
 		if [ "$spec_notes" = 1 ]; then
@@ -368,7 +368,7 @@ else
 		if [ -n "$(note landed)" ]; then
 			landed=1
 			# A landed build's Run closes its own Bead, or leaves it open for the steps the
-			# Epic Owner has after the landing (fac-enj).
+			# Epic Manager has after the landing (fac-enj).
 			[ -z "$bead_state" ] || how="$how, and $bead_state"
 			# How many notes the approved spec review left, and where, for whoever this Notice reaches.
 			# A final review's line ends in a full stop, which comes off first.
@@ -499,15 +499,15 @@ fi
 # failure the reviews judged.
 [ -z "$failures" ] || printf 'failed checks:\n%s\n' "$failures"
 
-# Where the Notice goes, as the header says: tell-pm opens a stopped Owner it is allowed to open,
+# Where the Notice goes, as the header says: tell-pm opens a stopped Manager it is allowed to open,
 # and finish's --allow-in-run below allows it. It is worked out here, before any ending is left
 # silent, so a `building-resume` note holds the pane today's Notice would have been told to.
-epic_owner() {
-	# The Owner where he qualifies, else nothing: bin/epic-owner-pane holds that rule.
-	"$here/epic-owner-pane" --owner "$bead" 2>/dev/null || true
+epic_manager() {
+	# The Manager where he qualifies, else nothing: bin/epic-manager-pane holds that rule.
+	"$here/epic-manager-pane" --manager "$bead" 2>/dev/null || true
 }
 project_manager() {
-	main_dir=$("$here/epic-owner-pane" --main-checkout) || main_dir=$PWD
+	main_dir=$("$here/epic-manager-pane" --main-checkout) || main_dir=$PWD
 	"$here/pm-pane" "$main_dir" 2>/dev/null || printf '%s\n' "$pane"
 }
 notice_pane=$pane
@@ -515,12 +515,12 @@ if [ "$workflow" = factory-resolver ]; then
 	if [ -n "$landed" ]; then
 		notice_pane=$(project_manager)
 	else
-		notice_pane=$("$here/epic-owner-pane" --hears "$bead" "$pane" 2>/dev/null || true)
+		notice_pane=$("$here/epic-manager-pane" --hears "$bead" "$pane" 2>/dev/null || true)
 		[ -n "$notice_pane" ] || notice_pane=$pane
 	fi
 elif [ -n "$rejected_ending" ]; then
-	owner=$(epic_owner)
-	notice_pane=${owner:-$pane}
+	manager=$(epic_manager)
+	notice_pane=${manager:-$pane}
 elif [ "$workflow" = factory-epic-review ] && [ -n "$landed" ] && { [ "$("$here/pm-pane" --kind "$pane")" = em ] || [ "$("$here/pm-pane" --kind "$pane")" = eo ]; }; then
 	notice_pane=$(project_manager)
 fi

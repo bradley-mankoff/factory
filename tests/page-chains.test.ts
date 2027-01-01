@@ -594,13 +594,13 @@ void test("every role is headed by its plain name, never a code, and a hyphenate
 	const facts: ScreenChains = { models: offeredModels, thinking: thinkingLevels, roles: [
 		{ name: "gm", label: "GM", entries: [] },
 		{ name: "pm", label: "Project Manager", entries: [] },
-		{ name: "eo", label: "Epic Owner", entries: [] },
+		{ name: "em", label: "Epic Manager", entries: [] },
 		{ name: "spec-review", label: "Spec review", entries: [] },
 	] };
 
 	const screen = await openScreen("chains", { "data.json": () => screenFacts(facts) }, "http://mac.test/chains/");
-	assert.deepEqual(withClass(screen.body, "chain-role-name").map((each) => each.textContent), ["GM", "Project Manager", "Epic Owner", "Spec review"]);
-	assert.doesNotMatch(seen(screen.body).join("\n"), /(^|\n)(gm|pm|eo|spec-review)(\n|$)/, "no heading is a code");
+	assert.deepEqual(withClass(screen.body, "chain-role-name").map((each) => each.textContent), ["GM", "Project Manager", "Epic Manager", "Spec review"]);
+	assert.doesNotMatch(seen(screen.body).join("\n"), /(^|\n)(gm|pm|em|spec-review)(\n|$)/, "no heading is a code");
 });
 
 void test("moving, thinking, finding by typing and removing on one role, then saving, sends that role's new Chain with what it held when the page opened", async () => {
@@ -1212,11 +1212,11 @@ void test("folded, the page is a list to read: each role's name, first model and
 	assert.deepEqual(withClass(roleSection(screen, "work"), "chain-summary-unavailable").map((each) => each.textContent), [" · 1 unavailable"], "in the mark's own span, where the refused colour stands");
 	assert.doesNotMatch(workWords, /test-provider\/beta/, "the models after the first are not shown folded");
 	assert.equal(isOpen(roleSection(screen, "work")), false, "every role starts folded");
-	const eoWords = seen(roleSection(screen, "em")).join("");
-	assert.match(eoWords, /Epic Manager/);
-	assert.match(eoWords, /gone-provider\/old/);
-	assert.match(eoWords, /max/);
-	assert.match(eoWords, /1 unavailable/, "a first model this Mac cannot use is marked in the folded row");
+	const emWords = seen(roleSection(screen, "em")).join("");
+	assert.match(emWords, /Epic Manager/);
+	assert.match(emWords, /gone-provider\/old/);
+	assert.match(emWords, /max/);
+	assert.match(emWords, /1 unavailable/, "a first model this Mac cannot use is marked in the folded row");
 	assert.match(seen(roleSection(screen, "pm")).join(" "), /No models/);
 
 	for (const name of ["work", "em", "pm"]) {
@@ -1369,8 +1369,8 @@ void test("in Chrome at 375 by 812, ten folded roles fit one screen, each showin
 	await chromePage.goto("about:blank");
 	await chromePage.goto(`http://127.0.0.1:${page.port}/chains/#em`);
 	await until("the Epic Manager folded row open", async () => (await chromePage.locator("#em .chain-fold").evaluate((button) => button.getAttribute("aria-expanded") === "true")) === true);
-	const eoBox = await chromePage.locator("#em").boundingBox();
-	assert.ok(eoBox && eoBox.y >= 0 && eoBox.y < 812, "chains/#em lands on the Epic Manager's role in view");
+	const emBox = await chromePage.locator("#em").boundingBox();
+	assert.ok(emBox && emBox.y >= 0 && emBox.y < 812, "chains/#em lands on the Epic Manager's role in view");
 	assert.ok(await chromePage.locator("#em .chain-entry .chain-model").first().isVisible(), "its models stand open there");
 });
 

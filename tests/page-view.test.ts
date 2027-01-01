@@ -219,19 +219,19 @@ void test("a Manager's line says only its model and thinking level: no login, no
 	assert.equal(row(), undefined, "a Manager with no row in the facts — none running, or none answered yet — shows no line");
 });
 
-void test("the GM's line starts with GM at the top beside the priority floor, the Project Manager's and the Epic Owner's below say only model and thinking level, and a GM that does not run leaves no line", async () => {
+void test("the GM's line starts with GM at the top beside the priority floor, the Project Manager's and the Epic Manager's below say only model and thinking level, and a GM that does not run leaves no line", async () => {
 	const gm = answeredNow({ pane: "gm", on: "muse-ember-1.1/xhigh" });
 
 	const withGm = facts([
 		project("alpha", {
 			manager: answeredNow({ on: "claude-opus-5-6/high" }),
-			epics: [epic("alpha-1", "The page", { manager: answeredNow({ pane: "eo-alpha-alpha-1", on: "gpt-6.1-lumen/medium" }) })],
+			epics: [epic("alpha-1", "The page", { manager: answeredNow({ pane: "em-alpha-alpha-1", on: "gpt-6.1-lumen/medium" }) })],
 		}),
 	], { gm });
 
 	const screen = await open(withGm);
 	const rows = () => withClass(screen.body, "manager-facts");
-	assert.deepEqual(rows().map((each) => seen(each)), [["GM", "muse-ember-1.1/xhigh"], ["claude-opus-5-6/high"], ["gpt-6.1-lumen/medium"]], "the GM first at the top, its line starting with GM, then the Project Manager and the Epic Owner, each showing only its model and thinking level: no login, no time, no usage");
+	assert.deepEqual(rows().map((each) => seen(each)), [["GM", "muse-ember-1.1/xhigh"], ["claude-opus-5-6/high"], ["gpt-6.1-lumen/medium"]], "the GM first at the top, its line starting with GM, then the Project Manager and the Epic Manager, each showing only its model and thinking level: no login, no time, no usage");
 	const global = screen.document.getElementById("global");
 	assert.ok(global);
 	assert.deepEqual(global.kids.map((each) => each.className), ["", "manager-facts", "global-limit", "global-limit"], "the GM's line stands in the top section directly under the priority floor row and above the limits");
@@ -246,7 +246,7 @@ void test("a Manager's model and a build's model link to their role on the Chain
 		project("alpha", {
 			manager: answeredNow({ role: "pm" }),
 			epics: [epic("alpha-1", "The page", {
-				manager: answeredNow({ pane: "eo-alpha-alpha-1", on: "gpt-6.1-lumen/medium", role: "eo" }),
+				manager: answeredNow({ pane: "em-alpha-alpha-1", on: "gpt-6.1-lumen/medium", role: "em" }),
 				runs: [run("Builds the page", "work", "gpt-6.1-lumen/high", { role: "work" }), run("Checks the page", "checks", "gpt-6.1-lumen/low")],
 			})],
 		}),
@@ -257,24 +257,24 @@ void test("a Manager's model and a build's model link to their role on the Chain
 	assert.deepEqual(links().map((each) => [each.tagName, each.textContent, each.href]), [
 		["A", "muse-ember-1.1/xhigh", "http://mac.test/hub/chains/#gm"],
 		["A", "claude-opus-5-6/high", "http://mac.test/hub/chains/#pm"],
-		["A", "gpt-6.1-lumen/medium", "http://mac.test/hub/chains/#eo"],
+		["A", "gpt-6.1-lumen/medium", "http://mac.test/hub/chains/#em"],
 		["A", "gpt-6.1-lumen/high", "http://mac.test/hub/chains/#work"],
-	], "the GM's, the Project Manager's, the Epic Owner's and the build's models link to the Chains page at their own roles, showing only what they run on");
+	], "the GM's, the Project Manager's, the Epic Manager's and the build's models link to the Chains page at their own roles, showing only what they run on");
 	const plain = withClass(section(screen.body, "The page"), "run-line")[1];
 	assert.deepEqual([all(plain).some((each) => each.tagName === "A"), seen(plain)], [false, ["Checks the page", "checks \u00b7", "gpt-6.1-lumen/low"]], "a build whose facts name no role shows its model as plain text, with no link");
 	assert.deepEqual(links().map(insideSummary), [false, false, false, false], "no link stands in a section heading, where a tap would fold the section");
 	const opens = (): Array<boolean> => [section(screen.body, "alpha ·").open, section(screen.body, "The page").open];
 	assert.deepEqual(opens(), [false, false], "both sections start folded");
-	const [gmLink, pmLink, eoLink, workLink] = links();
-	assert.ok(gmLink && pmLink && eoLink && workLink);
+	const [gmLink, pmLink, emLink, workLink] = links();
+	assert.ok(gmLink && pmLink && emLink && workLink);
 	await tap(pmLink);
 	assert.deepEqual(opens(), [false, false], "a tap on the Project Manager's model link folds and opens nothing");
 	section(screen.body, "alpha ·").open = true;
 	section(screen.body, "The page").open = true;
-	await tap(eoLink);
+	await tap(emLink);
 	await tap(workLink);
 	await tap(gmLink);
-	assert.deepEqual(opens(), [true, true], "and taps on the Epic Owner's, the build's and the GM's links leave every section as it stood, open");
+	assert.deepEqual(opens(), [true, true], "and taps on the Epic Manager's, the build's and the GM's links leave every section as it stood, open");
 });
 
 void test("the providers panel stands folded under the counts on the first load and stays as left across refreshes, naming a login the snapshot does not know with its usage not known and the Runs' providers not known while Archon cannot be read", async () => {

@@ -454,7 +454,7 @@ class Look:
         if manager.epic:
             pieces = bd_json("-C", repo, "list", "--parent", manager.epic, "--status=open,in_progress,blocked", "--json", "--limit", "0")
             epic = bd_json("-C", repo, "show", manager.epic, "--json")
-            # A deferred Epic stands as an open one does: it is put off nowhere, so its Owner is
+            # A deferred Epic stands as an open one does: it is put off nowhere, so its Manager is
             # wanted back for the work it still holds, exactly as for an open Epic's.
             still_open = isinstance(epic, list) and epic and epic[0].get("status") != "closed"
             waiting_only = isinstance(pieces, list) and pieces and all("after-landing" in (piece.get("labels") or []) for piece in pieces)
@@ -766,8 +766,8 @@ def look_at_epics(look):
         if epic_ids is None:
             continue
         for key in list(look.seen_still):
-            owner_project, _colon, owner_epic = key.partition(":")
-            if owner_project == project and owner_epic not in epic_ids:
+            still_project, _colon, still_epic = key.partition(":")
+            if still_project == project and still_epic not in epic_ids:
                 del look.seen_still[key]
         # The building list is read before the project's roadmap, so a project with no Epic
         # being built normally pays for no Beads read at all in this look, while its Beads

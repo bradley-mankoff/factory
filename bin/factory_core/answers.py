@@ -49,7 +49,7 @@ person's own word: tell-pm writes the line first -- `[now]` after its date, so a
 takes it in before its next step -- and then opens a stopped Manager on its own conversation,
 beside its project's other Managers, without waiting for it to be ready. An Ask from a Manager
 whose Epic has closed, or that names none, goes to the project's Project Manager. A rejected
-gate goes to the Epic's Owner, who decides the rework. A command run in the very pane the
+gate goes to the Epic's Manager, who decides the rework. A command run in the very pane the
 Notice would go to leaves none. It also passes --woken, because the answer is his word about
 that very project.
 
@@ -247,12 +247,12 @@ def _answer_gate(run, decision, words):
         if decision == REJECT:
             try:
                 epic = epic_of_bead(repo, bead)
-                owner = managers.owner_of(main_checkout(repo), str(epic["id"])) if epic and epic.get("id") else None
+                manager = managers.epic_manager_of(main_checkout(repo), str(epic["id"])) if epic and epic.get("id") else None
             except Exception:
                 # Archon has the answer; a lookup that fails here must not undo the telling
                 # to the pane that started the Run, which is the fallback below anyway.
-                owner = None
-            label = owner.label if owner else starter
+                manager = None
+            label = manager.label if manager else starter
         _tell_answered(bead, said, label, repo, f"gave Archon the Human's answer for {bead}" if written.returncode != 0 else "")
         if written.returncode != 0:
             # Archon has the answer and the Manager was told; only the Bead's record is

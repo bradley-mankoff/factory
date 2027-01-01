@@ -7,7 +7,7 @@
 The rule is the Human's, 2026-11-29: the count covers what the Factory needs in order to work and
 no other tool is. So it counts what scripts/install.sh copies or links into place, minus comments,
 docstrings and blank lines. What only serves building and maintaining the Factory never counts:
-AGENTS.md, the READMEs other than the one an Epic Owner picks a Workflow from, docs/, tests/,
+AGENTS.md, the READMEs other than the one an Epic Manager picks a Workflow from, docs/, tests/,
 reference/, the Beads files, this script and scripts/check. Untracked files that git does not
 ignore count, so new work counts before it is committed.
 
