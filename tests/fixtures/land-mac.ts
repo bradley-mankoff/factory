@@ -365,7 +365,6 @@ export const finishMac = (dir: string, options: MacOptions): Mac => {
 	delete inherited.WORKFLOW_ID;
 	delete inherited.ARGUMENTS;
 	delete inherited.ARTIFACTS_DIR;
-	delete inherited.ADOPTED_RUN_DIR;
 	delete inherited.FACTORY_LANDING;
 
 	const env: NodeJS.ProcessEnv = {

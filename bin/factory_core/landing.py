@@ -291,8 +291,10 @@ def run_bin_land(worktree, base, arguments, extra=(), title=""):
     left a check's whole output there (`squash-check-output`, which every landing's
     check leaves) keeps that folder standing, at the path the refusal
     names, for the caller to read the failure from (fac-as77.67.2). This returns a
-    Landing: that line — the merged pull request or the squash, and on a refusal the
-    refused line bin/land left — and the steps bin/land itself left after the landing
+    Landing: that line — the merged pull request or the squash — with an empty note
+    where bin/land refused, since nothing reads a refused landing's line off this
+    result (a refusal that could not be checked is told apart by its status 78) —
+    and the steps bin/land itself left after the landing
     (the merged branch left on origin when deleting it was refused, in bin/land's own
     sentence with git's reason).
     Its output is passed through to this
@@ -316,7 +318,6 @@ def run_bin_land(worktree, base, arguments, extra=(), title=""):
 
     env = dict(os.environ)
     env.pop("WORKFLOW_ID", None)
-    env.pop("ADOPTED_RUN_DIR", None)
     env["ARGUMENTS"] = arguments
     caller_artifacts = env.get("ARTIFACTS_DIR", "")
     if caller_artifacts:
@@ -381,12 +382,7 @@ def run_bin_land(worktree, base, arguments, extra=(), title=""):
                 left_steps.append(sentence[:1].lower() + sentence[1:])
         if done.returncode != 0:
             refused = True
-            return Landing(
-                done.returncode,
-                first_line(os.path.join(landing_artifacts_dir, "landing")),
-                [],
-                landing_artifacts_dir,
-            )
+            return Landing(done.returncode, "", [], landing_artifacts_dir)
         try:
             with open(os.path.join(landing_artifacts_dir, "landing")) as note:
                 return Landing(0, note.read().strip(), left_steps, landing_artifacts_dir)

@@ -103,7 +103,9 @@
 #                 again. It waits its turn in the same queue a squash landing waits in.
 #                 Where HEAD already stands at or below the fetched tip of --base — at
 #                 the tip itself, or an ancestor of it — it is taken as landed already,
-#                 with no check and no push, because standing there proves it landed.
+#                 with no check and no push, because standing there proves it landed,
+#                 and its landing note says the merge already stands on --base rather
+#                 than that this landing pushed it.
 #                 Otherwise it checks the merged tree there (unless this Run already
 #                 passed it) and pushes HEAD naming that fetched tip as its expected
 #                 old value, so a base that moved after the resolution was made is
@@ -1206,9 +1208,19 @@ merge)
 			fi
 		fi
 	fi
-	note landing "merged onto $base and pushed it$skipped_words"
-	note landed yes
-	printf 'merged onto %s and pushed it%s\n' "$base" "$skipped_words"
+	# Where the merge already stood on $base before this landing pushed anything — a
+	# retry whose earlier push arrived, or a merge nobody ever pushed from here — the
+	# note says only that it already stands there, because this landing pushed nothing
+	# in either case (fac-as77.177.9).
+	if [ -n "$already_landed" ]; then
+		note landing "the merge already stands on $base"
+		note landed yes
+		printf 'the merge already stands on %s\n' "$base"
+	else
+		note landing "merged onto $base and pushed it$skipped_words"
+		note landed yes
+		printf 'merged onto %s and pushed it%s\n' "$base" "$skipped_words"
+	fi
 	update_landed_worktree "$base"
 	;;
 promote)

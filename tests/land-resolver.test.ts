@@ -321,8 +321,6 @@ const runResolverNode = (
 
 	if (!options.env?.INPUTS_FOLLOWS) {delete env.INPUTS_FOLLOWS;}
 
-	delete env.ADOPTED_RUN_DIR;
-
 	return spawnSync("bash", ["-c", body], { cwd: worktree, encoding: "utf8", env });
 };
 

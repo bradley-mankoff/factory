@@ -380,16 +380,14 @@ exit 1
 		REMOTE: remote,
 	};
 
-	// A Run that adopts another names the earlier Run's artifacts folder in ADOPTED_RUN_DIR.
-	// This Mac's Run is the one the test shaped, which adopts nothing unless it says so.
+	// An adopting Run names the earlier Run's artifacts folder in ADOPTED_RUN_DIR, and
+	// its stand-in Archon logs each call it is asked to $ARCHON_LOG.
 	if (adoptedDir) {
 		env.ADOPTED_RUN_DIR = adoptedDir;
 		env.ARCHON_LOG = archonLog;
-	} else {
-		delete env.ADOPTED_RUN_DIR;
 	}
 
-	// Nor does this Mac's Run inherit a node a Run that started these tests happened to
+	// This Mac's Run does not inherit a node a Run that started these tests happened to
 	// name: a landing node names its own for its squash check, and a test that names
 	// none leaves it unset (fac-as77.73.2).
 	delete env.FULL_CHECK_NODE;
@@ -2416,7 +2414,6 @@ void test("a landed Run's record on its Bead carries its Archon web UI address a
 			BD_LOG: bdLog,
 		};
 
-		delete env.ADOPTED_RUN_DIR;
 		delete env.FULL_CHECK_NODE;
 
 		const closed = spawnSync(join(root, "bin", "close-bead"), ["fac-1", "factory-build"], { cwd: mac.run, encoding: "utf8", env });
@@ -2878,7 +2875,7 @@ fi`,
 		// Another landing stands on top of the merge commit, and the connection is
 		// back: the retry finds its own merge commit below the fetched tip, which
 		// proves the first try landed, and goes on as landed without pushing again
-		// or saying the merge was not pushed.
+		// or saying that this landing pushed it.
 		const writer = join(mac.dir, "top-writer");
 		execFileSync("git", ["clone", "-q", mac.remote, writer]);
 		execFileSync("git", ["-C", writer, "config", "user.name", "Factory Test"]);
@@ -2900,6 +2897,45 @@ fi`,
 			"",
 			"the merge commit stands below the tip",
 		);
+		assert.equal(landingNote(mac), "the merge already stands on pm/branch\n", "the note says the merge already stands there and never that this landing pushed it");
+		assert.equal(noteIn(mac, "landed"), "yes\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a --merge landing whose merge commit already stands at the destination's tip ends as landed saying the merge already stands there", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		const head = mergeCommitInRun(mac);
+		// The merge commit reached the destination without this landing ever
+		// pushing it: standing at the tip is proof that it landed already.
+		execFileSync("git", ["-C", mac.run, "push", "-q", "origin", "HEAD:refs/heads/pm/branch"]);
+		assert.equal(ref(mac, "pm/branch"), head, "the merge commit stands at the destination's tip");
+
+		const result = mac.land(["--merge"], { FACTORY_CHECK: "true" });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(ref(mac, "pm/branch"), head, "the destination does not move");
+		assert.equal(landingNote(mac), "the merge already stands on pm/branch\n", "the note says the merge already stands there and never that this landing pushed it");
+		assert.equal(noteIn(mac, "landed"), "yes\n");
+	} finally {
+		rmSync(mac.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a --merge landing that pushes its merge commit says it did", () => {
+	const mac = makeMac({ profile: squashProfile, repo: "myrepo", base: "pm/branch" });
+
+	try {
+		const head = mergeCommitInRun(mac);
+		assert.notEqual(ref(mac, "pm/branch"), head, "the merge commit does not stand on the destination yet");
+
+		const result = mac.land(["--merge"], { FACTORY_CHECK: "true" });
+
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.equal(ref(mac, "pm/branch"), head, "this landing pushed the merge commit to the destination's tip");
 		assert.equal(landingNote(mac), "merged onto pm/branch and pushed it\n");
 		assert.equal(noteIn(mac, "landed"), "yes\n");
 	} finally {
