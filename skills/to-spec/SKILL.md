@@ -6,6 +6,8 @@ license: MIT. Adapted from Matt Pocock's to-spec skill, copyright 2026 Matt Poco
 
 Write down what the conversation already settled, and what you know of the code. Do not interview the Human again, except about a promise the check below finds he was never asked about. Use the words of the project's `GLOSSARY.md`, and respect its decision records.
 
+A Spec states what holds now: when a sentence changes, rewrite it and put its history in a comment on the Epic, because the Spec is printed into every prompt of its Epic.
+
 ## What a Spec is checked for
 
 Read this before your first grilling round. A fresh agent, the Spec checker, reads every Spec after you write it and before you approve it or put it to the Human, the ones he approves included. It looks for these three things:

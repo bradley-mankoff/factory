@@ -54,4 +54,6 @@ Then add each Bead a Bead waits for with `bd dep add <Bead id> <blocker id>`, so
 
 Leave out file paths and code, which go stale. The one exception is a snippet from a prototype that states a decision better than prose, named as a prototype's.
 
+After the split, go through each user story and each decision named in the Spec, and in a comment on the Epic name the Bead that carries it. Give a story or decision with no Bead a Bead of its own, so that nothing in the Spec is dropped.
+
 End by listing the Beads with `bd children <epic id>`, and those that can start with `bd ready --parent=<epic id>`.
