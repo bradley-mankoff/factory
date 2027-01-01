@@ -114,7 +114,6 @@ BY_HAND = "by-hand"
 WORKFLOW_PREFIX = "workflow:"
 DEFAULT_WORKFLOW = "factory-build"
 EPIC_REVIEW = "factory-epic-review"
-LOCK_FOLDER = BUILDING_FOLDER
 # The commands this program runs itself for an answer — the push, an Archon start, unqueue, the
 # going and claim reads — carry one of these limits, held while the Epic's lock is held, so a hung
 # one cannot block every later call for the Epic for ever. Reads inside shared helpers it calls
@@ -143,13 +142,13 @@ def _locked(epic):
     The wait for it is bounded too (FACTORY_BUILD_LOCK_SECONDS, for tests): a call that timed out on
     it raises _LockTimeout and did nothing, where a plain call says so and ends nonzero.
     """
-    os.makedirs(LOCK_FOLDER, exist_ok=True)
+    os.makedirs(BUILDING_FOLDER, exist_ok=True)
     try:
         wait = float(os.environ.get("FACTORY_BUILD_LOCK_SECONDS") or LOCK_SECONDS)
     except ValueError:
         wait = LOCK_SECONDS
     deadline = time.monotonic() + wait
-    with open(os.path.join(LOCK_FOLDER, f"{epic.replace(os.sep, '-')}.lock"), "a+", encoding="utf8") as handle:
+    with open(os.path.join(BUILDING_FOLDER, f"{epic.replace(os.sep, '-')}.lock"), "a+", encoding="utf8") as handle:
         while True:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -185,7 +184,7 @@ def _tell_manager(repo, epic, line):
 
 def _marker_path(epic, name):
     """The path of one of this Epic's marks in the lock folder, beside its lock file."""
-    return os.path.join(LOCK_FOLDER, f"{epic.replace(os.sep, '-')}.{name}")
+    return os.path.join(BUILDING_FOLDER, f"{epic.replace(os.sep, '-')}.{name}")
 
 
 def _read_marker(epic, name):
@@ -198,7 +197,7 @@ def _read_marker(epic, name):
 
 
 def _write_marker(epic, name, text):
-    os.makedirs(LOCK_FOLDER, exist_ok=True)
+    os.makedirs(BUILDING_FOLDER, exist_ok=True)
     with open(_marker_path(epic, name), "w", encoding="utf8") as handle:
         handle.write(text + "\n")
 
@@ -215,7 +214,7 @@ def review_pending():
     before marks held one, names none."""
     found = []
     try:
-        names = os.listdir(LOCK_FOLDER)
+        names = os.listdir(BUILDING_FOLDER)
     except OSError:
         return found
     for name in sorted(names):

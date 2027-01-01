@@ -16,7 +16,9 @@ Managers above each (`who_is_needed`, the one function the closing here and the 
 needed Managers both ask, so no look closes what the next one opens). A Manager stays when it
 works or has a prompt open, when a Run it started is going or waits at a gate, when a question
 of its own is open, when a line in its Notice file still waits for it (`_waiting_notice`: one
-never taken in, or one it took in less than a day ago but has not acted on), when it has been
+never taken in, or one it took in less than a day ago but has not acted on; a line marked
+`[later]` after its date does not wait in this sense, for it starts no turn of its own and is
+read when the Manager is next awake), when it has been
 idle for less than two minutes, when its pane is in the tab on screen, and when it is the GM,
 which always stays. Above a staying Epic Manager stands its Project Manager. A
 read that could not be made keeps everything it would have decided about: Archon unreadable
@@ -33,10 +35,13 @@ before Runs and questions are read, does not name as needed, or a closed Manager
 since only the read can say whether a going Run or an
 open question names it -- in practice, every project with a closed Manager on record.
 
-A line left in a Manager's Notice file while it closes must not lie unread: at the look that
-would settle its pane, a line that still waits opens the Manager again through
-`managers.bring_back` (asked with `why_it_waits`, as for the person's own answer), wherever
-its pane now is -- gone, holding something else, or behind another program. A Manager of a
+A line that is not marked `[later]` and is left in a Manager's Notice file while it closes
+must not lie unread: at the look that would settle its pane, a line that still waits opens
+the Manager again through `managers.bring_back` (asked with `why_it_waits`, as for the
+person's own answer), wherever its pane now is -- gone, holding something else, or behind
+another program. A `[later]` line left while it closes opens nobody and its pane is settled
+as any other closing Manager's: the line stands in the file until the Manager is next awake
+for another line or for a prompt, which brings it in then. A Manager of a
 retired project is not opened: the tidying leaves retired projects out itself. Every other
 way back for a closed Manager already exists (`bin/tell-pm`, `factory answer`, a Run's ending).
 
@@ -120,6 +125,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import shlex
 import time
 
@@ -139,6 +145,11 @@ IDLE_FOR = 2 * 60
 # `delivered` record older than its deliveredTtlMs, a day, as acted on, and so does the
 # waiting check here.
 DELIVERED_FOR = 24 * 60 * 60
+
+# The mark bin/tell-pm --later puts after a line's date, read as project-manager/notices.ts
+# reads it: such a line starts no turn of its own, so it never by itself keeps a Manager open
+# or opens one again -- it is read when the next ordinary line or prompt wakes the Manager.
+LATER_MARK = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d \[later\] ")
 
 # How often the worktrees are judged: at the first look a day or more after the last daily
 # look's stamp.
@@ -280,7 +291,10 @@ def _notice_waits_at(base):
     """Whether a line in the Notice file named `base` (or a kept line beside it)
     still waits for a session to act on it, by the status file beside that file:
     a line waits when no session has acted on it and it is either never taken in
-    or taken in less than a day ago but not acted on (see `_waiting_notice`)."""
+    or taken in less than a day ago but not acted on (see `_waiting_notice`). A line
+    marked `[later]` after its date is passed over here, whether a session took it
+    in or not: it starts no turn of its own, so no look keeps or reopens a Manager
+    for it alone."""
     lines = []
     for suffix in (".md", ".held"):
         try:
@@ -313,6 +327,8 @@ def _notice_waits_at(base):
         pass
     now_ms = time.time() * 1000
     for line in lines:
+        if LATER_MARK.match(line):
+            continue
         held = statuses.get(hashlib.sha256(line.encode()).hexdigest()[:16])
         if held is None:
             return True
@@ -331,8 +347,11 @@ def _waiting_notice(manager):
     project-manager/notices.ts, and asking such a Manager to close would have a later look
     open it again for that line and call the model again, around a circle, until the day
     ends it. Past a day a delivered line counts as handled here, as notices.ts counts it
-    (its deliveredTtlMs), so it neither keeps its Manager open nor opens it again. The
-    records beside the file are read as notices.ts reads them: the last sound
+    (its deliveredTtlMs), so it neither keeps its Manager open nor opens it again. A line
+    marked `[later]` after its date waits in neither way here, taken in or not: notices.ts
+    gives it no turn of its own, so keeping or reopening a Manager for it would call the
+    model to no purpose; it is read when the next ordinary line or prompt wakes the Manager.
+    The records beside the file are read as notices.ts reads them: the last sound
     record for an id wins, and one written before the time was kept reads as
     recorded long ago. An Epic agent's pair of labels across the rename are
     both read, each by its own status file: a line a Run started before the

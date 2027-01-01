@@ -25,9 +25,11 @@
  * -- one look of the watchdog -- and the tidying asks anew at its next look if the Manager is
  * still nobody's. The Manager then quits pi as when a person quits it (not as a restart: no
  * launcher follows, and the shutdown below writes its goodbye), and leaves the request standing,
- * so the tidying can tell whose pane to close after it. A line that arrives while it closes is
- * not lost: it stands in the Manager's Notice file, and the tidying opens the Manager again
- * elsewhere through `bring_back` rather than closing that pane over it.
+ * so the tidying can tell whose pane to close after it. An ordinary line that arrives while
+ * it closes is not lost: it stands in the Manager's Notice file, and the tidying opens the
+ * Manager again elsewhere through `bring_back` rather than closing that pane over it. A line
+ * marked `[later]` arrives the same way but opens nobody: it stands in the file until the
+ * next line or prompt that wakes the Manager brings it in.
  *
  * A model the person picked by hand survives. The launcher exports the model it started this
  * process on in `FACTORY_MANAGER_STARTED_MODEL`; a restart resolves those words with pi's own

@@ -95,7 +95,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from factory_core import build_order, building, epics, projects, runs, settings, start_requests, starting, waking
-from factory_core.place import BIN, FACTORY_ROOT
+from factory_core.place import BIN, BUILDING_FOLDER
 from factory_core.reads import bd_json, run_bounded
 
 LOOK = ["factory", "look"]
@@ -111,7 +111,7 @@ START_SECONDS = 120.0
 LAST_START = os.path.join(start_requests.FOLDER, "last-start")
 # When the building look last ran: the login job looks every twenty seconds, and the part that calls
 # `factory build --next` for each Epic being built runs at most once in two minutes.
-LAST_BUILDING_LOOK = os.path.join(FACTORY_ROOT, "building", "last-look")
+LAST_BUILDING_LOOK = os.path.join(BUILDING_FOLDER, "last-look")
 BUILDING_LOOK_SECONDS = 120.0
 BUILDING_NEXT_SECONDS = 600.0
 # FACTORY_ variables that are about the call itself and not about the Run it asks for.

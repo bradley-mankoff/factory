@@ -1995,6 +1995,64 @@ void test("a line left while a Manager closes opens it again elsewhere, and its 
 	assert.equal(existsSync(closeRequest(mac, stands)), false, "the close request is taken away once its old pane is gone");
 });
 
+void test("a --later line left while a Manager closes does not open it again", async () => {
+	const mac = factoryHome();
+	mac.panesRun();
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	standingPanes(mac, [{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false }]);
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(existsSync(closeRequest(mac, stands)));
+
+	// The --later line lands in its Notice file while it is closing, as bin/tell-pm writes one, and no session acts on it.
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	writeFileSync(join(mac.factory, "notices", "em-app-app-1.md"), "2026-12-30 10:00 [later] a landing elsewhere\n");
+	await goodbye(mac, stands);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.deepEqual(typed(mac), [], "a --later line opens nobody again");
+	assert.doesNotMatch(watchdogLog(mac), /opened em-app-app-1 again/);
+	assert.match(watchdogLog(mac), /closed em-app-app-1's pane, its tab and its space/, "its pane is settled as any other closing Manager's");
+	assert.equal(existsSync(closeRequest(mac, stands)), false, "the close request is taken away once its pane is gone");
+	assert.match(noticesOf(mac, "em-app-app-1"), /\[later\] a landing elsewhere/, "the line stands unread for the Manager's next waking");
+});
+
+void test("an idle Manager holding only a --later line is asked to close", async () => {
+	const mac = factoryHome();
+	const { stands } = epicManager(mac, "idle");
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	writeFileSync(join(mac.factory, "notices", "em-app-app-1.md"), "2026-12-30 10:00 [later] a landing elsewhere\n");
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(existsSync(closeRequest(mac, stands)), "a --later line alone keeps nobody open: it is read when the Manager is next awake");
+	assert.match(watchdogLog(mac), /asked em-app-app-1 to close/);
+});
+
+void test("an ordinary line beside a --later line left while a Manager closes opens it again elsewhere", async () => {
+	const mac = factoryHome();
+	mac.panesRun();
+	const { stands } = epicManager(mac, "idle");
+	mac.stand("process-info.json", atAShellPrompt);
+	standingPanes(mac, [{ pane_id: "p7", workspace_id: "w1", tab_id: "t1", focused: false }]);
+	ageState(mac, 3);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.ok(existsSync(closeRequest(mac, stands)));
+
+	mkdirSync(join(mac.factory, "notices"), { recursive: true });
+	writeFileSync(join(mac.factory, "notices", "em-app-app-1.md"), "2026-12-30 10:00 [later] a landing elsewhere\n2026-12-30 10:01 a line left while you closed\n");
+	await goodbye(mac, stands);
+
+	assert.equal(mac.run("watchdog").status, 0);
+	assert.equal(typed(mac).length, 1, "the ordinary line opens it again, in a pane bring_back made for it");
+	assert.match(watchdogLog(mac), /opened em-app-app-1 again/);
+	assert.match(mac.log("herdr"), /workspace close w1/, "its old pane's space is closed once it runs elsewhere");
+	assert.equal(existsSync(closeRequest(mac, stands)), false, "the close request is taken away once its old pane is gone");
+});
+
 void test("a Manager already opened again in another pane leaves its old pane to be closed, with the line it reads there", async () => {
 	const mac = factoryHome();
 	const { folder, session, stands } = epicManager(mac, "idle");
