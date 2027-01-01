@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
-import { commandsNaming } from "./fixtures/hang-limit.ts";
+import { commandsNaming, hangLimit } from "./fixtures/hang-limit.ts";
 import { installedMac, logOf, pinnedValue, preparedMac, profileValue, projectRepo, stub, treeContents, unpackedCopy } from "./fixtures/install-mac.ts";
 import type { Mac } from "./fixtures/install-mac.ts";
 import { once } from "./fixtures/once.ts";
@@ -235,8 +235,32 @@ const patternFor = (text: string): RegExp =>
 const releaseFoldersHolding = (holding: string): Array<string> =>
 	readdirSync(tmpdir()).filter((name) => name.startsWith("factory-release-") && existsSync(join(tmpdir(), name, holding)));
 
-/** Removes the temporary Mac and the local release source beside it. */
-const cleanUp = (mac: Mac, releases?: string): void => {
+/** Whether an upkeep turn started by itself for this Mac, and no other Mac's, is still going. */
+const turnIsGoing = (mac: Mac): boolean => commandsNaming(factoryRoot(mac)).some((line) => line.includes("upkeep --turn"));
+
+/**
+ * Waits until this Mac's upkeep turn has ended, within the five-minute hang limit. An update
+ * returns once its turn has recorded the install's end, and the turn then still lets the Run
+ * queue go, removes what it unpacked, and reads its state again, which creates its lock file
+ * in the Mac's home: removing the Mac while it works fails with ENOTEMPTY, and looking for
+ * what it removes while it works finds it still there. Waiting here, in the clean-up every
+ * test shares, covers a test whose assertion failed first as well, because the finally that
+ * calls it runs either way; a test that holds the turn back on purpose lets it go in its own
+ * finally, before the clean-up, so the wait ends with the turn there too; no removal is
+ * retried, which would hide the next process left behind.
+ */
+const waitForTurnEnd = async (mac: Mac): Promise<void> => {
+	const hang = hangLimit();
+
+	while (turnIsGoing(mac)) {
+		hang.failIfHung("waiting for this Mac's upkeep turn to end");
+		await pause(50);
+	}
+};
+
+/** Waits for this Mac's upkeep turn to end, then removes the temporary Mac and the local release source beside it. */
+const cleanUp = async (mac: Mac, releases?: string): Promise<void> => {
+	await waitForTurnEnd(mac);
 	rmSync(dirname(mac.home), { recursive: true, force: true });
 
 	if (releases) {
@@ -286,7 +310,7 @@ void test("an update leaves the Profile, the Chains file, the person's Workflow 
 	}
 });
 
-void test("against a local source holding a newer release as an archive, factory update installs it and leaves no unpacked tree behind", () => {
+void test("against a local source holding a newer release as an archive, factory update installs it and leaves no unpacked tree behind", async () => {
 	const { mac, releases } = installedReleaseMac();
 
 	try {
@@ -301,13 +325,16 @@ void test("against a local source holding a newer release as an archive, factory
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 		assert.deepEqual(JSON.parse(versionRecord(mac)), { version: "1.1", source: releases });
 		assert.equal(readFileSync(join(releaseDir(mac), "RELEASE_MARKER"), "utf8"), "release 1.1\n", "the release folder carries the archived tree");
+		// The update returned once its turn recorded the end; the turn still has to remove the
+		// unpacked tree, so look for it left behind only once the turn has ended.
+		await waitForTurnEnd(mac);
 		assert.deepEqual(releaseFoldersHolding("RELEASE_MARKER"), [], "the unpacked archive tree is removed from $TMPDIR once installed, not left behind");
 	} finally {
-		cleanUp(mac, releases);
+		await cleanUp(mac, releases);
 	}
 });
 
-void test("against a GitHub source whose release archive cannot be unpacked, factory update ends and leaves no downloaded archive folder behind", () => {
+void test("against a GitHub source whose release archive cannot be unpacked, factory update ends and leaves no downloaded archive folder behind", async () => {
 	const { mac } = installedReleaseMac("1.0", "https://github.com/example/repo");
 
 	try {
@@ -326,7 +353,7 @@ void test("against a GitHub source whose release archive cannot be unpacked, fac
 		assert.match(`${result.stdout}${result.stderr}`, /could not unpack/, "the refusal names the unpack that failed");
 		assert.deepEqual(releaseFoldersHolding("release.tar.gz"), [], "the folder holding the downloaded archive is removed even when the unpack refuses, not left in $TMPDIR");
 	} finally {
-		cleanUp(mac);
+		await cleanUp(mac);
 	}
 });
 
@@ -347,9 +374,6 @@ const upkeep = (mac: Mac): string => spawnSync(factoryCommand(mac), ["upkeep"], 
 
 const queueIsHeld = (mac: Mac): boolean => existsSync(join(factoryRoot(mac), "run-queue.held"));
 
-/** Whether an upkeep turn started by itself for this Mac, and no other Mac's, is still going. */
-const turnIsGoing = (mac: Mac): boolean => commandsNaming(factoryRoot(mac)).some((line) => line.includes("upkeep --turn"));
-
 /** One Run going and one paused, as Archon lists them. */
 const oneGoingOnePaused = [{ id: "abc123", status: "running" }, { id: "def456", status: "paused" }];
 
@@ -358,11 +382,12 @@ const startsAtArchon = (mac: Mac): number => logOf(mac.logs.archon).split("\n").
 
 void test("with one Run going, one paused and one start waiting, factory update installs the new release at once, and the start goes once the installer has ended", async () => {
 	const { mac, releases } = installedReleaseMac();
+	const go = join(dirname(mac.home), "go-on");
+	let update: ReturnType<typeof startUpdate> | undefined;
 
 	try {
 		releaseTree(releases, "1.1", "release 1.1\n");
 		// The new installer waits in the middle until this test has looked.
-		const go = join(dirname(mac.home), "go-on");
 		const installer = join(releases, "1.1", "scripts", "install.sh");
 		writeFileSync(installer, readFileSync(installer, "utf8").replace("\ninstall_factory() {\n", `\ninstall_factory() {\n\ttouch "${go}.waits"\n\twhile [ ! -e "${go}" ]; do sleep 0.05; done\n`));
 
@@ -375,7 +400,8 @@ void test("with one Run going, one paused and one start waiting, factory update 
 
 		assert.match(archon("workflow", "run", "factory-build", "--detach", "a waiting start"), /queued/);
 
-		const update = startUpdate(mac, JSON.stringify({ runs: oneGoingOnePaused }));
+		const started = startUpdate(mac, JSON.stringify({ runs: oneGoingOnePaused }));
+		update = started;
 		await until(() => existsSync(`${go}.waits`), "begun the installer");
 		rmSync(join(factoryRoot(mac), "paused"));
 		// The look that the login job factory.run-look makes.
@@ -383,7 +409,7 @@ void test("with one Run going, one paused and one start waiting, factory update 
 		assert.equal(startsAtArchon(mac), 0, "no Run starts under the installer");
 
 		writeFileSync(go, "");
-		const { status, said } = await update;
+		const { status, said } = await started;
 		assert.equal(status, 0, said);
 		assert.match(said, /updated from 1\.0 to 1\.1/);
 		assert.equal(JSON.parse(versionRecord(mac)).version, "1.1");
@@ -391,7 +417,19 @@ void test("with one Run going, one paused and one start waiting, factory update 
 		archon("factory", "look");
 		assert.equal(startsAtArchon(mac), 1, "the next look starts the one that waited");
 	} finally {
-		cleanUp(mac, releases);
+		// Let the held installer go on, or the clean-up below would wait five minutes for a
+		// turn that only this test can release, and its error would hide this test's own failure.
+		writeFileSync(go, "");
+
+		// The factory update started above follows the turn, polling its state in this Mac's
+		// home until it ends, so it can recreate its folder and lock file while the clean-up
+		// removes the Mac and hide this test's own failure behind ENOTEMPTY: wait for that
+		// process too, within the same five-minute limit, before the clean-up waits for the turn.
+		if (update) {
+			await hangLimit().untilEnded(update, "waiting for the started factory update to end");
+		}
+
+		await cleanUp(mac, releases);
 	}
 });
 
@@ -445,17 +483,16 @@ for (const { kind, make, said } of needsTheMac) {
 			await until(() => versionRecord(mac) !== before, "installed the release");
 			await until(() => /update done/.test(upkeep(mac)) && !queueIsHeld(mac), "let the queue go");
 			assert.notEqual(readFileSync(join(factoryRoot(mac), "managers-stamp"), "utf8"), stampBefore, "each Manager sees that what it runs on has changed");
-			// The update asked a turn to run by itself in this Mac's home, and that turn goes on
-			// writing its state there after the done this test read and the queue's release, until
-			// it ends: wait for the turn itself, not only for what it wrote, before the folder goes.
-			await until(() => !turnIsGoing(mac), "the upkeep turn ended");
 		} finally {
-			cleanUp(mac, releases);
+			// Let the waiting release go in, or the clean-up below would wait five minutes for
+			// a turn that only this test can release, and its error would hide this test's own failure.
+			setRuns(mac, []);
+			await cleanUp(mac, releases);
 		}
 	});
 }
 
-void test("an install that changes nothing a Manager loads tells no Manager to restart", () => {
+void test("an install that changes nothing a Manager loads tells no Manager to restart", async () => {
 	const { mac, releases } = installedReleaseMac();
 
 	try {
@@ -465,7 +502,7 @@ void test("an install that changes nothing a Manager loads tells no Manager to r
 		installRelease(mac, "1.1", releases);
 		assert.equal(readFileSync(join(factoryRoot(mac), "managers-stamp"), "utf8"), stamp);
 	} finally {
-		cleanUp(mac, releases);
+		await cleanUp(mac, releases);
 	}
 });
 
@@ -496,7 +533,7 @@ const refresh = (mac: Mac, runs: string): void => {
 	assert.equal(result.status, 0, result.stderr);
 };
 
-void test("the Runs' extensions are refreshed at once while a Run builds or Archon cannot say, in a copy of the set in use", () => {
+void test("the Runs' extensions are refreshed at once while a Run builds or Archon cannot say, in a copy of the set in use", async () => {
 	const { mac, releases } = installedReleaseMac();
 
 	try {
@@ -514,11 +551,11 @@ void test("the Runs' extensions are refreshed at once while a Run builds or Arch
 
 		assertDecoyPiNeverRan(mac);
 	} finally {
-		cleanUp(mac, releases);
+		await cleanUp(mac, releases);
 	}
 });
 
-void test("two refreshes of the Runs' extensions at the same moment go one after the other, and neither is lost", () => {
+void test("two refreshes of the Runs' extensions at the same moment go one after the other, and neither is lost", async () => {
 	const { mac, releases } = installedReleaseMac();
 
 	try {
@@ -536,11 +573,11 @@ run_packages.refresh(update)`;
 		assert.equal(both.status, 0, both.stderr);
 		assert.deepEqual(readdirSync(join(runsFolder(mac), "npm")).filter((name) => name.startsWith("refresh-")).sort(), ["refresh-1", "refresh-2"]);
 	} finally {
-		cleanUp(mac, releases);
+		await cleanUp(mac, releases);
 	}
 });
 
-void test("a refresh of the Runs' extensions that fails ends with an error and leaves the set in use", () => {
+void test("a refresh of the Runs' extensions that fails ends with an error and leaves the set in use", async () => {
 	const { mac, releases } = installedReleaseMac();
 
 	try {
@@ -559,11 +596,11 @@ void test("a refresh of the Runs' extensions that fails ends with an error and l
 		assert.deepEqual(treeContents(before), held);
 		assert.deepEqual(setsOn(mac), sets, "the copy that could not be refreshed is gone");
 	} finally {
-		cleanUp(mac, releases);
+		await cleanUp(mac, releases);
 	}
 });
 
-void test("a replaced set is deleted by a later refresh once every Run it was in use for has ended, and never while Archon cannot say", () => {
+void test("a replaced set is deleted by a later refresh once every Run it was in use for has ended, and never while Archon cannot say", async () => {
 	const { mac, releases } = installedReleaseMac();
 
 	try {
@@ -585,11 +622,11 @@ void test("a replaced set is deleted by a later refresh once every Run it was in
 		refresh(mac, building());
 		assert.deepEqual(setsOn(mac), [fifth, setInUse(mac)], "a set replaced while Archon was silent goes too, and the one replaced now stays");
 	} finally {
-		cleanUp(mac, releases);
+		await cleanUp(mac, releases);
 	}
 });
 
-void test("with the newest release already installed, factory update says so and changes nothing", () => {
+void test("with the newest release already installed, factory update says so and changes nothing", async () => {
 	const { mac, releases } = installedReleaseMac("1.1");
 
 	try {
@@ -601,11 +638,11 @@ void test("with the newest release already installed, factory update says so and
 		assert.match(result.stdout, /already at the newest release/, "it says the newest is already installed");
 		assert.equal(versionRecord(mac), before, "it changes nothing");
 	} finally {
-		cleanUp(mac, releases);
+		await cleanUp(mac, releases);
 	}
 });
 
-void test("on a Mac with no registered project, factory update rules out Runs in flight and proceeds", () => {
+void test("on a Mac with no registered project, factory update rules out Runs in flight and proceeds", async () => {
 	const { mac, releases } = installedReleaseMac("1.1");
 
 	try {
@@ -622,11 +659,11 @@ void test("on a Mac with no registered project, factory update rules out Runs in
 		assert.doesNotMatch(`${result.stdout}${result.stderr}`, /Archon could not be read/, "a missing project is never blamed on Archon");
 		assert.equal(versionRecord(mac), before, "it changes nothing");
 	} finally {
-		cleanUp(mac, releases);
+		await cleanUp(mac, releases);
 	}
 });
 
-void test("on a Mac installed from a clone, factory update says so and changes nothing", () => {
+void test("on a Mac installed from a clone, factory update says so and changes nothing", async () => {
 	const mac = installedMac();
 
 	try {
@@ -639,7 +676,7 @@ void test("on a Mac installed from a clone, factory update says so and changes n
 		assert.match(`${result.stdout}${result.stderr}`, /clone/, "it says the Mac installs from a clone");
 		assert.equal(versionRecord(mac), before, "it changes nothing");
 	} finally {
-		rmSync(dirname(mac.home), { recursive: true, force: true });
+		await cleanUp(mac);
 	}
 });
 
@@ -707,7 +744,7 @@ void test("factory update --extensions reports a local checkout the Profile chos
 	}
 });
 
-void test("with no Factory pi installed, factory update --extensions refuses naming scripts/install.sh, runs no pi and prints no traceback", () => {
+void test("with no Factory pi installed, factory update --extensions refuses naming scripts/install.sh, runs no pi and prints no traceback", async () => {
 	const { mac, releases } = installedReleaseMac();
 
 	try {
@@ -723,11 +760,11 @@ void test("with no Factory pi installed, factory update --extensions refuses nam
 		assert.deepEqual(piCalls(mac), [], "no pi ran");
 		assertDecoyPiNeverRan(mac);
 	} finally {
-		cleanUp(mac, releases);
+		await cleanUp(mac, releases);
 	}
 });
 
-void test("factory update --extensions with extra arguments is refused before anything is refreshed", () => {
+void test("factory update --extensions with extra arguments is refused before anything is refreshed", async () => {
 	const { mac, releases } = installedReleaseMac();
 
 	try {
@@ -736,11 +773,11 @@ void test("factory update --extensions with extra arguments is refused before an
 		assert.match(`${result.stdout}${result.stderr}`, /usage: factory update \[--extensions\]/, "the refusal names the factory spelling");
 		assert.deepEqual(piCalls(mac), [], "nothing is refreshed when the command is not exactly factory update --extensions");
 	} finally {
-		cleanUp(mac, releases);
+		await cleanUp(mac, releases);
 	}
 });
 
-void test("a wrong argument to factory update prints usage: factory update [--extensions] and refreshes nothing", () => {
+void test("a wrong argument to factory update prints usage: factory update [--extensions] and refreshes nothing", async () => {
 	const { mac, releases } = installedReleaseMac();
 
 	try {
@@ -749,11 +786,11 @@ void test("a wrong argument to factory update prints usage: factory update [--ex
 		assert.match(`${result.stdout}${result.stderr}`, /usage: factory update \[--extensions\]/, "the refusal names the factory command's own usage line");
 		assert.deepEqual(piCalls(mac), [], "nothing is refreshed on a wrong argument");
 	} finally {
-		cleanUp(mac, releases);
+		await cleanUp(mac, releases);
 	}
 });
 
-void test("factory update names a role the new release adds with no model as its last output, and still succeeds", () => {
+void test("factory update names a role the new release adds with no model as its last output, and still succeeds", async () => {
 	const { mac, releases } = installedReleaseMac();
 
 	try {
@@ -777,11 +814,11 @@ void test("factory update names a role the new release adds with no model as its
 		assert.ok(last.includes("newrole"), `the last output names the role only the new release's helper knows: ${result.stdout}`);
 		assert.ok(last.includes(setupModelsCommand), "the last output gives the command that sets the missing role");
 	} finally {
-		cleanUp(mac, releases);
+		await cleanUp(mac, releases);
 	}
 });
 
-void test("factory update --extensions names each role with no model as its last output, and still succeeds", () => {
+void test("factory update --extensions names each role with no model as its last output, and still succeeds", async () => {
 	const { mac, releases } = installedReleaseMac();
 
 	try {
@@ -795,11 +832,11 @@ void test("factory update --extensions names each role with no model as its last
 		assert.ok(last.includes("scout"), "the last output names the scout role");
 		assert.ok(last.includes(setupModelsCommand), "the last output gives the command that sets the missing roles");
 	} finally {
-		cleanUp(mac, releases);
+		await cleanUp(mac, releases);
 	}
 });
 
-void test("factory update --extensions with every role set prints nothing about roles", () => {
+void test("factory update --extensions with every role set prints nothing about roles", async () => {
 	const { mac, releases } = installedReleaseMac();
 
 	try {
@@ -811,11 +848,11 @@ void test("factory update --extensions with every role set prints nothing about 
 		assert.doesNotMatch(result.stdout, /model roles|roles have no model|could not be checked/, `no line about model roles at all, the could-not-be-checked line included: ${result.stdout}`);
 		assert.ok(!result.stdout.includes(setupModelsCommand), "no line gives the command that sets the model roles");
 	} finally {
-		cleanUp(mac, releases);
+		await cleanUp(mac, releases);
 	}
 });
 
-void test("when the missing-roles check cannot run, factory update still succeeds and says so in one line", () => {
+void test("when the missing-roles check cannot run, factory update still succeeds and says so in one line", async () => {
 	const { mac, releases } = installedReleaseMac();
 
 	try {
@@ -833,6 +870,6 @@ void test("when the missing-roles check cannot run, factory update still succeed
 		assert.equal(saying.length, 1, `one line says the missing model roles could not be checked: ${result.stdout}`);
 		assert.equal(lastPrintedLine(result.stdout), saying[0], "that line is the last thing the update prints");
 	} finally {
-		cleanUp(mac, releases);
+		await cleanUp(mac, releases);
 	}
 });
