@@ -53,10 +53,27 @@ and the person's own pi folders (a `bin/plain-voice-reword` inside a package fol
 `node_modules/.bin` link npm makes), because pi puts no package command on PATH. One function,
 `rewriter_command`, says where it is or that it is absent; `factory settings` asks it too.
 
+`factory words` is the person's list of insider words, read and marked through the package's
+own `plain-voice-words` beside the rewriter, found by that same one finder. With no argument
+the package prints `{"words": [...]}`, most often reworded first and `[]` where none is
+recorded: each word, how often it was reworded, how often it was kept, the person's mark
+(`known`, `explain`, or null where unmarked, which counts as explained), when it last came
+up, and up to three examples. `--know <word>` and `--explain <word>` set the mark in that
+record — where the rewriter reads it from the next message on, so nothing here hands a mark
+over — and print that one item. `factory words` adds `in_glossary` to each item: whether
+the word is a term the Factory glossary defines, a bold term in the `GLOSSARY.md` beside the
+installed Factory. A record the package cannot read or write ends it at exit 1 with the
+reason on standard error, and this command passes that reason on and ends with an error;
+an answer that never arrived (the package missing, silent past its limit, or printing
+nothing readable) is the same error, never an empty list.
+
     factory plain --of <bead id>   what was kept for that Bead's latest question
     factory plain --mode           {"setting": ...} and nothing else, for the sister package
     factory plain --worker <file>  the background half of record: rewrites and keeps one
                                    request file, then removes it; not for people to run
+    factory words [--json]         the insider words, most often reworded first
+    factory words --know <word>    mark a word known, in the package's own record
+    factory words --explain <word> mark a word always explained, in that same record
 
 `factory ask` calls `question_recorded` once a question is written, whoever asked it.
 """
@@ -73,15 +90,17 @@ from datetime import datetime, timedelta, timezone
 
 from factory_core import settings as settings_module
 from factory_core.epics import BeadRecordUnreadable, ancestor_records
-from factory_core.place import BIN, FACTORY_ROOT, verb_usage
+from factory_core.place import BIN, FACTORY_ROOT, LASTING_FOLDER, verb_usage
 from factory_core.reads import _deadline_seconds_from_env, bd_json, run_bounded
 
 COMMAND = "plain-voice-reword"
+WORDS_COMMAND = "plain-voice-words"
 
 FOLDER = os.path.join(FACTORY_ROOT, "plain")
 
 # How long one rewrite may run in the call, in the background on record, and how much of an
-# Epic's Spec rides along as background.
+# Epic's Spec rides along as background. The words record is a local file the package reads
+# or writes itself, so its command runs under the foreground seconds too.
 FOREGROUND_SECONDS = 8
 BACKGROUND_SECONDS = 60
 BACKGROUND_PER_EPIC = 3500
@@ -103,20 +122,22 @@ def mode():
 
 
 def _limit_seconds(running_mode):
-    """How long one rewrite may run: 60 seconds in the background on record, 8 in the call on
-    on, each shortened for tests through its own environment name."""
+    """How long one package call may run: one rewrite 60 seconds in the background on record
+    and 8 in the call on on, and the words command 8 seconds, each shortened for tests
+    through its own environment name."""
     if running_mode == "record":
         return _deadline_seconds_from_env("FACTORY_PLAIN_BACKGROUND_TIMEOUT_SECONDS", BACKGROUND_SECONDS)
     return _deadline_seconds_from_env("FACTORY_PLAIN_TIMEOUT_SECONDS", FOREGROUND_SECONDS)
 
 
-def rewriter_command():
-    """Where the rewriter is, or None where no installed package holds it.
+def _package_command(name):
+    """Where one of the package's programs is, or None where no installed package holds it.
 
     PATH first, then the packages install laid down in the pi folders: a git package's own
     `bin/` folder and an npm package's, and the `.bin` link npm makes for a package command.
+    The one finder for both programs, so neither is searched for in a second way.
     """
-    found = shutil.which(COMMAND)
+    found = shutil.which(name)
     if found:
         return found
     pi_folders = (
@@ -125,10 +146,10 @@ def rewriter_command():
         os.path.join(os.path.expanduser("~"), ".pi", "agent"),
     )
     patterns = (
-        os.path.join("git", "*", "*", "*", "bin", COMMAND),
-        os.path.join("npm", "node_modules", "*", "bin", COMMAND),
-        os.path.join("npm", "node_modules", "@*", "*", "bin", COMMAND),
-        os.path.join("npm", "node_modules", ".bin", COMMAND),
+        os.path.join("git", "*", "*", "*", "bin", name),
+        os.path.join("npm", "node_modules", "*", "bin", name),
+        os.path.join("npm", "node_modules", "@*", "*", "bin", name),
+        os.path.join("npm", "node_modules", ".bin", name),
     )
     for folder in pi_folders:
         for pattern in patterns:
@@ -136,6 +157,16 @@ def rewriter_command():
                 if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
                     return candidate
     return None
+
+
+def rewriter_command():
+    """Where the rewriter is, or None where no installed package holds it."""
+    return _package_command(COMMAND)
+
+
+def words_command():
+    """Where the package's word record program is, or None where the package is missing."""
+    return _package_command(WORDS_COMMAND)
 
 
 def _round_text(round_parts):
@@ -598,3 +629,135 @@ def plain(argv):
                 pass
         return
     sys.exit(f"factory: plain takes --of <bead id>, --mode or --worker <file>\n{verb_usage('plain')}")
+
+
+def _glossary_terms():
+    """The terms the Factory glossary defines, normalized for comparing a word against.
+
+    A term there is a bold phrase: the headword of an entry, and the defined terms an
+    entry names in bold inside its own sentence. A word that only stands in a sentence
+    without being defined is not held by the glossary. Where the glossary cannot be read
+    this ends with an error naming it: whether it holds a word is then not known, and
+    answering no for every word would say otherwise.
+    """
+    path = os.path.join(LASTING_FOLDER, "GLOSSARY.md")
+    try:
+        with open(path, encoding="utf8") as handle:
+            text = handle.read()
+    except (OSError, UnicodeDecodeError) as error:
+        sys.exit(f"factory: the glossary at {path} could not be read ({getattr(error, 'strerror', None) or error}), so whether it holds a word is not known")
+    return {" ".join(found.group(1).split()).casefold() for found in re.finditer(r"\*\*(.+?)\*\*", text) if found.group(1).strip()}
+
+
+def _checked_word(item, terms):
+    """One word record as `factory words` shows it, with the glossary state added.
+
+    Every field the settled record names is checked for the kind it carries, and a record
+    missing one or holding another kind is refused whole by the caller: no count or mark
+    is read as a default where the package gave none.
+    """
+    if not isinstance(item, dict):
+        raise ValueError("a word is not an object")
+    word = item.get("word")
+    reworded, kept = item.get("reworded"), item.get("kept")
+    mark, last, examples = item.get("mark"), item.get("last"), item.get("examples")
+    if not isinstance(word, str) or not word:
+        raise ValueError("a word record names no word")
+    if any(isinstance(count, bool) or not isinstance(count, int) for count in (reworded, kept)):
+        raise ValueError("a word record's counts are not numbers")
+    if mark not in ("known", "explain", None):
+        raise ValueError("a word record's mark is not known, explain or null")
+    if last is not None and not isinstance(last, str):
+        raise ValueError("a word record's last time is not text or null")
+    if not isinstance(examples, list) or any(not isinstance(example, str) for example in examples):
+        raise ValueError("a word record's examples are not sentences")
+    return {
+        "word": word,
+        "reworded": reworded,
+        "kept": kept,
+        "mark": mark,
+        "last": last,
+        "examples": examples,
+        "in_glossary": " ".join(word.split()).casefold() in terms,
+    }
+
+
+def _words_printed(text, marking, terms):
+    """What the package printed, read as the list or the one marked item, or an error.
+
+    The order the package answers in stands; this command does not reorder a second way.
+    """
+    what = "the marked word" if marking else "the words"
+    unknown = "whether the mark was set is not known" if marking else "the insider words are not known"
+    try:
+        printed = json.loads(text)
+        if marking:
+            return _checked_word(printed, terms)
+        if not isinstance(printed, dict) or not isinstance(printed.get("words"), list):
+            raise ValueError("no list of words")
+        return [_checked_word(one, terms) for one in printed["words"]]
+    except (TypeError, ValueError):
+        sys.exit(f"factory: {WORDS_COMMAND} printed {what} that could not be read, so {unknown}")
+
+
+def _package_words(arguments):
+    """Runs the package's word record program and hands back what it printed.
+
+    This command writes no mark itself: the package keeps the record, and the rewriter
+    reads its marks there.
+    """
+    command = words_command()
+    if command is None:
+        sys.exit(f"factory: {WORDS_COMMAND} is not installed on this Mac, so the insider words cannot be read or marked")
+    unknown = "whether the mark was set is not known" if arguments else "the insider words are not known"
+    limit = _limit_seconds("on")
+    try:
+        result = run_bounded([command, *arguments], default_timeout=limit)
+    except OSError as error:
+        sys.exit(f"factory: {WORDS_COMMAND} could not be started ({error.strerror or error})")
+    except UnicodeDecodeError:
+        sys.exit(f"factory: {WORDS_COMMAND} printed an answer that could not be read, so {unknown}")
+    if result is None:
+        sys.exit(f"factory: {WORDS_COMMAND} gave no answer within {limit:g} seconds, so {unknown}")
+    if result.returncode != 0:
+        reason = (result.stderr or "").strip()
+        if reason:
+            sys.exit(f"factory: {reason}")
+        sys.exit(f"factory: {WORDS_COMMAND} ended with status {result.returncode}, so {unknown}")
+    return result.stdout
+
+
+def _shown_word(item):
+    """One word as a person reads it in the list: how often it came up, the glossary state, the mark."""
+    times = "time" if item["reworded"] == 1 else "times"
+    glossary = "in the glossary" if item["in_glossary"] else "not in the glossary"
+    mark = item["mark"]
+    marked = "mark: known" if mark == "known" else "mark: explain" if mark == "explain" else "not marked (explained)"
+    return f"{item['word']}: reworded {item['reworded']} {times} (kept {item['kept']}), {glossary}, {marked}"
+
+
+def words(argv):
+    """`factory words [--json]`, `--know <word>` or `--explain <word>` (see the top of this module)."""
+    as_json, mark, word, rest = False, None, None, list(argv)
+    while rest:
+        argument = rest.pop(0)
+        if argument == "--json" and not as_json:
+            as_json = True
+        elif argument in ("--know", "--explain") and mark is None and rest and rest[0] not in ("--json", "--know", "--explain"):
+            mark, word = argument[2:], rest.pop(0)
+        else:
+            sys.exit(f"factory: words takes --json, --know <word> or --explain <word>\n{verb_usage('words')}")
+    if mark is not None and not word:
+        sys.exit(f"factory: words takes --json, --know <word> or --explain <word>\n{verb_usage('words')}")
+    terms = _glossary_terms()
+    printed = _package_words([] if mark is None else [f"--{mark}", word])
+    shown = _words_printed(printed, mark is not None, terms)
+    if mark is not None:
+        print(json.dumps(shown, indent=2) if as_json else _shown_word(shown))
+        return
+    if as_json:
+        print(json.dumps({"words": shown}, indent=2))
+    elif shown:
+        print("\n".join(_shown_word(one) for one in shown))
+    else:
+        print("No insider words have been recorded yet.")
