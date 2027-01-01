@@ -10,8 +10,9 @@
  * answer is the reviewed-commit file the verdict step left in the adopted Run's artifacts
  * folder: the commit its latest finished review judged. The tests below write that file
  * the way the verdict step does, in folders named for their Runs, and a stand-in Archon
- * names the chain's links and base. One record also carries the Run's steps, as a real one
- * does, because there the answer once worked out from the steps was wrong.
+ * names the chain's links. The branch the work stands past comes from $BASE_BRANCH, as
+ * Archon gives it. One record also carries the Run's steps, as a real one does, because
+ * there the answer once worked out from the steps was wrong.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -63,8 +64,8 @@ const run = (workspace: Workspace, bead: string, env: Record<string, string> = {
 
 /**
  * A stand-in `archon` at the edge, answering `workflow get <run id>` with the records the
- * test names. `bin/base` reads the chain's base from these records, and the node reads the
- * chain's links from them. Only the record of the Run stopped twice after a refusal carries
+ * test names. The node reads the chain's links from them: the Run each one adopted.
+ * Only the record of the Run stopped twice after a refusal carries
  * steps, to show that they no longer decide whether its work was reviewed.
  */
 const writeArchon = (workspace: Workspace, records: Record<string, string>): void => {
@@ -92,8 +93,8 @@ type StepRecord = { nodeId?: string; node_id?: string; state?: string; execution
  * One adopted Run in a chain, in the order this pass walks them, the adopted Run first:
  * the Run it adopted, the commit its latest finished review judged when it left one in
  * reviewed-commit, and any extra fields its Archon record carries. The folder is named for
- * its Run, as Archon's artifacts folders are, because `bin/base` reads the Run's id from
- * its last part.
+ * its Run, as Archon's artifacts folders are, because the node reads the Run's id from
+ * its last part and walks on from there.
  */
 type ChainRun = {
 	id: string;
@@ -116,7 +117,6 @@ const adopting = (workspace: Workspace, chain: Array<ChainRun>) => {
 		records[link.id] = JSON.stringify({
 			id: link.id,
 			adopted_from_run_id: link.adoptedFrom,
-			metadata: { dispatch: { base_branch: "main" } },
 			...link.record,
 		});
 	}
@@ -459,8 +459,9 @@ void test("an adopting pass whose chain cannot be read still ends at work-finish
 		const failures = "work: changed-files: the work changed no files; an empty commit does not count.";
 		writeFileSync(join(workspace.artifacts, "flows-failed.txt"), `${failures}\n`);
 		const env = adopting(workspace, [{ id: "run-early", adoptedFrom: null }]);
-		// Archon cannot answer for the adopted Run at all, so neither the chain's base nor its
-		// links can be walked: the failure stands and the Manager judges it from the comment.
+		// Archon cannot answer for the adopted Run at all, so the chain's links cannot be
+		// walked to the reviewed-commit that would excuse the failure: it stands, and the
+		// Manager judges it from the comment.
 		writeFileSync(join(workspace.dir, "bin", "archon"), "#!/bin/sh\necho 'archon: unavailable' >&2\nexit 1\n", { mode: 0o755 });
 
 		const result = run(workspace, "fac-as77.45.5", env);

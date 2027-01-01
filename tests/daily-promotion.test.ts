@@ -72,6 +72,12 @@ const landOnStaging = (mac: Home, name: string): void => {
 	writeFileSync(join(folderOf(mac, name), ".archon", ".env"), "FACTORY_LANDING_BRANCH=staging\n");
 };
 
+/** Names how a project lands in its own settings, as `factory new` writes it there. */
+const landWith = (mac: Home, name: string, how: "squash" | "pull-request"): void => {
+	mkdirSync(join(folderOf(mac, name), ".archon"), { recursive: true });
+	writeFileSync(join(folderOf(mac, name), ".archon", ".env"), `FACTORY_LANDING=${how}\n`);
+};
+
 /** Puts the Human's marked answer to the root Bead's landing question in with `factory answer`. */
 const answerLanding = (mac: Home, name: string, mark: "yes" | "no", words: string): void => {
 	const result = mac.run("factory", ["answer", `--${mark}`, rootId(name), words], { cwd: folderOf(mac, name) });
@@ -230,6 +236,25 @@ void test("no question is put in a project with no develop branch", () => {
 
 	assert.equal(result.status, 0, result.stderr || result.stdout);
 	assert.deepEqual(landingQuestions(mac, "nodevelop"), [], "no landing question is put without a develop branch");
+});
+
+void test("no question is put where develop was deleted on origin, and the clone's old copy of it still stands", () => {
+	const mac = factoryHome();
+
+	const folder = mac.project("gonefromorigin", { beads: [carriedEpic("gonefromorigin-epic-a", "Build the Epic work")] });
+	const bare = mac.origin("gonefromorigin", ["main", "develop"]);
+	const oldTip = mac.git(folder, "rev-parse", "refs/remotes/origin/develop");
+
+	// Develop is deleted on origin, as a branch deleted on GitHub is, while this clone
+	// still holds its old copy: only asking origin directly can show that it is gone.
+	mac.git(bare, "update-ref", "-d", "refs/heads/develop");
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(landingQuestions(mac, "gonefromorigin"), [], "no landing question is put where origin has no develop");
+	assert.ok(!(result.stdout + result.stderr).includes("gonefromorigin"), "nothing is printed about that project");
+	assert.equal(mac.git(folder, "rev-parse", "refs/remotes/origin/develop"), oldTip, "the clone's old copy of develop still stands, because the report on finished worktrees reads it");
 });
 
 void test("a project whose develop would change main's files gets one landing question naming the Epics by title, and every project's questions come in one run", () => {
@@ -615,6 +640,28 @@ void test("a project whose origin does not answer within the set time is named a
 	assert.equal(landingQuestions(mac, "afterhang").length, 1, "the project after it is still asked");
 });
 
+void test("a project whose origin stops answering after the fetch, when develop is asked of it directly, is named as skipped and the next project is still asked", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "ghostdevelop", [carriedEpic("ghostdevelop-epic-a", "Build the Epic work")]);
+	projectWithDevelopAhead(mac, "afterghost", [carriedEpic("afterghost-epic-a", "Ship the release notes")]);
+	// A stand-in git at the edge that answers the fetch and then fails asking origin
+	// directly for develop, as an origin that stops answering between the two would,
+	// and delegates every other call.
+	const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+	const gitStandIn = join(mac.home, "..", "bin", "git");
+
+	writeFileSync(gitStandIn, `#!/bin/sh\ncase "$*" in\n\t*ghostdevelop*ls-remote*) echo "origin stopped answering" >&2; exit 1 ;;\nesac\nexec ${realGit} "$@"\n`);
+	chmodSync(gitStandIn, 0o755);
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.match(result.stdout + result.stderr, /skipped ghostdevelop/, "the project whose origin stopped answering is named as skipped");
+	assert.deepEqual(landingQuestions(mac, "ghostdevelop"), [], "that project is not asked");
+	assert.equal(landingQuestions(mac, "afterghost").length, 1, "the next project is still asked");
+});
+
 void test("with main or develop protected in the Profile, no question is put, no Notice about a clash is left and nothing is printed about that project", () => {
 	const mac = factoryHome();
 
@@ -635,6 +682,134 @@ void test("with main or develop protected in the Profile, no question is put, no
 	assert.deepEqual(notices(), [], "no Notice about a clash is left where main is protected");
 });
 
+void test("no question and no Notice where a project lands by squash and PROTECTED_TARGETS does not name it", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "squashunnamed", [carriedEpic("squashunnamed-epic-a", "Build the Epic work")]);
+	landWith(mac, "squashunnamed", "squash");
+	recordProjectManager(mac, "squashunnamed");
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(landingQuestions(mac, "squashunnamed"), [], "no landing question is put where the squash landing would refuse a yes");
+	assert.deepEqual(noticeLines(mac, "squashunnamed"), [], "no Notice is left for its Manager");
+	assert.ok(!(result.stdout + result.stderr).includes("squashunnamed"), "nothing is printed about that project");
+});
+
+void test("no question where this Mac lands by squash and PROTECTED_TARGETS does not name the project", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "macsquash", [carriedEpic("macsquash-epic-a", "Build the Epic work")]);
+	recordProjectManager(mac, "macsquash");
+	mac.profile("LANDING=squash\n");
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.deepEqual(landingQuestions(mac, "macsquash"), [], "no landing question is put where the squash landing would refuse a yes");
+	assert.deepEqual(noticeLines(mac, "macsquash"), [], "no Notice is left for its Manager");
+	assert.ok(!(result.stdout + result.stderr).includes("macsquash"), "nothing is printed about that project");
+});
+
+void test("a project that lands by squash and is named in PROTECTED_TARGETS without a protected branch is still asked", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "squashnamed", [carriedEpic("squashnamed-epic-a", "Build the Epic work")]);
+	landWith(mac, "squashnamed", "squash");
+	mac.profile('PROTECTED_TARGETS="squashnamed"\n');
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const questions = landingQuestions(mac, "squashnamed");
+
+	assert.equal(questions.length, 1, "the named squash project is asked");
+	assert.ok(questions[0]?.includes("Build the Epic work"), `the question names the carried Epic: ${questions[0]}`);
+});
+
+void test("a project that lands by pull request and is not named in PROTECTED_TARGETS is still asked", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "prunnamed", [carriedEpic("prunnamed-epic-a", "Build the Epic work")]);
+	landWith(mac, "prunnamed", "pull-request");
+	// This Mac lands by squash, but the project's own pull-request landing is the one
+	// in force there, as a landing reads it when it starts.
+	mac.profile("LANDING=squash\n");
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const questions = landingQuestions(mac, "prunnamed");
+
+	assert.equal(questions.length, 1, "the pull-request project is asked though the Profile does not name it");
+	assert.ok(questions[0]?.includes("Build the Epic work"), `the question names the carried Epic: ${questions[0]}`);
+});
+
+void test("a squash project the Profile cannot be answered about is named as skipped and the next project is still asked", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "squashunanswered", [carriedEpic("squashunanswered-epic-a", "Build the Epic work")]);
+	projectWithDevelopAhead(mac, "afterunanswered", [carriedEpic("afterunanswered-epic-a", "Ship the release notes")]);
+	landWith(mac, "squashunanswered", "squash");
+	// bin/protected-target asks the settings list through python3, so a stand-in
+	// python3 at the edge that cannot answer that list on the third ask — the ask
+	// whether the Profile names the squash project, after its two protected-branch
+	// asks — stands in for the Profile being unable to answer, and delegates every
+	// other call to the real python3.
+	const realPython = execFileSync("which", ["python3"], { encoding: "utf8" }).trim();
+	const pythonStandIn = join(mac.home, "..", "bin", "python3");
+	const settingsCalls = join(mac.home, "..", "settings-calls");
+
+	writeFileSync(
+		pythonStandIn,
+		`#!/bin/sh\ncase "$*" in\n\t*"factory_core.settings"*PROTECTED_TARGETS*)\n\t\tn=$(cat ${settingsCalls} 2>/dev/null || echo 0)\n\t\tn=$((n + 1))\n\t\tprintf %s "$n" > ${settingsCalls}\n\t\tif [ "$n" = "3" ]; then echo "the settings list could not be asked for" >&2; exit 3; fi\n\t\t;;\nesac\nexec ${realPython} "$@"\n`,
+	);
+	chmodSync(pythonStandIn, 0o755);
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.match(result.stdout + result.stderr, /skipped squashunanswered.*names it in PROTECTED_TARGETS/, "the project the Profile cannot be answered about is named as skipped, for the naming ask");
+	assert.deepEqual(landingQuestions(mac, "squashunanswered"), [], "that project is not asked");
+	assert.equal(landingQuestions(mac, "afterunanswered").length, 1, "the next project is still asked");
+});
+
+void test("a project whose landing cannot be read is named as skipped and the next project is still asked", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "unreadlanding", [carriedEpic("unreadlanding-epic-a", "Build the Epic work")]);
+	projectWithDevelopAhead(mac, "afterunread", [carriedEpic("afterunread-epic-a", "Ship the release notes")]);
+	landWith(mac, "unreadlanding", "squash");
+	// The project's own settings file cannot be opened, as a file saved by root with
+	// mode 600 or a login job refused access by macOS would leave it: whether the
+	// project lands by squash could not be read, so no default may be taken for it.
+	const envFile = join(folderOf(mac, "unreadlanding"), ".archon", ".env");
+	chmodSync(envFile, 0o000);
+
+	const result = runDaily(mac, DAY_ONE);
+	chmodSync(envFile, 0o644);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.match(result.stdout + result.stderr, /skipped unreadlanding: its landing could not be read/, "the project whose landing could not be read is named as skipped, with the reason");
+	assert.deepEqual(landingQuestions(mac, "unreadlanding"), [], "that project is not asked");
+	assert.equal(landingQuestions(mac, "afterunread").length, 1, "the next project is still asked");
+});
+
+void test("a project whose landing is mistyped is named as skipped and not asked", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "mistypedlanding", [carriedEpic("mistypedlanding-epic-a", "Build the Epic work")]);
+	landWith(mac, "mistypedlanding", "squash");
+	writeFileSync(join(folderOf(mac, "mistypedlanding"), ".archon", ".env"), "FACTORY_LANDING=sqash\n");
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.match(result.stdout + result.stderr, /skipped mistypedlanding: its landing could not be read/, "the project whose landing could not be read as written is named as skipped, with the reason");
+	assert.deepEqual(landingQuestions(mac, "mistypedlanding"), [], "that project is not asked");
+});
+
 void test("a project whose own settings name a landing branch other than develop is left alone without a word", () => {
 	const mac = factoryHome();
 
@@ -648,15 +823,42 @@ void test("a project whose own settings name a landing branch other than develop
 	assert.ok(!(result.stdout + result.stderr).includes("staginglanding"), "nothing is printed about that project");
 });
 
-void test("where the Profile cannot be read as a shell file, every project is still asked", () => {
+void test("a squash project under a Profile that cannot be read is named as skipped and the next project is still asked", () => {
+	const mac = factoryHome();
+
+	projectWithDevelopAhead(mac, "squashbroken", [carriedEpic("squashbroken-epic-a", "Build the Epic work")]);
+	projectWithDevelopAhead(mac, "afterbrokenown", [carriedEpic("afterbrokenown-epic-a", "Ship the release notes")]);
+	landWith(mac, "squashbroken", "squash");
+	landWith(mac, "afterbrokenown", "pull-request");
+	// The Profile cannot be read as a shell file (a quote left open, as a hand edit
+	// leaves it): bin/protected-target answers from the last good value or the
+	// default, with that warning on its stderr. Whether the Profile names a squash
+	// project must not be taken from such an answer, so the project is named as
+	// skipped with the warning, not left alone without a word.
+	mac.profile("PROTECTED_TARGETS='squashbroken\n");
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.match(result.stdout + result.stderr, /skipped squashbroken.*could not check whether the Profile names it in PROTECTED_TARGETS/, "the squash project is named as skipped for the naming ask");
+	assert.match(result.stdout + result.stderr, /last good value, or its default/, "the skipped reason carries the warning that the Profile could not be read");
+	assert.deepEqual(landingQuestions(mac, "squashbroken"), [], "that project is not asked");
+	assert.equal(landingQuestions(mac, "afterbrokenown").length, 1, "the next project, choosing its own landing, is still asked");
+});
+
+void test("where the Profile cannot be read as a shell file, projects that choose their own landing are still asked", () => {
 	const mac = factoryHome();
 
 	projectWithDevelopAhead(mac, "brokenprot", [carriedEpic("brokenprot-epic-a", "Build the Epic work")]);
 	projectWithDevelopAhead(mac, "afterbroken", [carriedEpic("afterbroken-epic-a", "Ship the release notes")]);
+	landWith(mac, "brokenprot", "pull-request");
+	landWith(mac, "afterbroken", "pull-request");
 	// bin/protected-target now asks the settings list, which reads a Profile the shell cannot
 	// parse as wrong for every setting and answers from the last good value, or the default
 	// where none was ever noted. No value was noted on this Mac, so no branch is protected
-	// and no project is skipped for want of an answer.
+	// and no project is skipped for want of an answer. Each project names its own landing,
+	// so this Mac's unreadable Profile warning about its landing does not stand beside it
+	// and make it skipped here: this test judges the protected answer alone.
 	mac.profile("PROTECTED_TARGETS='brokenprot:main\n");
 
 	const result = runDaily(mac, DAY_ONE);

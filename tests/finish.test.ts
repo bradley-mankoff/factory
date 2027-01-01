@@ -16,11 +16,12 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utime
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { archonAnsweringWorkflowLogs } from "./fixtures/archon-logs.ts";
 import { putProgram, putStandInBd } from "./fixtures/copy-template.ts";
 import { herdrStandIn, recordManagers, stopManager } from "./fixtures/factory-home.ts";
 import type { Bead } from "./fixtures/factory-home.ts";
 import { scratchDir, trackScratch } from "./fixtures/scratch.ts";
-import { commitHome } from "./fixtures/workflow.ts";
+import { commitHome, nodeBody, shellQuote } from "./fixtures/workflow.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
 const finish = join(repoRoot, "bin", "finish");
@@ -146,7 +147,7 @@ function makeHarness(): Harness {
 
 	// Archon and bd as this Mac has them know no run-123 and no fac-1, so a test that names none asks
 	// these, which know none either.
-	putProgram(join(testBin, "archon"), `#!/bin/sh\n[ "$1 $2" = "workflow logs" ] && cat "$HOME/transcript.jsonl" 2>/dev/null\n`);
+	putProgram(join(testBin, "archon"), archonAnsweringWorkflowLogs);
 	putProgram(join(testBin, "herdr"), herdrStandIn);
 	putStandInBd(testBin);
 
@@ -252,6 +253,29 @@ function noticeText(h: Harness, pane = "pm-factory"): string {
 	assert.equal(lines.length, 1, "a Run leaves one Notice line");
 
 	return lines[0].replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, "");
+}
+
+/** factory-build's Workflow file, whose `rejected` step saves the Human's reason for turning a demo down. */
+const buildWorkflow = join(repoRoot, "workflows", "factory", "factory-build", "factory-build.yaml");
+
+/**
+ * The Notice bin/finish leaves after factory-build's own `rejected` step saves a reason
+ * spliced the way `splice` says. Before the gate, bin/land --hold has left its `held` and
+ * `landing` notes, as a gated Run has them. This helper reads the step's shell from the
+ * Workflow file, with `splice` in place of `$taste.output.text` as Archon splices a node's
+ * output into a bash node, and bin/finish then reads the note it left. A test that writes
+ * the note by hand misses a fault in how the step saves the words.
+ */
+function rejectedNotice(h: Harness, splice: string): string {
+	h.note("held", "the pull request https://github.com/example/factory/pull/7 into main\n");
+	h.note("landing", "opened the pull request https://github.com/example/factory/pull/7 into main, which the gate decides\n");
+	const step = nodeBody(buildWorkflow, "rejected", "bash").replaceAll("$taste.output.text", () => splice);
+	const ran = spawnSync("bash", ["-c", step], { cwd: h.artifacts, encoding: "utf8", env: { ...process.env, ARTIFACTS_DIR: h.artifacts } });
+	assert.equal(ran.status, 0, ran.stderr);
+	const result = h.run("factory-build");
+	assert.equal(result.status, 0, result.stderr);
+
+	return noticeText(h);
 }
 
 /**
@@ -427,6 +451,38 @@ void test("a rejected gated Run whose Human gave no reason still says it was rej
 		noticeText(h),
 		"Run run-123 (factory-build) for Bead fac-1 was rejected at the gate and did not land.",
 	);
+});
+
+void test("a reason holding an apostrophe, double quotes and a dollar sign arrives in the Notice exactly as the Human typed it, through factory-build's rejected step and bin/finish", () => {
+	// Archon splices the reason shell-quoted into the step, as shellQuote does here. The
+	// Notice holds those words with no added quote marks or backslashes.
+	const h = makeHarness();
+
+	const notice = rejectedNotice(h, shellQuote(`we don't want "that" $HOME`));
+
+	assert.equal(notice, `Run run-123 (factory-build) for Bead fac-1 was rejected at the gate and did not land: we don't want "that" $HOME.`);
+});
+
+void test("an empty reason arrives in the Notice with no reason and no quote marks, through factory-build's rejected step and bin/finish", () => {
+	// Archon splices an empty reason as two quote marks, shellQuote("") here. The Notice
+	// still says the demo was rejected at the gate and did not land, and names no reason.
+	const h = makeHarness();
+
+	const notice = rejectedNotice(h, shellQuote(""));
+
+	assert.equal(notice, "Run run-123 (factory-build) for Bead fac-1 was rejected at the gate and did not land.");
+});
+
+void test("a reason Archon hands over as a command reading a file arrives as the file's whole text, through factory-build's rejected step and bin/finish", () => {
+	// A reason too long for Archon to put in the command arrives as $(cat '<file>'), which
+	// the step runs to read the words the Human typed from that file.
+	const h = makeHarness();
+	const reasonFile = join(h.artifacts, "reason.txt");
+	writeFileSync(reasonFile, `we don't want "that" $HOME in the footer, not now, not after the heading moves, and not beside the sign-in either`);
+
+	const notice = rejectedNotice(h, `$(cat ${shellQuote(reasonFile)})`);
+
+	assert.equal(notice, `Run run-123 (factory-build) for Bead fac-1 was rejected at the gate and did not land: we don't want "that" $HOME in the footer, not now, not after the heading moves, and not beside the sign-in either.`);
 });
 
 /**
@@ -1674,8 +1730,8 @@ void test("a resumed pass whose demo left neither slideshow nor video names ask-
 
 void test("a resumed pass does not read an earlier pass's landing refusal as its own ending", () => {
 	// The first pass's land refused and left its note; no node clears it. On the resumed
-	// pass land fails without writing a note (a gh merge or git push failure under
-	// set -eu), so the earlier refusal is older than the resume and must not be read
+	// pass land dies without writing a note (it is killed before it reaches one), so
+	// the earlier refusal is older than the resume and must not be read
 	// as this pass's reason: this ending is the plain sentence naming the land node
 	// on the resumed pass (fac-as77.69.1).
 	const h = makeHarness();

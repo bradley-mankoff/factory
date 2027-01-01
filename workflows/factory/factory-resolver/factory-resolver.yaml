@@ -2,8 +2,13 @@ name: factory-resolver
 description: |
   Settles a clash between an approved Epic and newer work on the branch it lands on, and lands it. It
   merges that branch into the Epic's so that both sides' work stands, runs the full check on the result
-  and has a spec review judge the settlement alone. On its approval the Epic's approval moves to the
-  settled head and `factory land` lands the Epic. When the two sides want opposite things it asks the
+  and has a spec review judge the settlement alone, answering with the findings list the other reviews
+  use. On an approval in effect — no finding stands in that list that withholds approval — small things
+  and notes go on the Epic as one comment before the landing, nobody mends them in this Run, and the
+  Notice about the landing names how many there are and on which Bead; with nothing noticed there is
+  no comment. On that approval the Epic's approval moves to the settled head and `factory land`
+  lands the Epic. An approval that lists a finding that withholds approval is a refusal, and its
+  findings go on the Epic as a refusal's do. When the two sides want opposite things it asks the
   person on the Epic, in the words of what he would notice, and lands nothing. On any other ending that
   is not a landing the destination has not moved, and the Notice says why.
   `factory land` starts it when an Epic does not apply cleanly, or when the Epic and the newer work each
@@ -217,9 +222,9 @@ nodes:
       themselves.
 
       No other review follows yours, so hold the resolution against the convention
-      pages and the shared design too. This answer has no list of findings: put every
-      finding into `feedback`, each with its class, because that is all the Epic Manager
-      gets to read.
+      pages and the shared design too. List every finding in `findings`, each with its
+      class: small things and notes do not withhold approval and nobody mends them in
+      this Run, so they go on the Epic for its Epic Manager to decide on.
 
       The two sides and their heads are:
 
@@ -242,17 +247,60 @@ nodes:
       properties:
         approved: {type: boolean}
         feedback: {type: string}
-      required: [approved, feedback]
+        findings:
+          type: array
+          items:
+            type: object
+            properties:
+              class: {type: string, enum: [unmet_criterion, reachable_error, false_test, broken_rule, small, note]}
+              needs_manager: {type: boolean}
+              text: {type: string}
+            required: [class, needs_manager, text]
+      required: [approved, feedback, findings]
 
-  # Its findings go on the Epic, and the settlement stays on this Run's branch.
-  - id: review-withheld
+  # Whether the review approved in effect, through the same bin/review-findings next the build
+  # and the final review settle from: a review that approves while listing a finding that
+  # withholds approval is a refusal, so the steps below hang from this answer, not from the
+  # review's own word.
+  - id: review-next
     depends_on: [review]
-    when: "$review.output.approved == false"
+    bash: |
+      findings=$review.output.findings
+      approved=$review.output.approved
+      printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" next "$approved"
+
+  # What an approving review noticed, small things and notes together, goes on the Epic as one
+  # comment before the landing, for its Epic Manager to decide on; nobody mends it in this Run. The
+  # count stands in spec-notes, the note bin/finish names in the landing's Notice, as it names
+  # an approved build review's. With nothing noticed there is no comment and no count.
+  - id: review-notes
+    depends_on: [review, review-next]
+    when: "$review-next.output == 'done'"
+    bash: |
+      epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
+      findings=$review.output.findings
+      lines=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" small note) || exit $?
+      if [ -z "$lines" ]; then
+        rm -f "$ARTIFACTS_DIR/spec-notes"
+        exit 0
+      fi
+      bd comments add "$epic_id" "Resolution review notes in Run $WORKFLOW_ID; the resolution review approved the settlement, and these small things and notes do not withhold approval:
+      $lines" >&2 || exit $?
+      count=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings" count small note) || exit $?
+      printf '%s\n' "$count" >"$ARTIFACTS_DIR/spec-notes"
+
+  # Its findings go on the Epic with their classes, and the settlement stays on this Run's branch.
+  - id: review-withheld
+    depends_on: [review, review-next]
+    when: "$review-next.output == 'rework' || $review-next.output == 'withheld'"
     bash: |
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
       feedback=$review.output.feedback
+      findings=$review.output.findings
+      lines=$(printf '%s' "$findings" | "$HOME/.local/share/factory/bin/review-findings") || exit $?
       bd comments add "$epic_id" "Resolution review withheld approval in Run $WORKFLOW_ID; nothing was landed and both branches stand as they were:
       $feedback
+      $lines
       The whole output of the checks step is saved at $ARTIFACTS_DIR/checks-output." || exit $?
       printf 'ended at the resolution review, which withheld approval, so nothing was landed and both branches stand as they were; the findings are on Bead %s\n' "$epic_id" >"$ARTIFACTS_DIR/resolver-ending"
 
@@ -267,8 +315,8 @@ nodes:
   # as they were. In the landing-follows kind there is no approval and no Epic branch: this step only
   # checks the resolution builds on the landing head and contains the followed commit.
   - id: approve-epic
-    depends_on: [review, git-config]
-    when: "$review.output.approved == true"
+    depends_on: [review, git-config, review-next, review-notes]
+    when: "$review-next.output == 'done'"
     bash: |
       epic_id=$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")
       if [ "$(cat "$ARTIFACTS_DIR/resolver-kind" 2>/dev/null)" = "landing-follows" ]; then

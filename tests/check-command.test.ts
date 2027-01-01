@@ -15,7 +15,8 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync,
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fullCheckEvents } from "./fixtures/full-check-events.ts";
-import { copyOf } from "./fixtures/copy-template.ts";
+import { copyOf, putProgram, putStandInBd } from "./fixtures/copy-template.ts";
+import { herdrStandIn } from "./fixtures/factory-home.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 import { nodeField } from "./fixtures/workflow.ts";
 
@@ -484,8 +485,114 @@ void test("factory-task's checks see the Run's base branch and merge-base commit
 });
 
 /**
+ * The environment bin/finish needs to write its Notice as factory-task's last node
+ * runs it, the node workflows/factory/factory-task/factory-task.yaml writes: stand-ins
+ * for bd, Archon and herdr first on PATH, an empty Beads store, and the Run's message
+ * naming its Manager and Bead. Archon answers nothing, so no resume stamps a cutoff
+ * on the notes.
+ */
+const finishEnv = (run: Run) => {
+	const stubBin = join(run.dir, "stub-bin");
+	mkdirSync(stubBin, { recursive: true });
+	putStandInBd(stubBin);
+	putProgram(join(stubBin, "herdr"), herdrStandIn);
+	putProgram(join(stubBin, "archon"), "#!/bin/sh\nexit 0\n");
+	const beadsFile = join(run.dir, "beads.json");
+	writeFileSync(beadsFile, JSON.stringify({ beads: [] }));
+
+	return {
+		PATH: `${stubBin}:${process.env.PATH ?? ""}`,
+		STAND_INS: stubBin,
+		BD_STATE: beadsFile,
+		ARGUMENTS: "pm-calc · fac-1",
+		NODE_OUTCOMES_FILE: "",
+	};
+};
+
+void test("a task whose base branch stands only on origin runs its check and leaves no no-commits note", () => {
+	const run = makeRun();
+
+	try {
+		// The Run's one commit stands past origin's main, and no local main stands at all:
+		// asking git for main..HEAD alone fails and prints nothing, which read as no commits.
+		git(run.repo, ["branch", "-D", "main"]);
+
+		const result = run.node("factory-task", "checks", {
+			FACTORY_CHECK: checkCommand("ambient", run.checkLog),
+			...scopedCheckEnv("factory-task", checkCommand("scoped", run.checkLog)),
+		});
+
+		assert.equal(result.status, 0, result.stdout + result.stderr);
+		assert.equal(run.ran(), "scoped", "the checks step ran the check");
+		assert.equal(existsSync(join(run.artifacts, "no-commits")), false, "no no-commits note says nothing changed");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("a task whose base branch stands neither here nor on origin fails naming the branch, leaves no no-commits note, and its Notice holds no --force", () => {
+	const run = makeRun();
+
+	try {
+		git(run.repo, ["branch", "-D", "main"]);
+		// The bare remote's HEAD stands on main, so it moves to the Run branch first:
+		// a bare remote refuses to delete the branch its HEAD names.
+		git(join(run.dir, "remote.git"), ["symbolic-ref", "HEAD", "refs/heads/pm/work"]);
+		git(run.repo, ["push", "-q", "origin", ":main"]);
+		git(run.repo, ["update-ref", "-d", "refs/remotes/origin/main"]);
+
+		const result = run.node("factory-task", "checks", {
+			FACTORY_CHECK: checkCommand("ambient", run.checkLog),
+			...scopedCheckEnv("factory-task", checkCommand("scoped", run.checkLog)),
+		});
+
+		assert.notEqual(result.status, 0, "the checks step fails when the base branch cannot be read anywhere");
+		assert.match(result.stdout + result.stderr, /base branch main/, "the failure names the base branch");
+		assert.equal(existsSync(join(run.artifacts, "no-commits")), false, "no no-commits note says nothing changed");
+		assert.equal(run.ran(), "", "the check did not run");
+		// The Run then ends as this Run ended, at its last node: with no such note,
+		// bin/finish earns no --force removal for a branch that may hold the only copy.
+		const finish = run.node("factory-task", "tell-project-manager", finishEnv(run));
+		assert.equal(finish.status, 0, finish.stdout + finish.stderr);
+		const noticeFile = join(run.home, ".local", "share", "factory", "notices", "pm-calc.md");
+		const notice = readFileSync(noticeFile, "utf8").replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, "");
+		assert.doesNotMatch(notice, /finished without changing files/, "the Notice never says nothing changed");
+		assert.doesNotMatch(notice, /--force/, "the Notice hands over no forced removal");
+		assert.match(notice, /archon complete pm\/work\./, "the Notice gives the bare removal command");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("a task cut from origin's base branch leaves the no-commits note when the local base branch is behind origin's", () => {
+	const run = makeRun();
+
+	try {
+		// Origin's main takes the Run tip, the local main stays one commit behind it, and
+		// the Run branch stands at origin's tip with no commit of its own: against the
+		// local main alone it would look one commit ahead.
+		git(run.repo, ["push", "-q", "origin", "pm/work:main"]);
+		git(run.repo, ["reset", "-q", "--hard", "origin/main"]);
+
+		const result = run.node("factory-task", "checks", {
+			FACTORY_CHECK: checkCommand("ambient", run.checkLog),
+			...scopedCheckEnv("factory-task", checkCommand("scoped", run.checkLog)),
+		});
+
+		assert.equal(result.status, 0, result.stdout + result.stderr);
+		assert.match(result.stdout, /CHECKS SKIPPED/, "the checks step says the check was skipped");
+		assert.equal(run.ran(), "", "the check did not run");
+		assert.equal(existsSync(join(run.artifacts, "no-commits")), true, "the no-commits note stands");
+	} finally {
+		run.remove();
+	}
+});
+
+/**
  * Make the fixture's Run an adopting one, continuing a Run started from topic/base:
- * the environment its nodes get, and the base words they should name.
+ * the environment its nodes get, and the base words they should name. Archon gives
+ * that branch in $BASE_BRANCH and here fails every call, so a check that asked
+ * Archon about the earlier Run would fail (fac-as77.177.7).
  */
 const adoptFromTopicBase = (run: Run) => {
 	git(run.repo, ["branch", "topic/base", "pm/work"]);
@@ -494,12 +601,11 @@ const adoptFromTopicBase = (run: Run) => {
 	mkdirSync(adoptedDir, { recursive: true });
 	const stubBin = join(run.dir, "stub-bin");
 	mkdirSync(stubBin, { recursive: true });
-	// Archon's record of the adopted Run, at the edge bin/base reads: its dispatch
-	// named topic/base, where this Run's own dispatch names the default, main.
-	writeFileSync(join(stubBin, "archon"), "#!/bin/sh\nprintf '%s' '{\"adopted_from_run_id\":null,\"metadata\":{\"dispatch\":{\"base_branch\":\"topic/base\"}}}'\n", { mode: 0o755 });
+	// An Archon that fails every call: the branch comes from $BASE_BRANCH alone.
+	writeFileSync(join(stubBin, "archon"), "#!/bin/sh\necho 'archon: every call fails in this test' >&2\nexit 1\n", { mode: 0o755 });
 
 	return {
-		env: { PATH: `${stubBin}:${process.env.PATH ?? ""}`, ADOPTED_RUN_DIR: adoptedDir },
+		env: { PATH: `${stubBin}:${process.env.PATH ?? ""}`, ADOPTED_RUN_DIR: adoptedDir, BASE_BRANCH: "topic/base" },
 		branch: "topic/base",
 		commit: workTip,
 	};

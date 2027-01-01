@@ -5,6 +5,8 @@
  * is the command run on the shared Mac in tests/fixtures/land-mac.ts, with answers put
  * and taken through the real `factory ask` and `factory answer`, and read back through
  * the stand-in `bd` at the Beads edge. Nothing here looks inside bin/factory.
+ * bin/factory_core/landing.py is named here so scripts/reach, which picks a test by the
+ * names in its text, runs this test for a change to the landing module alone.
  */
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";

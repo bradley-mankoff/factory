@@ -5,7 +5,7 @@
     bead --id "<message>"   prints just the id
     bead --build "<message>"
                             the first step of a Run that lands a Bead: prints the same as the first form, but only
-                            when the branch the Run lands on (bin/base) is the branch of an open Epic that holds
+                            when the branch the Run lands on ($BASE_BRANCH) is the branch of an open Epic that holds
                             the Bead. docs/adr/006 says why. Anything else ends the Run here in one sentence, left
                             in the Run's `landing` note for the Notice bin/finish sends.
 
@@ -34,7 +34,7 @@ import subprocess
 import sys
 
 from factory_core.epics import ancestor_records, epic_branch_of, why_not_on
-from factory_core.reads import branch_head, git_at, run_bounded
+from factory_core.reads import branch_head, git_at
 
 
 def page_text(page, epic):
@@ -68,13 +68,13 @@ if option == "--id":
     print(bead)
     sys.exit()
 if option == "--build":
-    # An adopting Run's base takes one read of Archon for each Run in its chain.
-    base = run_bounded([os.path.join(os.path.dirname(os.path.realpath(__file__)), "base")], default_timeout=120)
-    if base is None or base.returncode:
-        reason = base.stderr.strip().removeprefix("base: ") if base else "bin/base gave no answer in two minutes"
-        why = f"the branch this Run lands on could not be told ({reason}): start it afresh from its Epic's branch"
+    # The branch this Run lands on is the one Archon gave it in $BASE_BRANCH, an adopting
+    # Run included, so no earlier Run is asked (fac-as77.177.7).
+    branch = (os.environ.get("BASE_BRANCH") or "").strip()
+    if not branch:
+        why = "the branch this Run lands on could not be told (Archon gave this Run no $BASE_BRANCH): start it afresh from its Epic's branch"
     else:
-        why = why_not_on(os.getcwd(), bead, base.stdout.strip())
+        why = why_not_on(os.getcwd(), bead, branch)
     if why:
         if os.environ.get("ARTIFACTS_DIR"):
             with open(os.path.join(os.environ["ARTIFACTS_DIR"], "landing"), "w", encoding="utf-8") as note:

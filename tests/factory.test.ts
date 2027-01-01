@@ -4726,6 +4726,142 @@ void test("of a yes and a no given together to one question, one is recorded and
 	assert.equal(noticeLines(mac, "em-calc-calc-1").length, 1);
 });
 
+/** The reading comments on a Bead, as `factory answer --yes` writes one on an answer already recorded. */
+const readingsOn = (mac: Home, id: string): Array<string> => commentsOf(mac, id).filter((text) => /^Read \d{4}-/.test(text));
+
+/** Puts a decision Ask on calc-1 and takes the person's answer to it in his own words, with no mark. */
+const answeredInWords = (mac: Home, folder: string, words: string): void => {
+	mustAsk(mac, folder, "calc-1", "decision", "Should the total round up?");
+	const answered = asEpicManager(mac, folder, ["answer", "calc-1", ...words.split(" ")]);
+	assert.equal(answered.status, 0, answered.stderr);
+};
+
+/** Reads calc-1's recorded answer as the mark named, from the pane named where one is. */
+const readAnswer = (mac: Home, folder: string, mark: "yes" | "no", pane?: string, words?: string) =>
+	mac.run("factory", ["answer", `--${mark}`, "calc-1", ...(words ? words.split(" ") : [])], { cwd: folder, env: { FACTORY_PM_AGENT: pane } });
+
+void test("factory answer --yes reads an answer already recorded in the person's words, and refuses other words showing his", () => {
+	const { mac, folder } = calcHome();
+	answeredInWords(mac, folder, "Yes, round it up.");
+	const before = commentsOf(mac, "calc-1");
+
+	const different = readAnswer(mac, folder, "yes", "pm-calc", "Round it down.");
+
+	assert.notEqual(different.status, 0, "other words are refused");
+	assert.match(different.stderr, /Yes, round it up\./, "the refusal shows the recorded words");
+	assert.deepEqual(commentsOf(mac, "calc-1"), before, "nothing was written for other words");
+
+	const reading = readAnswer(mac, folder, "yes", "pm-calc", "Yes, round it up.");
+
+	assert.equal(reading.status, 0, reading.stderr);
+	assert.equal(answersOn(mac, "calc-1").length, 1, "no second answer was written");
+	assert.match(answersOn(mac, "calc-1")[0], /^The Human's answer, \d{4}-\d{2}-\d{2} \d{2}:\d{2}: Yes, round it up\.$/, "his words stand as typed, with no mark beside them");
+	assert.equal(readingsOn(mac, "calc-1").length, 1, "one reading was written");
+	assert.match(readingsOn(mac, "calc-1")[0], /^Read \d{4}-\d{2}-\d{2} \d{2}:\d{2}'s answer as yes, \d{4}-\d{2}-\d{2} \d{2}:\d{2}, by pm-calc$/, "the dated reading says it means yes and names the pane that read it");
+	assert.equal(commentsOf(mac, "calc-1").filter((text) => text.startsWith("Ask: ")).length, 1, "no second question was written");
+});
+
+void test("a reading by a caller naming no pane names no pane", () => {
+	const { mac, folder } = calcHome();
+	answeredInWords(mac, folder, "Yes, round it up.");
+
+	const reading = mac.run("factory", ["answer", "--no", "calc-1"], { cwd: folder });
+
+	assert.equal(reading.status, 0, reading.stderr);
+	assert.match(readingsOn(mac, "calc-1")[0], /^Read \d{4}-\d{2}-\d{2} \d{2}:\d{2}'s answer as no, \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, "the dated reading says it means no and names no pane");
+});
+
+void test("factory answer --no writes nothing on an answer already carrying a mark", () => {
+	const { mac, folder } = calcHome();
+	mustAsk(mac, folder, "calc-1", "decision", "Should the total round up?");
+	const answered = asEpicManager(mac, folder, ["answer", "--yes", "calc-1", "Yes, round it up."]);
+	assert.equal(answered.status, 0, answered.stderr);
+	const before = mac.beads("calc");
+
+	const refused = readAnswer(mac, folder, "no", "pm-calc");
+
+	assert.notEqual(refused.status, 0, "a marked answer is refused");
+	assert.match(refused.stderr, /already marked yes/, "the refusal says the answer already carries its mark");
+	assert.deepEqual(mac.beads("calc"), before, "nothing was written");
+});
+
+void test("factory answer --no writes nothing on an answer already carrying a reading", () => {
+	const { mac, folder } = calcHome();
+	answeredInWords(mac, folder, "Yes, round it up.");
+	assert.equal(readAnswer(mac, folder, "yes", "pm-calc").status, 0);
+	const before = mac.beads("calc");
+
+	const refused = readAnswer(mac, folder, "no", "pm-calc");
+
+	assert.notEqual(refused.status, 0, "a read answer is refused");
+	assert.match(refused.stderr, /already read as yes/, "the refusal says the answer already carries its reading");
+	assert.deepEqual(mac.beads("calc"), before, "nothing was written");
+});
+
+void test("factory answer --yes writes nothing on an answer already marked acted on", () => {
+	const { mac, folder } = calcHome();
+	answeredInWords(mac, folder, "Yes, round it up.");
+	const acted = asEpicManager(mac, folder, ["acted", "calc-1"]);
+	assert.equal(acted.status, 0, acted.stderr);
+	const before = mac.beads("calc");
+
+	const refused = readAnswer(mac, folder, "yes", "pm-calc");
+
+	assert.notEqual(refused.status, 0, "an acted-on answer is refused");
+	assert.match(refused.stderr, /already been marked acted on/, "the refusal says the answer was acted on");
+	assert.deepEqual(mac.beads("calc"), before, "nothing was written");
+});
+
+void test("factory answer --yes writes nothing on an answer to a grilling round", () => {
+	const { mac, folder } = calcHome();
+	const asked = asEpicManager(mac, folder, ["ask", "calc-1", "grilling", "--round"], JSON.stringify(roundParts));
+	assert.equal(asked.status, 0, asked.stderr);
+	const answered = mac.run("factory", ["answer", "calc-1", "--answers"], { cwd: folder, env: { FACTORY_PM_AGENT: "em-calc-calc-1" }, input: JSON.stringify([{ number: 4, yes: true }]) });
+	assert.equal(answered.status, 0, answered.stderr);
+	const before = mac.beads("calc");
+
+	const refused = readAnswer(mac, folder, "yes", "pm-calc");
+
+	assert.notEqual(refused.status, 0, "a round's answer is refused");
+	assert.match(refused.stderr, /grilling/, "the refusal says the round is not read this way");
+	assert.deepEqual(mac.beads("calc"), before, "nothing was written");
+});
+
+void test("factory answer --ask --yes never writes a reading on an answer already recorded", () => {
+	const { mac, folder } = calcHome();
+	mustAsk(mac, folder, "calc-1", "decision", "Should the total round up?");
+	const listed = mac.run("factory", ["asks", "--json", "--open"], { cwd: folder });
+	assert.equal(listed.status, 0, listed.stderr);
+	const askId = promised<Array<{ id: string }>>(listed.stdout)[0].id;
+	const answered = asEpicManager(mac, folder, ["answer", "calc-1", "Yes,", "round", "it", "up."]);
+	assert.equal(answered.status, 0, answered.stderr);
+	const before = mac.beads("calc");
+
+	const refused = mac.run("factory", ["answer", "--ask", askId, "--yes", "calc-1"], { cwd: folder, env: { FACTORY_PM_AGENT: "pm-calc" } });
+
+	assert.notEqual(refused.status, 0, "naming the question by its id is refused as today");
+	assert.match(refused.stderr, /the question has changed or is no longer open/, "the refusal is today's");
+	assert.deepEqual(mac.beads("calc"), before, "nothing was written");
+});
+
+void test("a reading leaves no Notice and adds no news, and one acted then marks the one answer acted on", () => {
+	const { mac, folder } = calcHome();
+	answeredInWords(mac, folder, "Yes, round it up.");
+	const noticesBefore = noticeLines(mac, "em-calc-calc-1").length;
+	const newsBefore = readFileSync(join(mac.factory, "news.jsonl"), "utf8");
+
+	const reading = readAnswer(mac, folder, "yes", "pm-calc");
+
+	assert.equal(reading.status, 0, reading.stderr);
+	assert.equal(noticeLines(mac, "em-calc-calc-1").length, noticesBefore, "the reading left no Notice");
+	assert.equal(readFileSync(join(mac.factory, "news.jsonl"), "utf8"), newsBefore, "the reading added no news");
+
+	const acted = asEpicManager(mac, folder, ["acted", "calc-1"]);
+
+	assert.equal(acted.status, 0, acted.stderr);
+	assert.equal(commentsOf(mac, "calc-1").filter((text) => text.startsWith("Acted on ")).length, 1, "one acted-on comment names the one answer");
+});
+
 void test("of an approval and a rejection given together to one gate, one is recorded and told, and the other writes nothing", async () => {
 	const { mac, folder } = calcHome();
 	mac.runs([{ id: "run-a", status: "paused", user_message: "em-calc-calc-1 \u00b7 calc-1", working_path: folder, question: "Does the total look right?", started_at: "2026-12-26T09:05:00Z" }]);

@@ -70,7 +70,7 @@ SETUP_MODELS_COMMAND = "~/.local/share/factory/release/scripts/setup models --ye
 # one table (verb_usage), so the two cannot drift apart (fac-as77.179.10).
 VERBS = {
     "ask": ("asks", "ask", "<bead id> <kind> [--replace] <question> | <bead id> grilling [--replace] --round | <bead id> landing [--replace] [--change <address or branch>] <question>", "put an Ask on a Bead"),
-    "answer": ("answers", "answer", "[--ask <ask id>] [--yes|--no] <ask> <words> | [--ask <ask id>] <bead id> --answers | [--ask <ask id>] <run id> approve|reject <words>", "record the Human's answer"),
+    "answer": ("answers", "answer", "[--ask <ask id>] <ask> <words> | [--ask <ask id>] --yes|--no <ask> [<words>] | [--ask <ask id>] <bead id> --answers | [--ask <ask id>] <run id> approve|reject <words>", "record the Human's answer"),
     "acted": ("asks", "acted", '[--all] <bead id> [--close "<reason>"]', "mark an answer acted on"),
     "asks": ("asks", "asks", "[--json] [--open] [--gates] [--project <repo>]", "every open Ask on this Mac"),
     "quiet": ("quiet", "quiet", "--project <repo>", "whether a turn's end may stay quiet"),
