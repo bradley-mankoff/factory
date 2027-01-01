@@ -4888,7 +4888,7 @@ void test("a reading by a caller naming no pane names no pane", () => {
 	assert.match(readingsOn(mac, "calc-1")[0], /^Read \d{4}-\d{2}-\d{2} \d{2}:\d{2}'s answer as no, \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, "the dated reading says it means no and names no pane");
 });
 
-void test("factory answer --yes writes nothing on an answer already carrying a mark", () => {
+void test("factory answer --no writes nothing on an answer already carrying a mark", () => {
 	const { mac, folder } = calcHome();
 	mustAsk(mac, folder, "calc-1", "decision", "Should the total round up?");
 	const answered = asEpicManager(mac, folder, ["answer", "--yes", "calc-1", "Yes, round it up."]);
@@ -4902,7 +4902,7 @@ void test("factory answer --yes writes nothing on an answer already carrying a m
 	assert.deepEqual(mac.beads("calc"), before, "nothing was written");
 });
 
-void test("factory answer --yes writes nothing on an answer already carrying a reading", () => {
+void test("factory answer --no writes nothing on an answer already carrying a reading", () => {
 	const { mac, folder } = calcHome();
 	answeredInWords(mac, folder, "Yes, round it up.");
 	assert.equal(readAnswer(mac, folder, "yes", "pm-calc").status, 0);
