@@ -16,8 +16,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { putStandInBd } from "./fixtures/copy-template.ts";
-import { herdrStandIn, recordManagers, stopManager } from "./fixtures/factory-home.ts";
+import { putProgram, putStandInBd } from "./fixtures/copy-template.ts";
+import { herdrStandIn, promised, recordManagers, stopManager } from "./fixtures/factory-home.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
 import { nodeBlock, nodeBody, shellQuote } from "./fixtures/workflow.ts";
 
@@ -118,7 +118,7 @@ const attentionTemplate = (): string => {
 	return written[1];
 };
 
-/** That Mac's gate steps, run as Archon runs them: `gate-question` first, its output spliced shell-quoted into `ask-human`, as Archon's shell surface splices a node's output into a bash node. */
+/** That Mac's gate steps, run as Archon runs them: `gate-question` first, its output spliced shell-quoted into `his-question` and `ask-human`, as Archon's shell surface splices a node's output into a bash node. */
 const runGate = (mac: Mac, extraEnv: Record<string, string> = {}): Run => {
 	const env = {
 		...process.env,
@@ -135,7 +135,10 @@ const runGate = (mac: Mac, extraEnv: Record<string, string> = {}): Run => {
 	delete env.DEMOS_URL;
 	const question = spawnSync("bash", ["-c", nodeBash("gate-question")], { cwd: mac.dir, encoding: "utf8", env });
 	const gateQuestion = question.stdout.replace(/\n+$/, "");
-	const askHuman = nodeBash("ask-human").replaceAll("$gate-question.output", () => shellQuote(gateQuestion));
+	const splice = (id: string): string => nodeBash(id).replaceAll("$gate-question.output", () => shellQuote(gateQuestion));
+	const askHuman = splice("ask-human");
+	const his = spawnSync("bash", ["-c", splice("his-question")], { cwd: mac.dir, encoding: "utf8", env });
+	const hisQuestion = his.stdout.replace(/\n+$/, "");
 	const result = spawnSync("bash", ["-c", askHuman], { cwd: mac.dir, encoding: "utf8", env });
 	const noticeFile = join(mac.factory, "notices", "pm-calc.md");
 
@@ -146,7 +149,7 @@ const runGate = (mac: Mac, extraEnv: Record<string, string> = {}): Run => {
 		notice: () => readFileSync(noticeFile, "utf8"),
 		sentNotice: () => existsSync(noticeFile),
 		note: (name) => (existsSync(join(mac.artifacts, name)) ? readFileSync(join(mac.artifacts, name), "utf8") : undefined),
-		gateMessage: () => attentionTemplate().replaceAll("$gate-question.output", () => gateQuestion),
+		gateMessage: () => attentionTemplate().replaceAll("$his-question.output", () => hisQuestion),
 	};
 };
 
@@ -329,6 +332,59 @@ void test("a sentence holding an apostrophe, a double quote, a backtick and a do
 		assert.ok(run.notice().includes(sentences), "the Notice keeps every character");
 	} finally {
 		rmSync(run.dir, { recursive: true, force: true });
+	}
+});
+
+/** A Run at its gate on a Mac with the plain words setting named and the stand-in rewriter installed, ending as the file named says. */
+const runPlainGate = (setting: "on" | "record" | "off", ending?: "plain-empty"): Run & { bead: () => string } => {
+	const mac = makeMac(`PLAIN_WORDS=${setting}\n`);
+	const standIns = join(mac.home, "stand-ins");
+	mkdirSync(standIns);
+
+	if (ending !== undefined) {writeFileSync(join(standIns, ending), "");}
+
+	putProgram(join(mac.stubBin, "plain-voice-reword"), readFileSync(join(root, "tests", "fixtures", "stand-in-plain-voice-reword.py"), "utf8"));
+	writeFileSync(join(mac.demos, "run-123.html"), "the demo");
+	const run = runGate(mac, { STAND_INS: standIns });
+
+	return { ...run, bead: () => readFileSync(join(mac.dir, ".beads", "stand-in.json"), "utf8") };
+};
+
+void test("on on, the gate asks in his plain words, while the Bead's demo section and the Manager's Notice keep the original", () => {
+	const run = runPlainGate("on");
+
+	try {
+		assert.equal(run.status, 0, run.stderr);
+		assert.equal(run.gateMessage(), `Plain words: ${footerSentences}`);
+		assert.ok(run.notice().includes(footerSentences) && !run.notice().includes("Plain words:"), "the Manager reads what was written");
+		assert.deepEqual(promised<Array<BeadFixture & { id: string }>>(run.bead()), [{ id: "fac-1", ...footerBead }]);
+	} finally {
+		rmSync(run.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a rewriter that gives nothing leaves the gate asking with the original words, marked", () => {
+	const run = runPlainGate("on", "plain-empty");
+
+	try {
+		assert.equal(run.status, 0, run.stderr);
+		assert.equal(run.gateMessage(), `${footerSentences} (Not reworded)`);
+		assert.equal(run.sentNotice(), true);
+	} finally {
+		rmSync(run.dir, { recursive: true, force: true });
+	}
+});
+
+void test("on record the gate asks byte for byte as on off", () => {
+	const record = runPlainGate("record");
+	const off = runPlainGate("off");
+
+	try {
+		assert.equal(record.gateMessage(), off.gateMessage());
+		assert.equal(record.gateMessage(), footerSentences);
+	} finally {
+		rmSync(record.dir, { recursive: true, force: true });
+		rmSync(off.dir, { recursive: true, force: true });
 	}
 });
 

@@ -112,7 +112,7 @@ VERBS = {
     "roadmap": ("projects", "roadmap", "[--json]", "the projects in the person's order"),
     "floor": ("projects", "floor", "[<priority>|none]", "show or set the lowest priority the Factory wakes"),
     "settings": ("settings_command", "settings", "[--json] [<key> [<value>|--default] [--here]]", "show or change this Mac's settings"),
-    "plain": ("plain", "plain", "[--of <bead id> | --plan <epic id> | --mode | --reply [--pane <agent name>] [--kept] | --worker <file>]", "what plain words were kept for a question or a plan, a closing reply reworded, and the plain-words setting"),
+    "plain": ("plain", "plain", "[--of <bead id> | --plan <epic id> | --mode | --gate <bead id> <question> | --reply [--pane <agent name>] [--kept] | --worker <file>]", "what plain words were kept for a question or a plan, a closing reply reworded, and the plain-words setting"),
     "words": ("plain", "words", "[--json] [--know <word> | --explain <word>]", "the insider words that came up most, and mark one known or to be explained"),
     "land": ("landing", "land", "<epic id> [--onto <branch>] | --promote [--release <version>]", "land an Epic, or move develop onto main"),
     "live": ("live", "live", "[--json] [<bead or epic id>]", "how far landed work has travelled on this Mac and the other Mac"),

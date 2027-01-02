@@ -505,7 +505,7 @@ elif verb == "comments add":
     if os.environ.get("BD_FAIL_COMMENTS") == words[0]:
         sys.stderr.write(f"bd: could not add a comment to {words[0]}\n")
         sys.exit(1)
-    bead.setdefault("comments", []).append({"text": words[1], "created_at": "2026-12-25T00:00:00Z"})
+    bead.setdefault("comments", []).append({"text": words[1], "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
     save()
     print(f"Comment added to {bead['id']}")
 elif verb == "comments":

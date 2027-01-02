@@ -19,6 +19,12 @@ exactly as a demo video is. `--extract` writes the pictures of a finished
 slideshow back out as files (`slide-<slide number>.<ext>`, the first slide
 holding no picture), so an agent can look at each one. Installed beside
 trim-idle, the other tool the record-demo skill uses.
+
+The lines and captions are put into the person's plain words through factory_core/plain.py,
+which alone knows the setting PLAIN_WORDS and keeps both texts. On `on` the file shows his
+version, with the originals behind a button "Original" drawn by the page's own
+originalToggle, or the originals marked "Not reworded"; on record and off the file holds
+what the spec wrote. The spec's optional `bead` names the Bead shown, for its background.
 """
 import base64
 import html
@@ -30,6 +36,12 @@ import sys
 
 MARKS = ("before", "after")
 PICTURES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
+# The Factory's programs and page, two folders up from where this skill really stands.
+BIN = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "bin")
+sys.path.insert(0, BIN)
+from factory_core import plain
+from factory_core.projects import main_checkout
+
 DATA_PICTURE = re.compile(r'src="data:([^;]+);base64,([^"]+)"')
 
 
@@ -80,13 +92,49 @@ def slide_parts(slide, place, folder):
     return "data:%s;base64,%s" % (mime, base64.b64encode(data).decode("ascii")), None, caption, mark
 
 
+def his_words(spec, lines, slides):
+    """The lines and captions as shown, with what stands behind or beside each.
+
+    Answers (lines, slides, extras): the extras are the markup that follows the three lines
+    and then each caption, all empty unless the setting is on.
+    """
+    parts = dict(lines)
+    parts.update({f"caption{number}": slide[2] for number, slide in enumerate(slides, 1)})
+    rewritten = plain.reword_parts(parts, "demo", main_checkout(os.getcwd()), spec.get("bead"))
+    if rewritten is None:
+        return lines, slides, [""] * (len(slides) + 1)
+    shown, reworded = rewritten
+    if reworded:
+        extras = [original_html([f"{name.capitalize()} {lines[name]}" for name in lines])]
+        extras += [original_html([slide[2]]) for slide in slides]
+    else:
+        extras = ['<p class="not-reworded">Not reworded</p>'] * (len(slides) + 1)
+    return (
+        {name: shown[name] for name in lines},
+        [(picture, text, shown[f"caption{number}"], mark) for number, (picture, text, _, mark) in enumerate(slides, 1)],
+        extras,
+    )
+
+
+def original_html(originals):
+    """The originals of one slide, hidden until the script puts them behind their button."""
+    return '<div data-original hidden>%s</div>' % "".join(f"<p>{html.escape(text)}</p>" for text in originals)
+
+
+def page_functions(*names):
+    """The named functions of the Factory's page script, as written there."""
+    with open(os.path.join(BIN, "factory_core", "page", "shared.js"), encoding="utf-8") as script:
+        shared = script.read()
+    return "".join(re.search(rf"^function {name}\(.*?^}}\n", shared, re.M | re.S).group(0) for name in names)
+
+
 def caption_html(caption, mark):
     """A caption in its strip below the picture, its before or after word ahead of it."""
     word = f'<strong class="mark">{mark.capitalize()}</strong> ' if mark else ""
     return f'<p class="caption {mark or ""}">{word}{html.escape(caption)}</p>'
 
 
-def slideshow_html(lines, slides):
+def slideshow_html(lines, slides, extras):
     """The whole file: the three lines first, then each slide, then the controls and the turning."""
     sections = [
         '<section class="slide current"><div class="lines">'
@@ -94,15 +142,25 @@ def slideshow_html(lines, slides):
             f'<p><strong>{name.capitalize()}</strong> {html.escape(lines[name])}</p>'
             for name in ("where", "now", "judge")
         )
+        + extras[0]
         + "</div></section>"
     ]
-    for picture, text, caption, mark in slides:
+    for (picture, text, caption, mark), extra in zip(slides, extras[1:]):
         if picture is not None:
             body = f'<figure class="picture"><img src="{picture}" alt="{html.escape(caption, quote=True)}"></figure>'
         else:
             body = f'<div class="picture text-only"><p>{html.escape(text)}</p></div>'
-        sections.append(f'<section class="slide">{body}{caption_html(caption, mark)}</section>')
-    return TEMPLATE.replace("<!--slides-->", "\n".join(sections))
+        strip = caption_html(caption, mark)
+        if extra:
+            strip = f'<div class="strip {mark or ""}">{strip}{extra}</div>'
+        sections.append(f'<section class="slide">{body}{strip}</section>')
+    page = TEMPLATE.replace("<!--slides-->", "\n".join(sections))
+    if any(extras):
+        page = page.replace("</style>", PLAIN_STYLE + "</style>")
+        if any("data-original" in extra for extra in extras):
+            script = page_functions("makeElement", "makeButton", "originalToggle") + PLAIN_SCRIPT
+            page = page.replace("</body>", f"<script>\n{script}</script>\n</body>")
+    return page
 
 
 def build(spec_path, output_path):
@@ -121,9 +179,10 @@ def build(spec_path, output_path):
         fail("the spec needs a non-empty slides list")
     folder = os.path.dirname(os.path.abspath(spec_path))
     slides = [slide_parts(slide, f"slide {number}", folder) for number, slide in enumerate(raw_slides, 1)]
+    lines, slides, extras = his_words(spec, lines, slides)
     try:
         with open(output_path, "w", encoding="utf-8") as output:
-            output.write(slideshow_html(lines, slides))
+            output.write(slideshow_html(lines, slides, extras))
     except OSError as error:
         fail(f"cannot write {output_path}: {error.strerror or error}")
 
@@ -168,6 +227,39 @@ def main(argv):
     else:
         fail("usage: slideshow <spec.json> <output.html> | slideshow --extract <slideshow.html> <folder>")
 
+
+# Added only to a slideshow in his words: the strip under a picture holds the caption and what
+# belongs to it in the caption's colour, tall enough for the button, and grows while the original is open.
+PLAIN_STYLE = """.picture { flex-basis: 76%; }
+.strip { flex: 1; min-height: 0; overflow-y: auto; background: #fff; border-top: 1px solid #ddd; }
+.strip.before { background: #ffe2a8; }
+.strip.after { background: #c4ecd0; }
+.strip { display: flex; flex-direction: column; }
+/* A long caption scrolls by itself, so the button or the mark under it stays in view. */
+.strip .caption { flex: 0 1 auto; min-height: 3em; border-top: 0; background: none; }
+.strip > :not(.caption) { flex: none; }
+.slide:has(.original-text:not([hidden])) .picture { flex-basis: 55%; }
+.original-toggle { padding: 0 16px 10px; }
+.lines .original-toggle { padding: 0; }
+.original-toggle button { min-height: 44px; padding: 10px 12px; font: 600 1rem system-ui, -apple-system, sans-serif; background: #fff; color: #191919; border: 1px solid #8a8a8a; border-radius: 8px; box-shadow: 0 2px 4px rgba(0, 0, 0, .25); cursor: pointer; }
+.original-text { font-size: 1rem; }
+.original-text p { margin: 8px 0 0; }
+.not-reworded { margin: 0; padding: 0 16px 10px; color: #555; font-size: 1rem; }
+.lines .not-reworded { padding: 0; }
+.slide:has(.lines) { overflow-y: auto; }
+"""
+
+# A tap on the button or the words it opens stays there: it turns no slide.
+PLAIN_SCRIPT = """document.querySelectorAll('[data-original]').forEach(function (source) {
+  var content = document.createElement('div');
+  content.append.apply(content, Array.prototype.slice.call(source.children));
+  var toggle = originalToggle(content);
+  ['click', 'pointerdown', 'pointerup'].forEach(function (type) {
+    toggle.addEventListener(type, function (event) { event.stopPropagation(); });
+  });
+  source.replaceWith(toggle);
+});
+"""
 
 TEMPLATE = """<!doctype html>
 <html lang="en">

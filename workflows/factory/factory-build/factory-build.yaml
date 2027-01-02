@@ -213,10 +213,10 @@ nodes:
     when: "$wants-demo.output == 'yes'"
     bash: 'FULL_CHECK_NODE=land-hold "$HOME/.local/share/factory/bin/land" --hold'
 
-  # What the Human is asked. The Notice and the gate's message both take it from here, so every
-  # screen carries the same sentences (fac-as77.170.1). A question that cannot be read opens
-  # no gate: this step leaves the note bin/finish reads and fails, and ask-human then takes
-  # nothing to the Human (fac-as77.170.2).
+  # What the Human is asked. The Notice takes it from here as written, and the gate's message in
+  # his plain words from the step after, so the two say the same (fac-as77.170.1). A question
+  # that cannot be read opens no gate: this step leaves the note bin/finish reads and fails, and
+  # ask-human then takes nothing to the Human (fac-as77.170.2).
   - id: gate-question
     depends_on: [land-hold]
     bash: |
@@ -226,6 +226,14 @@ nodes:
       fi
       rm -f "$ARTIFACTS_DIR/gate-question-failed"
       printf '%s\n' "$question"
+
+  # His version of the question, which the gate waits with; the Manager's Notice keeps the
+  # original. A rewrite that cannot even start asks the question as written.
+  - id: his-question
+    depends_on: [gate-question]
+    bash: |
+      question=$gate-question.output
+      "$HOME/.local/share/factory/bin/factory" plain --gate "$("$HOME/.local/share/factory/bin/bead" --id "$ARGUMENTS")" "$question" || printf '%s\n' "$question"
 
   - id: demo
     depends_on: [land-hold]
@@ -275,9 +283,9 @@ nodes:
 
   # The menu bar and the status page show this message as it stands, so it holds no branch or Run id.
   - id: taste
-    depends_on: [ask-human, gate-question]
+    depends_on: [ask-human, his-question]
     wait:
-      attention: "$gate-question.output"
+      attention: "$his-question.output"
       form: approval
 
   # Assigned without quotes, because Archon already quotes the Human's words into a shell

@@ -66,10 +66,11 @@ Create one fresh temporary folder under `/tmp` for this demo and keep its exact 
 
    Also fail the script when error text appears on the page (`await page.getByText(/error/i).count()`), since a page can show an error with a normal status. When the script fails because of the app, not the script, the change is broken: say what failed and save no slideshow. When the change has no screen of its own, such as a new command, show it working in the page or output it affects, taken the same way.
 3. **Take the before pictures** from the throwaway clone, with a fresh copy of the same data, exactly as in steps 1 and 2.
-4. **Build the slideshow** with `slideshow`, a program in the folder of this file, written `<this folder>` below. Write one JSON spec in your temporary folder; image paths are read from the folder that holds it. Its `where`, `now` and `judge` are the sentences `<this folder>/../../bin/demo-lines <bead id>` prints, run in this worktree: one line with the three in that order, split and otherwise unchanged. For an older Bead it prints the title and one question: the title is `where`, the question is `judge`, and `now` is the difference the Bead describes. Then come the slides in order, each with its caption and, where it is one, its mark as before or after:
+4. **Build the slideshow** with `slideshow`, a program in the folder of this file, written `<this folder>` below. Write one JSON spec in your temporary folder; image paths are read from the folder that holds it. Its `bead` is the Bead's id, and you run `slideshow` in this worktree. Its `where`, `now` and `judge` are the sentences `<this folder>/../../bin/demo-lines <bead id>` prints, run in this worktree: one line with the three in that order, split and otherwise unchanged. For an older Bead it prints the title and one question: the title is `where`, the question is `judge`, and `now` is the difference the Bead describes. Then come the slides in order, each with its caption and, where it is one, its mark as before or after:
 
    ```json
    {
+     "bead": "<bead id>",
      "where": "The bottom line of pi, on your Mac.",
      "now": "It names the sign-in your next message will use.",
      "judge": "Is that the right amount of text in that corner?",

@@ -14,6 +14,7 @@ recheck: "CHECKS PASSED"
 wants-demo: "yes"
 land-hold: "https://github.com/example/calc/pull/7"
 gate-question: "The calculator, on your Mac. It now shows the total. Does the total look clear in that corner?"
+his-question: "The calculator, on your Mac. It now shows the total. Does the total look clear in that corner?"
 demo: "Saved the slideshow."
 ask-human: ""
 taste: {decision: reject, text: "the header should stay"}

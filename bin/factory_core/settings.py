@@ -298,8 +298,8 @@ SETTINGS = [
         choices=["on", "record", "off"],
     ),
     _entry(
-        "PLAIN_WORDS", "Whether questions, plans and closing replies are reworded in plain words",
-        "Whether a second model rewords each question put to you, each plan you are asked to approve and each closing reply an agent writes to you in plain words, through the plain-voice-reword program: on rewords it and keeps the result to show, record rewords it in the background and keeps the result while every screen shows it as written, and off sends nothing. It is off until you turn it on. While it is on or on record, the question, plan or closing reply, a little of its background and any words of yours it quotes go to the model this Mac names for plain words in that package's own setting — each Mac names its own — and what is kept stands on this Mac for 60 days.",
+        "PLAIN_WORDS", "Whether questions, plans, demos and closing replies are reworded in plain words",
+        "Whether a second model rewords each question put to you, each plan you are asked to approve, the words of each demo and each closing reply an agent writes to you in plain words, through the plain-voice-reword program: on rewords it and keeps the result to show, record rewords it in the background and keeps the result while every screen shows it as written, and off sends nothing. It is off until you turn it on. While it is on or on record, the question, plan, demo's words or closing reply, a little of its background and any words of yours it quotes go to the model this Mac names for plain words in that package's own setting — each Mac names its own — and what is kept stands on this Mac for 60 days.",
         "choice", "off", "Runs and checks", "at once",
         choices=["on", "record", "off"],
     ),

@@ -93,6 +93,18 @@ reads it back with `shown_for_text`, which answers nothing off `on` so no reader
 rule of its own for record. The news feed itself keeps the original text, as it always
 did; his version stands only in the kept file and in what a reader on `on` is shown.
 
+A demo goes through it too. skills/record-demo/slideshow hands its three lines and captions
+as one call's parts (`reword_parts`, kept as one message), and `factory plain --gate <bead id>
+<question>` prints what a demo's Run waits with: his version on `on`, the question with
+" (Not reworded)" behind it where none could be made, and the question as written otherwise.
+Archon holds only that printed text, so a lookup also finds a Bead's kept version by his
+version of it, or by the marked original, and answers with what was written, under every
+setting. `--gate` also notes, whatever the setting, which question the Bead's latest gate
+opened with, in `plain/<bead>.gate`; nothing is sent for that. That gate is what he was
+shown, whenever and by whom its version was made, so `--of` prints its version and no
+earlier demo's, unless a later question was asked; the note and the version stay while no
+answer to a gate stands after the gate opened.
+
 A closing reply goes through this same caller. `factory plain --reply [--pane <agent name>]`
 takes the whole reply on standard input — the sister package's drawing in a pane hands it
 over (pi-plain-voice-uqs.1 draws it; this module only answers) — or, with no pane name, one
@@ -167,10 +179,12 @@ reason on standard error, and this command passes that reason on and ends with a
 an answer that never arrived (the package missing, silent past its limit, or printing
 nothing readable) is the same error, never an empty list.
 
-    factory plain --of <bead id>   what was kept for that Bead's latest question
+    factory plain --of <bead id>   what was kept for the question he was last shown on that Bead
     factory plain --plan <epic id> the reworded plan kept for the Epic's plan as it reads now;
                                    ends with an error where none is
     factory plain --mode           {"setting": ...} and nothing else, for the sister package
+    factory plain --gate <bead id> <question>
+                                   the words a demo's Run waits with, as above
     factory plain --reply [--pane <agent name>] [--kept]
                                    a closing reply on standard input, reworded as above
     factory plain --worker <file>  the background half of record: removes its request file
@@ -202,6 +216,7 @@ from datetime import datetime, timedelta, timezone
 from factory_core import settings as settings_module
 from factory_core.epics import BeadRecordUnreadable, ancestor_records, epics_carried_readable
 from factory_core.place import BIN, FACTORY_ROOT, LASTING_FOLDER, adopt_person_path, verb_usage
+from factory_core.projects import main_checkout
 from factory_core.reads import _PROCESS_STARTED_AT, AskReadLimits, GROUP_TERM_GRACE_SECONDS, _deadline_seconds_from_env, bd_json, end_process_group, run_bounded
 
 COMMAND = "plain-voice-reword"
@@ -220,6 +235,9 @@ BACKGROUND_PER_EPIC = 3500
 # process's own start-count in reads.py and for printing the answer: reads.py keeps the
 # same margin between its quiet deadline and the kill that ends its command.
 _REPLY_START_MARGIN_SECONDS = 0.35
+
+# Behind a demo's question as written, which Archon shows as one bare text with no mark of its own.
+_NOT_REWORDED_SUFFIX = " (Not reworded)"
 
 KEPT_FOR = timedelta(days=60)
 
@@ -454,7 +472,8 @@ def _round_from_parts(round_parts, parts):
 def _readable(question, round_parts, parts):
     """A message's readable text from parts shaped as it was sent: the question, or its round made whole."""
     if not round_parts:
-        return parts.get("question", question)
+        # A demo's many lines are one message, read one after another.
+        return parts["question"] if "question" in parts else "\n\n".join(parts.values())
     return _round_text(_round_from_parts(round_parts, parts))
 
 
@@ -478,8 +497,26 @@ def _kept_path(bead, text):
 def kept_for(bead, text):
     """What is kept for one Bead's readable text, or None where nothing is: the one lookup,
     by the Bead with the original text, so a version kept for another Bead is never handed
-    out for this one."""
-    return _load_kept(_kept_path(bead, text))
+    out for this one.
+
+    A Bead's version is also found by his version of it, or by the original with the mark
+    behind it, which is what a screen holds where a demo's Run waits with either."""
+    record = _load_kept(_kept_path(bead, text))
+    if record is not None or not bead:
+        return record
+    if text.endswith(_NOT_REWORDED_SUFFIX):
+        return _load_kept(_kept_path(bead, text[: -len(_NOT_REWORDED_SUFFIX)]))
+    wanted = _normalized(text)
+    for path in glob.glob(os.path.join(glob.escape(FOLDER), f"{glob.escape(bead)}-*.json")):
+        record = _load_kept(path)
+        if (
+            record is not None
+            and record.get("bead") == bead
+            and record.get("ending") == "reworded"
+            and _normalized(str(record.get("plain_question", ""))) == wanted
+        ):
+            return record
+    return None
 
 
 def _rewriting_path(bead, text):
@@ -623,8 +660,14 @@ def shown_for(bead, question, round_parts=None, repo=None, kind=None, waiting=Fa
     question still waits), so a question put before the setting was turned on gets its
     version with no restart anywhere.
     """
-    if mode() != "on" or not question:
+    if not question:
         return {}
+    if mode() != "on":
+        # Archon may still hold his version of a demo's question, or the marked original:
+        # give back what was written.
+        record = kept_for(bead, question)
+        written = record.get("question") if record else None
+        return {"question": written} if written and _key(written) != _key(question) else {}
     shown = {"original": question}
     if round_parts:
         shown["original_round"] = round_parts
@@ -638,6 +681,10 @@ def shown_for(bead, question, round_parts=None, repo=None, kind=None, waiting=Fa
             return shown
         shown["not_reworded"] = True
         return shown
+    written = record.get("question")
+    if written and _key(written) != _key(question):
+        # Found by his version or the marked original: show what was written.
+        shown["original"] = shown["question"] = written
     if record.get("ending") == "reworded" and isinstance(record.get("plain_question"), str) and record.get("plain_question") and (not round_parts or isinstance(record.get("plain_round"), dict)):
         shown["question"] = record["plain_question"]
         if round_parts:
@@ -996,13 +1043,39 @@ def _answered_parts(answer, parts):
 
 
 def _latest_question(repo, bead, deadline):
-    """A Bead's latest question as written, a gate's included, and whether bd could be
+    """The fields of a Bead's latest question, a gate's included, and whether bd could be
     read for it within the deadline: asks.py's one reader for the latest question of
     any kind. (Imported where it is used, because asks.py imports this module.)"""
     from factory_core.asks import latest_ask_occurrence
 
     fields, readable, _place, _count = latest_ask_occurrence(repo, bead, hard_deadline=deadline, include_gates=True)
-    return (fields["question"] if fields else None), readable
+    return fields, readable
+
+
+def _moment(text):
+    """A written moment as one to compare, one with no zone being this Mac's own time."""
+    try:
+        return datetime.fromisoformat(str(text).replace("Z", "+00:00")).astimezone()
+    except ValueError:
+        return None
+
+
+def _gate_note(bead):
+    """Where the question a Bead's latest demo gate opened with is noted (see `gate_question`)."""
+    return os.path.join(FOLDER, f"{bead}.gate")
+
+
+def _shown_question(bead, asked):
+    """The question he was last shown on a Bead: its latest demo gate's, unless a question
+    other than a gate's was asked since, and otherwise the latest Ask's."""
+    gate = _load_kept(_gate_note(bead))
+    if gate:
+        since = _moment(asked.get("asked")) if asked and asked.get("kind") != "gate" else None
+        put = _moment(gate.get("at"))
+        # An Ask records its minute alone, so a gate put within that minute counts as later.
+        if since is None or (put is not None and put >= since):
+            return gate.get("question")
+    return asked.get("question") if asked else None
 
 
 def _still_waiting(record, deadline):
@@ -1024,9 +1097,21 @@ def _still_waiting(record, deadline):
     if kind == "gate":
         from factory_core.asks import bead_comments, comment_text, parse_gate_ask, read_answer
 
+        def answers_a_gate(comment):
+            answer = read_answer(comment_text(comment))
+            return bool(answer and answer.words.startswith(("approved gate Run ", "rejected gate Run ")))
+
         comments = bead_comments(repo, bead, hard_deadline=deadline)
         if comments is None:
             return True
+        opened = _load_kept(_gate_note(bead))
+        if opened and _normalized(str(opened.get("question", ""))) == _normalized(question):
+            # The Run writes no comment of its question, so the answer is dated against its opening.
+            put = _moment(opened.get("at"))
+            return not any(
+                answers_a_gate(comment) and (answered := _moment(comment.get("created_at"))) and put and answered >= put.replace(microsecond=0)
+                for comment in comments
+            )
         place = None
         for index, comment in enumerate(comments):
             fields = parse_gate_ask(comment_text(comment))
@@ -1034,11 +1119,7 @@ def _still_waiting(record, deadline):
                 place = index
         if place is None:
             return False
-        for later in comments[place + 1 :]:
-            answer = read_answer(comment_text(later))
-            if answer and answer.words.startswith(("approved gate Run ", "rejected gate Run ")):
-                return False
-        return True
+        return not any(answers_a_gate(later) for later in comments[place + 1 :])
     labels = bd_json("-C", repo, "label", "list", bead, "--json", hard_deadline=deadline)
     if not isinstance(labels, list):
         return True
@@ -1068,7 +1149,7 @@ def _prune(deadline):
             except OSError:
                 pass
             continue
-        if not name.endswith(".json"):
+        if not name.endswith((".json", ".gate")):
             continue
         path = os.path.join(FOLDER, name)
         try:
@@ -1489,6 +1570,55 @@ def reword_text(text, kind, repo=None, bead=None, background_beads=None):
     current = mode()
     if current == "off":
         return text
+    record = _reword_now_or_later(text, kind, current, repo, bead, background_beads=background_beads)
+    plain_text = record.get("plain_question") if record else None
+    if record and record.get("ending") == "reworded" and isinstance(plain_text, str) and plain_text:
+        return plain_text
+    return text
+
+
+def reword_parts(parts, kind, repo=None, bead=None):
+    """Hands the named parts of one message to the rewriter in one call, under the setting now.
+
+    On `on` answers his parts and whether they were reworded; where they were not, the parts
+    are the originals. Off and record answer None, so the caller shows what it wrote.
+    """
+    current = mode()
+    if current == "off" or not parts:
+        return None
+    record = _reword_now_or_later("\n\n".join(parts.values()), kind, current, repo, bead, parts=parts)
+    if current == "record":
+        return None
+    if record and record.get("ending") == "reworded":
+        return record["plain"], True
+    return dict(parts), False
+
+
+def gate_question(bead, question, repo=None):
+    """The words a demo's Run waits with: his version on `on`, marked where none was made."""
+    if bead:
+        note = {"bead": bead, "repo": repo, "kind": "gate", "question": question, "at": datetime.now(timezone.utc).isoformat(timespec="microseconds")}
+        try:
+            # A version an earlier gate left under the same words is not this gate's.
+            if os.path.exists(_kept_path(bead, question)):
+                os.unlink(_kept_path(bead, question))
+            _write(_gate_note(bead), note)
+        except OSError as error:
+            sys.stderr.write(f"factory: warning: the gate opened on {bead} could not be noted ({error.strerror or error})\n")
+    current = mode()
+    if current == "off":
+        return question
+    record = _reword_now_or_later(question, "gate", current, repo, bead)
+    if current == "record":
+        return question
+    if record and record.get("ending") == "reworded" and record.get("plain_question"):
+        return record["plain_question"]
+    return question + _NOT_REWORDED_SUFFIX
+
+
+def _reword_now_or_later(text, kind, current, repo, bead, parts=None, background_beads=None):
+    """One message's rewrite: run here on `on` and answered with its kept record, or started
+    detached on record, which answers None, as a rewrite that could not be made does."""
     payload = {
         "bead": bead,
         "kind": kind,
@@ -1498,20 +1628,18 @@ def reword_text(text, kind, repo=None, bead=None, background_beads=None):
         "mode": current,
         "asked_at": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
     }
+    if parts:
+        payload["parts"] = parts
     if background_beads:
         payload["background_beads"] = list(background_beads)
     try:
         if current == "record":
             _spawn_worker(payload, os.path.join(FOLDER, f"{_key(text)}-{os.getpid()}.request.json"))
-            return text
-        record = rewrite_and_keep(payload)
+            return None
+        return rewrite_and_keep(payload)
     except Exception as error:
         sys.stderr.write(f"factory: warning: this text could not be handed to the plain-words rewriter ({getattr(error, 'strerror', None) or error}): {text}\n")
-        return text
-    plain_text = record.get("plain_question")
-    if record.get("ending") == "reworded" and isinstance(plain_text, str) and plain_text:
-        return plain_text
-    return text
+        return None
 
 
 def shown_for_text(text, bead=None):
@@ -2146,7 +2274,10 @@ def _reply_command(argv):
 
 
 def plain(argv):
-    """`factory plain --of <bead id>`, `--plan <epic id>`, `--mode`, `--reply`, or `--worker <file>` (see the top of this module)."""
+    """`factory plain --of <bead id>`, `--plan <epic id>`, `--mode`, `--gate`, `--reply`, or `--worker <file>` (see the top of this module)."""
+    if len(argv) == 3 and argv[0] == "--gate":
+        print(gate_question(argv[1], argv[2], main_checkout(os.getcwd())))
+        return
     if "--reply" in argv:
         _reply_command(argv)
         return
@@ -2155,9 +2286,10 @@ def plain(argv):
         return
     if len(argv) == 2 and argv[0] == "--of":
         bead = argv[1]
-        question, readable = _latest_question(os.getcwd(), bead, time.monotonic() + _limit_seconds("on"))
+        asked, readable = _latest_question(os.getcwd(), bead, time.monotonic() + _limit_seconds("on"))
         if not readable:
             sys.exit(f"factory: could not read the question on {bead}, so nothing was printed")
+        question = _shown_question(bead, asked)
         if not question:
             sys.exit(f"factory: {bead} has no question, so nothing was kept for it")
         record = kept_for(bead, question)
@@ -2207,7 +2339,7 @@ def plain(argv):
             except OSError:
                 pass
         return
-    sys.exit(f"factory: plain takes --of <bead id>, --plan <epic id>, --mode, --reply or --worker <file>\n{verb_usage('plain')}")
+    sys.exit(f"factory: plain takes --of <bead id>, --plan <epic id>, --mode, --gate, --reply or --worker <file>\n{verb_usage('plain')}")
 
 
 def _glossary_terms():
