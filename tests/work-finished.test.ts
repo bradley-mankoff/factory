@@ -46,7 +46,7 @@ const makeWorkspace = (): Workspace => {
 };
 
 /** One program of a Run, run in the workspace with the stand-ins first on the PATH. */
-const inRun = (workspace: Workspace, command: string, args: string[], env: Record<string, string>): RunResult => {
+const inRun = (workspace: Workspace, command: string, args: Array<string>, env: Record<string, string>): RunResult => {
 	const result = spawnSync(command, args, {
 		cwd: workspace.dir,
 		encoding: "utf8",
