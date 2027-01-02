@@ -17,7 +17,11 @@ $STAND_INS/archon-hang.finished when it runs to its end.
 `complete --force <branch>` removes the worktree of a Run it holds in this repo, as Archon's
 does; for a branch it holds no environment for it prints `Not found: <branch> (no active
 isolation environment)` and `Complete: 0 completed, 0 failed, 1 not found`, and exits 0,
-as Archon's does. $STAND_INS/archon-slow holds the seconds a start takes, or an answer about a queue takes to arrive once it is read.
+as Archon's does. $STAND_INS/archon-slow holds the seconds a start takes, or an answer
+about a queue takes to arrive once it is read. While $STAND_INS/archon-slow-marker stands,
+an answer about a queue that is left to wait out its seconds leaves
+$STAND_INS/archon-slow-finished behind as it answers, so a test can tell a queue answer
+waited out from one cut off, however loaded the Mac is.
 $STAND_INS/archon-runs-slow holds the seconds the first `workflow runs` answer takes, which spends it.
 While $STAND_INS/starts-after-a-question stands, the first answer about Runs is followed by the start of
 every pending one. While $STAND_INS/resumes-after-a-question stands, the answer about paused Runs
@@ -127,6 +131,9 @@ runs = json.loads(text_of("runs.json") or "[]")
 if args[:2] == ["workflow", "attention"]:
     # After the read, so that two commands started together both see the gate waiting.
     time.sleep(float(text_of("archon-slow") or 0))
+    if text_of("archon-slow-marker") is not None:
+        with open(os.path.join(folder, "archon-slow-finished"), "w", encoding="utf8") as handle:
+            handle.write("")
 if args[:2] == ["workflow", "runs"]:
     listed = [run for run in runs if "--status" not in args or run["status"] == args[args.index("--status") + 1]]
     print(json.dumps({"runs": [shown(run) for run in listed[: int(args[args.index("--limit") + 1])]]}))

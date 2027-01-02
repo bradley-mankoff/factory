@@ -302,8 +302,11 @@ import json, os, subprocess, sys, time
 label = os.environ["FACTORY_PM_AGENT"]
 session = os.path.join(os.environ["STAND_INS"], label + ".jsonl")
 open(session, "a").write("{}\\n")
-with open(os.path.join(os.environ["STAND_INS"], f"pi-{label}.json"), "w") as handle:
+capture = os.path.join(os.environ["STAND_INS"], f"pi-{label}.json")
+# Renamed into place, so a test that waits for the file never reads half of it.
+with open(capture + ".part", "w") as handle:
     json.dump({"args": sys.argv[1:], "env": dict(os.environ), "folder": os.getcwd()}, handle)
+os.replace(capture + ".part", capture)
 subprocess.run([${JSON.stringify(join(root, "bin", "record"))}, "manager-state", str(os.getpid()), "idle", "a-session", session])
 flip = os.path.join(os.environ["STAND_INS"], f"pi-flip-{label}")
 if os.path.exists(flip):
