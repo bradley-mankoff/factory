@@ -2,7 +2,8 @@
  * bin/work-finished is the node a build Workflow runs after its work node: it reads the
  * failed checks the Flows extension left in the Run's artifacts, comments them on the Bead
  * and exits 1, so the reviews do not run (GLOSSARY.md, `Flow`; fac-qpv.3.3). These tests
- * run it on its own against a temporary artifacts folder, with a stand-in for the Beads
+ * run it against a temporary artifacts folder, alone or after the Workflow's own opening
+ * step of a round, with a stand-in for the Beads
  * CLI at the edge, where `bd comments add` goes.
  *
  * When a Run adopts an earlier one and its work node changed no file, the node must still
@@ -16,13 +17,15 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { scratchDir } from "./fixtures/scratch.ts";
+import { nodeBlock, nodeBody, nodeField } from "./fixtures/workflow.ts";
 
 const workFinished = join(import.meta.dirname, "..", "bin", "work-finished");
 const gitConfigGuard = join(import.meta.dirname, "..", "bin", "git-config-guard");
+const buildWorkflow = join(import.meta.dirname, "..", "workflows", "factory", "factory-build", "factory-build.yaml");
 
 type Workspace = { dir: string; artifacts: string; log: string };
 
@@ -42,8 +45,9 @@ const makeWorkspace = (): Workspace => {
 	return { dir, artifacts, log };
 };
 
-const run = (workspace: Workspace, bead: string, env: Record<string, string> = {}): RunResult => {
-	const result = spawnSync(workFinished, [bead], {
+/** One program of a Run, run in the workspace with the stand-ins first on the PATH. */
+const inRun = (workspace: Workspace, command: string, args: Array<string>, env: Record<string, string>): RunResult => {
+	const result = spawnSync(command, args, {
 		cwd: workspace.dir,
 		encoding: "utf8",
 		env: {
@@ -61,6 +65,8 @@ const run = (workspace: Workspace, bead: string, env: Record<string, string> = {
 
 	return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 };
+
+const run = (workspace: Workspace, bead: string, env: Record<string, string> = {}): RunResult => inRun(workspace, workFinished, [bead], env);
 
 /**
  * A stand-in `archon` at the edge, answering `workflow get <run id>` with the records the
@@ -567,4 +573,83 @@ void test("no failed checks in the artifacts folder lets the node pass without t
 	} finally {
 		rmSync(workspace.dir, { recursive: true, force: true });
 	}
+});
+
+/**
+ * factory-build's own shell for one node, run as a Run runs it: the scripts where an install
+ * puts them under HOME, the Run's message in $ARGUMENTS, and the stand-in `bd`.
+ */
+const buildStep = (workspace: Workspace, script: string): RunResult => {
+	const installed = join(workspace.dir, ".local", "share", "factory");
+
+	if (!existsSync(installed)) {
+		mkdirSync(installed, { recursive: true });
+		symlinkSync(join(import.meta.dirname, "..", "bin"), join(installed, "bin"));
+	}
+
+	return inRun(workspace, "bash", ["-c", script], { HOME: workspace.dir, ARGUMENTS: "em-factory · fac-as77.235.1" });
+};
+
+const openRound = (workspace: Workspace): RunResult => buildStep(workspace, nodeBody(buildWorkflow, "round-open", "bash"));
+const finishWork = (workspace: Workspace): RunResult => buildStep(workspace, nodeField(buildWorkflow, "work-finished", "bash").scalar.replace(/^'(.*)'$/, "$1"));
+
+void test("a resumed build whose new pass is good is not stopped by the earlier pass's failed check (fac-as77.235.1)", () => {
+	const workspace = makeWorkspace();
+
+	try {
+		writeFileSync(join(workspace.artifacts, "flows-failed.txt"), "work: check-passes: the check failed in the first pass.\n");
+
+		const opened = openRound(workspace);
+		assert.equal(opened.status, 0, opened.stderr);
+		const result = finishWork(workspace);
+		assert.equal(result.status, 0, result.stdout + result.stderr);
+		assert.deepEqual(beadCall(workspace), []);
+	} finally {
+		rmSync(workspace.dir, { recursive: true, force: true });
+	}
+});
+
+void test("a resumed build whose new pass fails is stopped with only the new failure on the Bead (fac-as77.235.1)", () => {
+	const workspace = makeWorkspace();
+
+	try {
+		const record = join(workspace.artifacts, "flows-failed.txt");
+		writeFileSync(record, "work: check-passes: the check failed in the first pass.\n");
+
+		assert.equal(openRound(workspace).status, 0);
+		const failure = "work: closing-account: the final message has no closing account.";
+		appendFileSync(record, `${failure}\n`);
+
+		const result = finishWork(workspace);
+		assert.equal(result.status, 1, result.stdout + result.stderr);
+		assert.deepEqual(beadCall(workspace), [
+			"comments",
+			"add",
+			"fac-as77.235.1",
+			`Work finished with failed checks in Run run-123; the reviews did not run, and the commits stay on its branch:\n${failure}`,
+		]);
+	} finally {
+		rmSync(workspace.dir, { recursive: true, force: true });
+	}
+});
+
+void test("opening a round keeps the tree the first pass started on (fac-as77.235.1)", () => {
+	const workspace = makeWorkspace();
+
+	try {
+		const startTree = join(workspace.artifacts, "flows-start-tree");
+		writeFileSync(startTree, "4b825dc642cb6eb9a060e54bf8d69288fbee4904\n");
+
+		assert.equal(openRound(workspace).status, 0);
+		assert.equal(readFileSync(startTree, "utf8"), "4b825dc642cb6eb9a060e54bf8d69288fbee4904\n");
+	} finally {
+		rmSync(workspace.dir, { recursive: true, force: true });
+	}
+});
+
+void test("the build opens every round before its work agent (fac-as77.235.1)", () => {
+	const loop = nodeBlock(buildWorkflow, "rounds");
+
+	assert.match(loop, /^ {8}- id: round-open$/m, "the opening step is one of the round's own steps");
+	assert.equal(nodeField(buildWorkflow, "work", "depends_on").scalar, "[round-open]");
 });

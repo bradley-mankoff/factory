@@ -6,6 +6,7 @@ fixture:
   resolved-text-contains:
     spec: "fix2-marker"
   iteration-stubs:
+    round-open: ["", "", ""]
     work: ["Added subtract() without a test.", "Still no test.", "Tried again, still no test."]
     git-config: ["git-config-guard: no guarded shared git config key changed.", "git-config-guard: no guarded shared git config key changed.", "git-config-guard: no guarded shared git config key changed."]
     checks: ["CHECKS PASSED", "CHECKS PASSED", "CHECKS PASSED"]

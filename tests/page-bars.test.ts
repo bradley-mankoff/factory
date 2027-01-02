@@ -286,6 +286,7 @@ void test("the Runs page lists a loop Run's steps inside it in their order, mark
 	assert.deepEqual(building.steps.map((each) => [each.name, each.on, each.state]), [
 		["bead", "", "done"],
 		["prompts", "", "done"],
+		["round-open", "", "done"],
 		["work", "codex-a/gpt-6.1-lumen/high", "done"],
 		["git-config", "", "done"],
 		["checks", "", "done"],
@@ -308,6 +309,7 @@ void test("the Runs page lists every loop step from a first round still on its w
 	assert.deepEqual(building.steps.map((each) => [each.name, each.on, each.state]), [
 		["bead", "", "done"],
 		["prompts", "", "done"],
+		["round-open", "", "done"],
 		["work", "codex-a/gpt-6.1-lumen/high", "now"],
 		["git-config", "", "next"],
 		["checks", "", "next"],
