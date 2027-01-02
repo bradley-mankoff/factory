@@ -52,8 +52,9 @@ import sys
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+from typing import NamedTuple
 
-from factory_core import managers, start_requests
+from factory_core import managers, power, start_requests
 from factory_core.build_order import why as build_order_why
 from factory_core.place import BIN, FACTORY_ROOT, verb_usage
 from factory_core.projects import listed_repos, main_checkout, project_name
@@ -432,6 +433,71 @@ def run_by_id(run_id, timeout):
     return _run(row, _projects_by_folder())
 
 
+def ask_start(archon, arguments, folder, env, limit):
+    """Hands a start to Archon: True where it accepted or queued the start, False with what it refused
+    it in (its last word, where a warning may stand before the refusal), or None with why it could
+    not be told: no answer within `limit` seconds is unknown, never a refusal."""
+    try:
+        done = run_bounded([archon, *arguments], cwd=folder, env=env, default_timeout=limit)
+    except OSError as failure:
+        return None, str(failure)
+    if done is None:
+        return None, f"Archon did not answer within {limit:g} seconds, so whether the start began is not known"
+    if done.returncode == 0:
+        return True, ""
+    said = [line.strip() for line in (done.stderr or done.stdout).splitlines() if line.strip()]
+    return False, said[-1] if said else "Archon refused the start and gave no reason"
+
+
+class Standing(NamedTuple):
+    """Where one Run stands, for whoever paused it and wants it to go on."""
+
+    status: str
+    """Archon's, or "" where it has no such Run."""
+    paused_by: str = ""
+    """The name whoever asked for its pause declared, or "" in a Run not paused on such a request:
+    one that waits at a Human gate, say."""
+    folder: str = ""
+    pane: str = ""
+
+
+def standing(archon, run, timeout):
+    """The Standing of the Run named, or None when Archon cannot say within `timeout` seconds."""
+    row = _answer(archon, "get", run, timeout=timeout)
+    if row is None:
+        return None
+    if row.get("ok") is False:
+        return Standing("")
+    metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    paused_by = ""
+    # Archon keeps `pause_cause` after a resume and drops `operator_pause`, so both are read.
+    if row.get("status") == "paused" and metadata.get("pause_cause") == "operator":
+        try:
+            paused_by = str(metadata["operator_pause"]["requested"]["by"]["declared"])
+        except (KeyError, TypeError):
+            pass
+    pane = pane_and_bead(str(row.get("user_message") or ""))[0]
+    return Standing(str(row.get("status") or ""), paused_by, str(row.get("working_path") or ""), pane)
+
+
+def pause(archon, run, name, timeout):
+    """Asks Archon to pause a running Run before its next step, under the name given. Whether it
+    took the request."""
+    import shutil
+
+    folder, made = _folder_to_ask_from()
+    if folder is None:
+        return False
+    try:
+        answer = run_bounded([archon, "workflow", "pause", run, "--as", name], cwd=folder, default_timeout=timeout)
+    except OSError:
+        return False
+    finally:
+        if made:
+            shutil.rmtree(folder, ignore_errors=True)
+    return answer is not None and answer.returncode == 0
+
+
 def waiting_bead(request, archon, timeout, known=None):
     """Which Bead a waiting start is for, the one reader of that fact for factory_core/building.py
     and for `factory unqueue` below: the Bead the request holds, or for a resume or supersede that
@@ -570,6 +636,7 @@ def held_back():
     """Why no waiting start may begin to build now, or "" when one may.
 
     `factory pause` leaves a file that stands until `factory resume`, over a restart of the Mac too.
+    A low battery (factory_core/power.py) holds starts back until there is power again.
     Upkeep (factory_core/upkeep.py) names its own process, so a turn that died holds nothing back.
     """
     try:
@@ -577,6 +644,8 @@ def held_back():
             return "the Factory is paused: " + (handle.read().strip() or "the person asked for it")
     except OSError:
         pass
+    if power.battery_low():
+        return f"the battery is low: under {power.LOW_PERCENT}% with no power connected"
     try:
         with open(os.path.join(FACTORY_ROOT, "run-queue.held"), encoding="utf8") as handle:
             held = json.load(handle)

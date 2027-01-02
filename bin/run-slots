@@ -30,7 +30,8 @@ nobody caught, a restart of the Mac, or a project made active again after a paus
 comes next (factory_core/building.py decides), and it removes the worktree and demo recording of
 each build of such an Epic that has landed.
 
-**Room** is there when nothing holds starts back (`factory pause`, or upkeep), the last start is twenty
+**Room** is there when nothing holds starts back (`factory pause`, a low battery, or
+upkeep), the last start is twenty
 seconds old, and fewer Runs build than MAX_RUNS. `building` in factory_core/runs.py says which Runs
 count. When Archon does not answer, nothing starts. The spacing is there because four builds that
 began in one minute once took this Mac's load past 60.

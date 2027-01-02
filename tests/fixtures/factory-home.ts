@@ -1,6 +1,7 @@
 /**
  * A person's home with projects on it, for tests that ask the Factory a question: real `bin/`
- * programs, a real record and feed, and stand-ins only for bd, Archon, herdr and sysctl. Each stand-in
+ * programs, a real record and feed, and stand-ins only for bd, Archon, herdr, sysctl, pmset, caffeinate, ioreg,
+ * system_profiler and the call to macOS that holds the closed lid. Each stand-in
  * answers as the real program does and lives in one file here.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -200,6 +201,69 @@ case "$*" in
 esac
 `;
 
+/** What `pmset -g batt` prints on a Mac running off `source`, with its battery's line, or none for a Mac without a battery. */
+export const pmsetSays = (source: "AC Power" | "Battery Power", battery = ""): string =>
+	`Now drawing from '${source}'\n${battery ? ` -InternalBattery-0 (id=24051811)\t${battery} present: true\n` : ""}`;
+
+/** The stand-in pmset every pretend Mac uses: to `-g batt` it prints what a test stands in `pmset-batt`, and until one does, a Mac on power. */
+export const pmsetStandIn = `#!/bin/sh
+[ -z "$STAND_INS" ] || echo "$*" >> "$STAND_INS/pmset.log"
+[ "$*" != "sleepnow" ] || exit 0
+[ "$*" = "-g batt" ] || { echo "Usage: pmset <options>" >&2; exit 64; }
+cat "$STAND_INS/pmset-batt" 2>/dev/null || echo "Now drawing from 'AC Power'"
+`;
+
+/** The stand-in caffeinate: it stays for the seconds after `-t`, as the real one does. One process, so `ps` counts holds. */
+export const caffeinateStandIn = `#!/usr/bin/env python3
+import os, sys, time
+with open(os.path.join(os.environ["STAND_INS"], "caffeinate.log"), "a") as log:
+    log.write(" ".join(sys.argv[1:]) + "\\n")
+time.sleep(float(sys.argv[sys.argv.index("-t") + 1]))
+`;
+
+/** The stand-in ioreg: the lid, closed while a test stands `lid-closed`. Every other question the real ioreg answers. */
+export const ioregStandIn = `#!/bin/sh
+[ "$*" = "-r -k AppleClamshellState -d 1" ] || { [ ! -x /usr/sbin/ioreg ] || exec /usr/sbin/ioreg "$@"; exit 64; }
+state=No; [ ! -e "$STAND_INS/lid-closed" ] || state=Yes
+printf '+-o IOPMrootDomain  <class IOPMrootDomain>\\n    {\\n      "AppleClamshellState" = %s\\n    }\\n' "$state"
+`;
+
+/** The stand-in system_profiler: the built-in screen, and an outside one while a test stands `outside-screen`. */
+export const systemProfilerStandIn = `#!/bin/sh
+[ "$*" = "SPDisplaysDataType -json" ] || { echo "system_profiler: not a question the stand-in knows: $*" >&2; exit 64; }
+outside=; [ ! -e "$STAND_INS/outside-screen" ] || outside=',{"_name":"DELL U2720Q","spdisplays_online":"spdisplays_yes"}'
+echo '{"SPDisplaysDataType":[{"spdisplays_ndrvs":[{"_name":"Color LCD","spdisplays_connection_type":"spdisplays_internal"}'"$outside"']}]}'
+`;
+
+/** The stand-in for the call to macOS that holds the closed lid, which no test may make for real: Python
+ * loads this at its start, and IOKit then writes each request to lid.log as its selector and value. */
+export const iokitStandIn = `import ctypes, os
+
+class Call:
+    def __init__(self, answer):
+        self.answer = answer
+
+    def __call__(self, *args):
+        return self.answer(*args)
+
+class IOKit:
+    def __init__(self):
+        self.IOPMFindPowerManagement = Call(lambda port: 7)
+        self.IOConnectCallScalarMethod = Call(self.ask)
+        self.IOServiceClose = Call(lambda connection: 0)
+
+    def ask(self, connection, selector, values, count, output, output_count):
+        with open(os.path.join(os.environ["STAND_INS"], "lid.log"), "a") as log:
+            log.write(f"{selector} {values._obj.value}\\n")
+        # A test stands \`lid-kills\` to have the program die the moment it has asked.
+        if os.path.exists(os.path.join(os.environ["STAND_INS"], "lid-kills")):
+            os.kill(os.getpid(), 9)
+        return 0
+
+real = ctypes.CDLL
+ctypes.CDLL = lambda name, *args, **kwargs: IOKit() if name and "IOKit" in name else real(name, *args, **kwargs)
+`;
+
 export const factoryHome = (): Home => {
 	const dir = realpathSync(scratchDir("factory-home-"));
 	const home = join(dir, "home");
@@ -207,13 +271,19 @@ export const factoryHome = (): Home => {
 	const factory = join(home, ".local", "share", "factory");
 	const standIns = join(dir, "stand-ins");
 	const config = join(home, ".config", "factory");
+	const python = join(dir, "python");
 
-	for (const folder of [bin, factory, standIns, config]) {mkdirSync(folder, { recursive: true });}
+	for (const folder of [bin, factory, standIns, config, python]) {mkdirSync(folder, { recursive: true });}
 
 	putStandInBd(bin);
 	putProgram(join(bin, "archon"), readFileSync(join(import.meta.dirname, "stand-in-archon.py"), "utf8"));
 	putProgram(join(bin, "herdr"), herdrStandIn);
 	putProgram(join(bin, "sysctl"), sysctlStandIn);
+	putProgram(join(bin, "pmset"), pmsetStandIn);
+	putProgram(join(bin, "caffeinate"), caffeinateStandIn);
+	putProgram(join(bin, "ioreg"), ioregStandIn);
+	putProgram(join(bin, "system_profiler"), systemProfilerStandIn);
+	writeFileSync(join(python, "sitecustomize.py"), iokitStandIn);
 
 	writeFileSync(join(config, "projects"), "");
 	writeFileSync(join(config, "profile"), "");
@@ -222,6 +292,7 @@ export const factoryHome = (): Home => {
 		HOME: home,
 		PATH: `${bin}:${process.env.PATH ?? ""}`,
 		STAND_INS: standIns,
+		PYTHONPATH: python,
 		BD_CALLS_LOG: join(standIns, "bd.log"),
 		TMPDIR: process.env.TMPDIR,
 		GIT_CONFIG_GLOBAL: "/dev/null",

@@ -36,11 +36,12 @@
 # count a person turned back on alone. A tool that is missing, or whose command fails, is
 # noted by name and left off that file, so the next install tries it again. No PARTS name
 # turns this off. So a neutral Profile's install writes nothing outside the Factory's
-# folders but four jobs and those two changed settings elsewhere. The jobs are factory.gm
+# folders but five jobs and those two changed settings elsewhere. The jobs are factory.gm
 # (fac-as77.31.4), which starts the GM's pane at login on every Mac with no setting naming
 # it, because the GM runs whenever the Mac is on; factory.tmp-sweep (fac-as77.76.1), which
 # deletes scratch left in /tmp for two days at login and every six hours; factory.run-look
-# (fac-as77.172.1), which starts the Runs that wait; factory.daily-promotion (fac-as77.92.6),
+# (fac-as77.172.1), which starts the Runs that wait; factory.keep-awake, which keeps the Mac awake
+# while a build or check runs; factory.daily-promotion (fac-as77.92.6),
 # which runs bin/daily-promotion at 09:00, because every Mac's projects have a develop branch
 # to move onto main (fac-amz.5, fac-0r6.2, fac-mre8.16, fac-ook.2, fac-as77.31.4). A part
 # taken out of PARTS loses its launchd jobs at the next install. The assistant door is no part:
@@ -162,6 +163,9 @@ watchdog_interval=120
 # same twenty seconds stand between two starts (SPACING_SECONDS in bin/run-slots).
 run_look_interval=20
 
+# How often the login job factory.keep-awake looks whether a build or check is running, in seconds.
+keep_awake_interval=30
+
 # How often the login job factory.tmp-sweep runs bin/tmp-sweep after it runs at load, in
 # seconds (fac-as77.76.1): six hours, so a folder an agent left stands at most two days
 # plus six hours, and a Mac that sleeps through a tick loses nothing the next one does not
@@ -235,7 +239,7 @@ ensure_homebrew_env() {
 }
 
 # Whether the Profile's PARTS names one part. Install writes outside the Factory's folders
-# only for a part PARTS names, except the login jobs of the GM, of the /tmp sweep and of the look
+# only for a part PARTS names, except the login jobs of the GM, of the /tmp sweep, of keep-awake and of the look
 # that starts waiting Runs, which every install writes with no setting naming them (fac-amz.5,
 # fac-0r6.2, fac-as77.31.4, fac-as77.76.1), and except the two saved settings a full install
 # changes in Beads' and GitHub's own config files, once for each tool on a Mac, to switch
@@ -1142,6 +1146,8 @@ set_login_jobs() {
 	# The look that starts the Runs that wait, on every Mac with no setting naming it: a start
 	# that had to wait would never begin without it (fac-as77.172.1).
 	run_look_job
+	# And what keeps the Mac awake while a build or check runs, on every Mac with no setting too.
+	keep_awake_job
 }
 
 install_factory() {
@@ -1683,7 +1689,8 @@ stop_job() {
 # loaded are stopped, and their files go. A job another home loaded runs on, because an
 # install into a second home once stopped this Mac's real ones (fac-as77.176). A loaded
 # factory.herdr runs on too, for the reason login_job gives. factory.gm, factory.tmp-sweep,
-# factory.run-look and factory.daily-promotion belong to no part, so they are never named here.
+# factory.run-look, factory.keep-awake and factory.daily-promotion belong to no part, so they are
+# never named here.
 drop_unasked_jobs() {
 	may_change_login_jobs || return 0
 	unasked=
@@ -1987,6 +1994,31 @@ run_look_job() {
 PLIST
 )
 	login_job factory.run-look "$new"
+}
+
+# bin/keep-awake, which says what it does, at load and every keep_awake_interval seconds.
+# AbandonProcessGroup keeps launchd from ending the caffeinate a look leaves holding the Mac.
+# ProcessType Interactive is there for a Run a look resumes, as in the run_look_job above.
+keep_awake_job() {
+	new=$(cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>factory.keep-awake</string>
+	<key>ProgramArguments</key>
+	<array><string>$factory/bin/keep-awake</string></array>
+	<key>EnvironmentVariables</key>
+	<dict><key>PATH</key><string>/opt/homebrew/bin:$HOME/.local/bin:$standard_path</string></dict>
+	<key>ProcessType</key><string>Interactive</string>
+	<key>RunAtLoad</key><true/>
+	<key>StartInterval</key><integer>$keep_awake_interval</integer>
+	<key>AbandonProcessGroup</key><true/>
+</dict>
+</plist>
+PLIST
+)
+	login_job factory.keep-awake "$new"
 }
 
 # Archon's web page, the page `archon serve` gives, as its own launchd job started at

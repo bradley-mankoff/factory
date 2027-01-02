@@ -27,6 +27,11 @@ slots, saves the output and remembers the pass. Any other command runs here, und
 lets the person's own work go first, and saves its output the same way. A signal that ends the Run ends
 the check too.
 
+A check that fails after the Mac slept during it is run again, until one run passes or fails without
+sleep (`run_past_sleep` in factory_core/power.py). The saved output holds every run, with one line
+between them saying why, and those lines are shown above the last run's last forty. bin/full-check
+does this itself for the full check.
+
 Every step prints CHECKS PASSED, FAILED or STOPPED, with the output's last forty lines. `checks` exits
 0, for the review to read what it printed; the others exit as the check did.
 """
@@ -39,12 +44,14 @@ import subprocess
 import sys
 import tempfile
 
-from factory_core import dependencies
+from factory_core import dependencies, power
 from factory_core.place import BIN
 
 ARTIFACTS = os.environ.get("ARTIFACTS_DIR", "")
 # The passes of every check but the full one, whose own record bin/full-check-record keeps.
 PASSES = os.path.join(ARTIFACTS, "check-passes")
+# Every signal that has ended the Run, kept across the runs of one check.
+SIGNALS = []
 # What each step calls its check; its saved output is named after it.
 LABELS = {"checks": "checks", "flow": "flow", "task": "checks", "recheck": "recheck", "squash": "squash check"}
 
@@ -91,29 +98,34 @@ def passed_already(tree, command, full):
 
 
 def run(command, output, env=None):
-    """Runs a command into a file and hands it any signal that ends the Run. Returns its exit status, as
-    a shell gives it, and whether such a signal came. A file and no pipe, because what a stopped check
-    leaves running would hold a pipe open."""
-    child, signals = None, []
+    """Runs a command into a file and hands it any signal that ends the Run. Returns its exit status,
+    negative for a signal that killed it, and whether such a signal came. A file and no pipe, because
+    what a stopped check leaves running would hold a pipe open."""
+    child = None
 
     def hand_on(signum, _frame):
-        signals.append(signum)
+        SIGNALS.append(signum)
         if child:
             child.send_signal(signum)
 
     for each in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(each, hand_on)
     child = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT, env=env)
-    if signals:
-        child.send_signal(signals[0])
+    if SIGNALS:
+        child.send_signal(SIGNALS[0])
     status = child.wait()
-    if signals:
-        return 128 + signals[0], True
-    return (128 - status if status < 0 else status), False
+    return status, bool(SIGNALS)
 
 
-def text_of(output):
-    output.seek(0)
+def shell_status(status):
+    """The exit status a shell gives for a run: 128 plus the signal that stopped the Run or killed the check."""
+    if SIGNALS:
+        return 128 + SIGNALS[0]
+    return 128 - status if status < 0 else status
+
+
+def text_of(output, start=0):
+    output.seek(start)
     return output.read().decode("utf8", errors="replace").rstrip("\n")
 
 
@@ -126,8 +138,21 @@ def run_here(label, command, tree):
         if installed:
             output.write(f"run-check: {installed}\n".encode())
             output.flush()
-        status, stopped = run([*clamp, "sh", "-c", command], output)
-        shown = "\n".join(text_of(output).splitlines()[-40:])
+        slept_lines, start = [], 0
+
+        def say_slept(line):
+            nonlocal start
+            slept_lines.append(f"run-check: {line}")
+            end = output.seek(0, os.SEEK_END)
+            # Output that broke off mid-line gets its newline, so this one stands on its own.
+            gap = "\n" if end and os.pread(output.fileno(), 1, end - 1) != b"\n" else ""
+            output.write(f"{gap}{slept_lines[-1]}\n".encode())
+            output.flush()
+            start = output.tell()
+
+        status, stopped = power.run_past_sleep(lambda: run([*clamp, "sh", "-c", command], output), say_slept)
+        status = shell_status(status)
+        shown = "\n".join([*slept_lines, *text_of(output, start).splitlines()[-40:]])
     if saved:
         shown += f"\nThe whole output is saved at {saved}"
         # A check that changed a file passed on more than the tree it began with.
@@ -144,7 +169,7 @@ def run_full(step, command):
     with tempfile.TemporaryFile() as output:
         status, _stopped = run([os.path.join(BIN, "full-check"), LABELS[step], command], output, {**os.environ, "FULL_CHECK_NODE": node})
         shown = text_of(output)
-    return status, shown.rpartition("\n")[2].startswith("full-check: stopped"), shown
+    return shell_status(status), shown.rpartition("\n")[2].startswith("full-check: stopped"), shown
 
 
 def main(argv):

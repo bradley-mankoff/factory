@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Keeps this Mac from going to sleep by itself while a build or check is running, and pauses the
+Runs while the battery is low.
+
+    keep-awake      makes one look
+
+The login job factory.keep-awake makes a look every 30 seconds. Work is a Run that is pending or
+running (`building` in factory_core/runs.py), so not one that waits at a gate, and a full check that
+holds a slot or waits for one (factory_core/check_slots.py).
+
+**The hold** is a `caffeinate -i -t` process, so the screen may still turn off. A look that finds
+work starts a new one and then ends the one before, so there is no gap and never more than one. It
+ends by itself three minutes later, so a program that dies leaves nothing holding the Mac awake. A
+look that finds no work ends it at once, save after a full check: then each look renews it until
+Archon is next asked, two minutes at most (below).
+
+**The closed lid** is a second hold: macOS's own request from a plain user, which needs no password.
+It is asked again at every look that renews the first, and given back with it, or at the first look
+after the first has run out. It does not end with the program that asked for it, only with a restart
+of the Mac, so it is written down before it is asked for, and a later look gives back what a program
+that died left behind.
+
+**Sent to sleep.** A Mac with its lid closed is sent to sleep when the lid is given back because
+Archon says no Run is going, and at each look on a low battery once the Runs need no longer be held
+for. Never with the lid open, and never while it has power and an outside screen in use. What cannot be
+read about the lid, the power or the screens keeps it from being sent.
+
+**Archon** is asked which Runs are going at most once in two minutes, because one asking costs about
+2.4 seconds of processor time, and not at all while a check holds the Mac anyway. When it cannot say,
+its last answer stands: a hold for Runs is neither renewed nor given back, and runs out by itself.
+A Run may have started while a check held the Mac, so after a check the Mac is held as for a Run
+until Archon is next asked.
+
+**A low battery** is under 20% with no power connected (factory_core/power.py). Each running Run
+is then asked to pause, once, which Archon does before the Run's next step. The Mac stays held until
+no Run is pending or running, for five minutes at most, and for no check: a step still going after
+that is left to pause when it ends. Archon is asked at the first such look, whenever it was last
+asked.
+
+**Going on.** With power connected, or at 20% or more, each Run paused for the battery is resumed,
+through the Run queue as every resume is. Only a Run whose pause Archon records under this program's
+name is, so not one that waits at a Human gate or that somebody else paused. One not yet paused is
+looked at again, at most once in two minutes, and one that ended is forgotten. A power that cannot
+be read pauses and resumes nothing.
+
+keep-awake.json in the Factory's folder holds Archon's last answer, the hold's process number and
+end, whether the lid is held, the ids of the Runs paused for the battery, and since when it has been
+low. Each id is written before its pause is asked, so a restart of the Mac loses none.
+FACTORY_KEEP_AWAKE_ASK_SECONDS names other than two minutes, and FACTORY_KEEP_AWAKE_NOW the time
+of a look in seconds, both for tests alone.
+"""
+import ctypes
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from contextlib import suppress
+
+from factory_core import check_slots, power, runs, start_requests
+from factory_core.place import FACTORY_ROOT
+from factory_core.projects import main_checkout
+from factory_core.reads import run_bounded
+
+STATE = os.path.join(FACTORY_ROOT, "keep-awake.json")
+# Longer than the two minutes between askings, so one that fails does not drop the hold at once.
+HOLD_SECONDS = 180
+HOLD = ["caffeinate", "-i", "-t", str(HOLD_SECONDS)]
+IOKIT = "/System/Library/Frameworks/IOKit.framework/IOKit"
+# kPMSetClamshellSleepState, of IOKit's root power domain.
+LID_SELECTOR = 12
+ASK_SECONDS = 120.0
+ARCHON_SECONDS = 30.0
+# How long the Mac is held on a low battery for the Runs to pause.
+PAUSING_SECONDS = 300.0
+# A resume goes through the Run queue, whose look may be busy with another start.
+RESUME_SECONDS = 60.0
+# The name the pauses are asked under, by which this program knows its own.
+PAUSER = "factory-keep-awake"
+
+
+def release(state):
+    """Ends the hold the state names, if that process is still a hold and not a later one's number."""
+    pid = state.pop("pid", None)
+    if not pid:
+        return
+    said = run_bounded(["ps", "-o", "command=", "-p", str(pid)], default_timeout=10)
+    if said is not None and " ".join(HOLD) in said.stdout:
+        with suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGTERM)
+
+
+def ask_lid(held):
+    """Asks macOS to stay awake with the lid closed, or gives that back. Whether it accepted."""
+    iokit = ctypes.CDLL(IOKIT)
+    # A Mach port is a 32-bit number.
+    iokit.IOPMFindPowerManagement.argtypes = [ctypes.c_uint32]
+    iokit.IOPMFindPowerManagement.restype = ctypes.c_uint32
+    iokit.IOConnectCallScalarMethod.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p]
+    iokit.IOServiceClose.argtypes = [ctypes.c_uint32]
+    connection = iokit.IOPMFindPowerManagement(0)
+    value = ctypes.c_uint64(int(held))
+    said = iokit.IOConnectCallScalarMethod(connection, LID_SELECTOR, ctypes.byref(value), 1, None, None)
+    iokit.IOServiceClose(connection)
+    if said != 0:
+        print(f"keep-awake: macOS refused to {'hold' if held else 'give back'} the closed lid: {said:#x}", file=sys.stderr)
+    return said == 0
+
+
+def hold(state):
+    new = subprocess.Popen(HOLD, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    release(state)
+    state.update(pid=new.pid, until=now() + HOLD_SECONDS, lid=True)
+    save(state)
+    ask_lid(True)
+
+
+def end_hold(state):
+    """Ends both holds. Whether the closed lid was held and now is not."""
+    release(state)
+    if not state.get("lid") or not ask_lid(False):
+        return False
+    del state["lid"]
+    return True
+
+
+def answered(command):
+    """What the command printed, or None when it did not say."""
+    said = run_bounded(command, default_timeout=10)
+    return said.stdout if said is not None and said.returncode == 0 else None
+
+
+def outside_screen():
+    """Whether a screen besides the built-in one is in use, or None when macOS does not say."""
+    try:
+        cards = json.loads(answered(["system_profiler", "SPDisplaysDataType", "-json"]) or "")["SPDisplaysDataType"]
+    except (ValueError, KeyError):
+        return None
+    return any(screen.get("spdisplays_connection_type") != "spdisplays_internal" for card in cards for screen in card.get("spdisplays_ndrvs", []))
+
+
+def sleep_if_closed(read):
+    """Sends the Mac to sleep if its lid is closed and it does not work on an outside screen with
+    power. `read` is the power, or None when pmset did not say."""
+    if read is None or '"AppleClamshellState" = Yes' not in (answered(["ioreg", "-r", "-k", "AppleClamshellState", "-d", "1"]) or ""):
+        return
+    if read.connected and outside_screen() is not False:
+        return
+    run_bounded(["pmset", "sleepnow"], default_timeout=10)
+
+
+def now():
+    return float(os.environ.get("FACTORY_KEEP_AWAKE_NOW") or time.time())
+
+
+def due(state, last):
+    """Whether the asking of Archon that `last` names is old enough to be made again, and if so,
+    that it is made now."""
+    interval = float(os.environ.get("FACTORY_KEEP_AWAKE_ASK_SECONDS") or ASK_SECONDS)
+    if now() - state.get(last, 0) < interval:
+        return False
+    state[last] = now()
+    return True
+
+
+def save(state):
+    os.makedirs(FACTORY_ROOT, exist_ok=True)
+    with open(f"{STATE}.new", "w", encoding="utf8") as handle:
+        json.dump(state, handle)
+    os.replace(f"{STATE}.new", STATE)
+
+
+def ask_archon(state, archon):
+    """The Runs pending or running, when the last asking is old enough, else None. Puts into the
+    state whether any is."""
+    if not due(state, "asked_at"):
+        return None
+    found = runs.building(archon, ARCHON_SECONDS) if archon else None
+    state["unsaid"] = found is None
+    if found is not None:
+        state["runs"] = bool(found)
+    return found
+
+
+def none_going(state):
+    """Whether Archon, at the last asking, said that no Run is pending or running."""
+    return state.get("runs") is False and not state.get("unsaid")
+
+
+def hold_for_runs(state):
+    """Holds for the Runs Archon last named. Whether the closed lid was given back instead: none is
+    going, or Archon has not said for as long as a hold lasts."""
+    if state.get("runs") and not state.get("unsaid"):
+        hold(state)
+    elif state.get("runs") is False or now() >= state.get("until", 0):
+        return end_hold(state)
+    return False
+
+
+def pause_runs(state, read):
+    """A look on a low battery."""
+    if "low" not in state:
+        state["low"] = {"since": now(), "asked": []}
+        state.pop("asked_at", None)
+    low, archon = state["low"], runs.find_archon()
+    for run in ask_archon(state, archon) or []:
+        if run.status != "running" or run.id in low["asked"]:
+            continue
+        state["paused"] = sorted({*state.get("paused", []), run.id})
+        save(state)
+        if runs.pause(archon, run.id, PAUSER, ARCHON_SECONDS):
+            low["asked"].append(run.id)
+    if now() - low["since"] >= PAUSING_SECONDS or none_going(state):
+        end_hold(state)
+        sleep_if_closed(read)
+    else:
+        hold_for_runs(state)
+
+
+def resume_runs(state):
+    """Resumes each Run paused for the battery that is seen paused, and forgets those that need no more."""
+    archon = runs.find_archon()
+    if not state.get("paused") or not archon or not due(state, "resume_asked_at"):
+        return
+    for run in list(state["paused"]):
+        found = runs.standing(archon, run, ARCHON_SECONDS)
+        if found is None:
+            continue
+        if found.status == "paused" and found.paused_by == PAUSER:
+            # One that got no answer may stand in the queue all the same.
+            if not any(each["resumes"] == run for each in start_requests.waiting()):
+                env = {**os.environ, "FACTORY_PM_AGENT": found.pane}
+                # Archon reads the project's .archon/.env where it is asked from, and only the main checkout has it.
+                accepted, reason = runs.ask_start(archon, ["workflow", "resume", run, "--detach"], main_checkout(found.folder), env, RESUME_SECONDS)
+                if accepted is None:
+                    continue
+                if not accepted:
+                    runs.tell_pane(found.pane, f"keep-awake: Run {run}, paused for the battery, could not be resumed and stays paused: {reason}")
+            # So that the next look asks what is running, and holds the Mac for this one.
+            state.pop("asked_at", None)
+        elif found.status not in ("", "completed", "failed", "cancelled"):
+            continue
+        state["paused"].remove(run)
+        save(state)
+
+
+def look(state):
+    read = power.read()
+    if read is not None and read.low:
+        pause_runs(state, read)
+        return
+    if read is not None and state.pop("low", None):
+        state.pop("asked_at", None)
+        state.pop("resume_asked_at", None)
+    if check_slots.any_held():
+        # A Run may have started since Archon was asked, so it is held for until the next asking.
+        state["runs"] = True
+        hold(state)
+    else:
+        ask_archon(state, runs.find_archon())
+        if hold_for_runs(state) and none_going(state):
+            sleep_if_closed(read)
+    if read is not None:
+        # The hold is written down first, because a resume can take a while.
+        save(state)
+        resume_runs(state)
+
+
+def main():
+    try:
+        with open(STATE, encoding="utf8") as handle:
+            state = json.load(handle)
+    except (OSError, ValueError):
+        state = {}
+    look(state)
+    save(state)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

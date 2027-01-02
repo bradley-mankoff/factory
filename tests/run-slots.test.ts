@@ -9,7 +9,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { factoryHome, promised, root, stopManager } from "./fixtures/factory-home.ts";
+import { factoryHome, pmsetSays, promised, root, stopManager } from "./fixtures/factory-home.ts";
 import { hangLimit, stopProgram } from "./fixtures/hang-limit.ts";
 import type { Answer, ArchonRun, Home, Json } from "./fixtures/factory-home.ts";
 
@@ -129,6 +129,21 @@ void test("a start that waits says which project it is of and what it was asked,
 	mac.git(appa, "worktree", "add", "-q", "--detach", worktree);
 	ask(mac, ["run", "factory-research", "em-appa-appa-epic1 · Which feed is best?"], { folder: worktree });
 	assert.deepEqual(waiting(mac).map((each) => [each.project, each.asked, each.workflow]), [["appa", "Which feed is best?", "factory-research"]]);
+});
+
+void test("on battery under 20% a start waits, says the battery is low, and begins at a look once power is connected", () => {
+	const mac = withPlaces(1);
+	const appa = mac.project("appa", { beads: [piece("appa-1.1", 2, "appa-root")] });
+	mac.runs([]);
+	mac.stand("pmset-batt", pmsetSays("Battery Power", "19%; discharging; 1:00 remaining"));
+
+	assert.match(build(mac, appa, "appa-1.1"), /the battery is low/);
+	look(mac);
+	assert.deepEqual(started(mac), []);
+
+	mac.stand("pmset-batt", pmsetSays("AC Power", "19%; charging; 2:00 remaining"));
+	look(mac);
+	assert.deepEqual(started(mac), ["appa-1.1"]);
 });
 
 void test("factory unqueue takes a waiting start out of the queue, says which one it took, and a later look never starts it", () => {

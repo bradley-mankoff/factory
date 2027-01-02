@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fullCheckEvents } from "./fixtures/full-check-events.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
+import { sleepingMac } from "./fixtures/sleeping-mac.ts";
 
 const root = join(import.meta.dirname, "..");
 const helper = join(root, "bin", "full-check");
@@ -850,6 +851,90 @@ const recordHelper = join(root, "bin", "full-check-record");
 
 /** Run bin/full-check-record the way its callers in bin/land, bin/factory, bin/full-check and the epic review Workflow do. */
 const recordCall = (args: Array<string>) => spawnSync(recordHelper, args, { encoding: "utf8" });
+
+/** A stub check that writes `ran` to its log, does `first` on its first run and `later` on every other. */
+const twoRunCheck = (log: string, first: string, later: string): string =>
+	`echo ran >> '${log}'; if [ $(wc -l < '${log}') -eq 1 ]; then ${first}; else ${later}; fi`;
+
+const sleptLine = "full-check: the Mac slept 472 seconds during the check, which failed, so it is run again";
+
+void test("a full check that failed while the Mac slept is run again, ends as passed, and its saved output says why", async () => {
+	const mac = makeMac(null);
+	const clock = sleepingMac(mac.dir);
+	const log = join(mac.dir, "runs.log");
+
+	try {
+		const checked = await runFullCheck(mac, "checks", twoRunCheck(log, `${clock.sleeps(472)}; printf 'too slow'; exit 1`, "seq 50"), clock.env).done;
+
+		assert.equal(checked.status, 0, checked.stderr);
+		assert.equal(events(log).length, 2);
+		assert.ok(readFileSync(join(mac.artifacts, "checks-output"), "utf8").startsWith(`too slow\n${sleptLine}\n1\n`), "the line stands on its own between the two runs");
+		assert.ok(checked.stdout.startsWith(`${sleptLine}\n11\n`), "the line stands above the second run's last forty lines, however long it was");
+		assert.equal(fullCheckEvents(mac.artifacts).at(-1)?.result, "passed");
+	} finally {
+		mac.remove();
+	}
+});
+
+void test("a full check that failed without the Mac sleeping runs once, and so does one that passed though it slept", async () => {
+	const mac = makeMac(null);
+	const clock = sleepingMac(mac.dir);
+	const log = join(mac.dir, "runs.log");
+
+	try {
+		const failed = await runFullCheck(mac, "checks", `echo ran >> '${log}'; ${clock.sleeps(0.5)}; exit 1`, clock.env).done;
+		assert.equal(failed.status, 1, "under a second is no sleep");
+		assert.equal(events(log).length, 1);
+
+		const passed = await runFullCheck(mac, "checks", `echo ran >> '${log}'; ${clock.sleeps(472)}`, clock.env).done;
+		assert.equal(passed.status, 0, passed.stderr);
+		assert.equal(events(log).length, 2);
+	} finally {
+		mac.remove();
+	}
+});
+
+void test("a full check that fails again without sleep ends as failed, and keeps its slot between the two runs", async () => {
+	const mac = makeMac("FULL_CHECKS=1\n");
+	const clock = sleepingMac(mac.dir);
+	const log = join(mac.dir, "runs.log");
+	const release = join(mac.dir, "release");
+
+	try {
+		const checking = runFullCheck(mac, "checks", twoRunCheck(log, `${clock.sleeps(472)}; exit 1`, `while [ ! -f '${release}' ]; do sleep 0.05; done; exit 3`), clock.env);
+		await until(() => events(log).length === 2, "the second run");
+		const waiter = runFullCheck(mac, "waiting check", "true");
+		await until(() => waiter.stderrSoFar().includes("waiting for a free slot"), "the other check to wait");
+		writeFileSync(release, "");
+
+		assert.equal((await checking.done).status, 3);
+		assert.equal(events(log).length, 2);
+		await waiter.done;
+	} finally {
+		writeFileSync(release, "");
+		mac.remove();
+	}
+});
+
+void test("a full check stopped by a signal after a sleep is not run again", async () => {
+	const mac = makeMac(null);
+	const clock = sleepingMac(mac.dir);
+	const log = join(mac.dir, "runs.log");
+
+	try {
+		const killed = await runFullCheck(mac, "checks", `echo ran >> '${log}'; ${clock.sleeps(472)}; kill -TERM $$`, clock.env).done;
+		assert.equal(killed.status, 143);
+		assert.equal(events(log).length, 1, "the check's own end by a signal");
+
+		const stopping = runFullCheck(mac, "checks", `trap 'exit 1' TERM; ${clock.sleeps(472)}; echo ran >> '${log}'; while :; do sleep 0.05; done`, clock.env);
+		await until(() => events(log).length === 2, "the check to start");
+		stopping.stop();
+		assert.equal((await stopping.done).status, 143);
+		assert.equal(events(log).length, 2, "the helper stopped with its Run");
+	} finally {
+		mac.remove();
+	}
+});
 
 void test("the pass-record helper names the record in an artifacts folder", () => {
 	const mac = makeMac(null);
