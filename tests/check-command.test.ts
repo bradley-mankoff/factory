@@ -18,6 +18,7 @@ import { fullCheckEvents } from "./fixtures/full-check-events.ts";
 import { copyOf, putProgram, putStandInBd } from "./fixtures/copy-template.ts";
 import { herdrStandIn } from "./fixtures/factory-home.ts";
 import { scratchDir } from "./fixtures/scratch.ts";
+import { sleepingMac } from "./fixtures/sleeping-mac.ts";
 import { nodeField } from "./fixtures/workflow.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -396,6 +397,43 @@ void test("a check that failed is run again on the same tree", () => {
 		assert.notEqual(finishingCheck(run, "factory-build", "work", given).status, 0);
 		assert.match(run.node("factory-build", "checks", given).stdout, /^CHECKS FAILED/);
 		assert.equal(run.ran(), "scopedscoped");
+	} finally {
+		run.remove();
+	}
+});
+
+void test("a Bead check that failed while the Mac slept is run again, ends as passed, and says why", () => {
+	const run = makeRun();
+
+	try {
+		const clock = sleepingMac(run.dir);
+		const check = `${checkCommand("ran", run.checkLog)}; [ "$(cat '${run.checkLog}')" = ranran ] && seq 50 && exit; ${clock.sleeps(472)}; printf 'too slow'; exit 1`;
+		const line = "run-check: the Mac slept 472 seconds during the check, which failed, so it is run again";
+		const checked = run.node("factory-build", "recheck", { ...clock.env, FACTORY_CHECK: "false", FACTORY_BEAD_CHECK: check });
+
+		assert.equal(checked.status, 0, checked.stdout);
+		assert.equal(run.ran(), "ranran");
+		assert.ok(checked.stdout.startsWith(`CHECKS PASSED\n${line}\n11\n`), checked.stdout);
+		assert.ok(readFileSync(join(run.artifacts, "recheck-output"), "utf8").startsWith(`too slow\n${line}\n1\n`));
+	} finally {
+		run.remove();
+	}
+});
+
+void test("a Bead check runs once when it fails without sleep or passes with it, and fails when its second run does", () => {
+	const run = makeRun();
+
+	try {
+		const clock = sleepingMac(run.dir);
+		const ran = checkCommand("r", run.checkLog);
+		const recheck = (check: string) => run.node("factory-build", "recheck", { ...clock.env, FACTORY_CHECK: "false", FACTORY_BEAD_CHECK: check });
+
+		assert.equal(recheck(`${ran}; exit 1`).status, 1);
+		assert.equal(run.ran(), "r");
+		assert.equal(recheck(`${ran}; ${clock.sleeps(472)}`).status, 0);
+		assert.equal(run.ran(), "rr");
+		assert.equal(recheck(`${ran}; [ "$(cat '${run.checkLog}')" = rrr ] && { ${clock.sleeps(472)}; exit 1; }; exit 3`).status, 3);
+		assert.equal(run.ran(), "rrrr");
 	} finally {
 		run.remove();
 	}
