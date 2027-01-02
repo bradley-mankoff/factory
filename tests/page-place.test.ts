@@ -41,7 +41,7 @@ const openProject = async (t: TestContext, questions: Array<Question>, building:
 		const gates = shown.map(({ id, epic, long = 6, says }): ArchonRun => ({ id, status: "paused", workflow_name: "factory-build", codebase_name: "someone/alpha", user_message: `pm-alpha · alpha-${epic}.${Number(id.at(-1))}`, working_path: folder, question: words(says ?? id, long) }));
 
 		mac.runs([...gates, ...builds.map((build): ArchonRun => {
-			const bead = typeof build === "number" ? `${build}.4` : build;
+			const bead = String(build).includes(".") ? build : `${build}.4`;
 
 			return { id: `build-${bead}`, status: "running", workflow_name: "factory-build", codebase_name: "someone/alpha", user_message: `pm-alpha · alpha-${bead}`, working_path: folder };
 		})]);
@@ -300,6 +300,9 @@ void test("when the Run of the line in view ends, what comes after it stays", as
 	holds(before, await stands(page, text("read-2")), "the question after the line");
 });
 
+/** One of a provider's limits, as a bar's snapshot carries it. */
+const limit = (n: number) => ({ id: `limit-${n}`, name: `Limit ${n}`, fraction: 0.1, value: { text: "10% used", value: 10, unit: "%", color: "green" } });
+
 void test("a provider's limits being read stay when the provider above them gets another limit", async (t) => {
 	const open = await openProject(t, [read, below]);
 
@@ -317,7 +320,6 @@ void test("a provider's limits being read stay when the provider above them gets
 	}
 
 	const bars = join(mac.home, ".local", "state", "bars");
-	const limit = (n: number) => ({ id: `limit-${n}`, name: `Limit ${n}`, fraction: 0.1, value: { text: "10% used", value: 10, unit: "%", color: "green" } });
 
 	const usage = (claude: number): void => {
 		mkdirSync(bars, { recursive: true });
