@@ -1403,8 +1403,10 @@ void test("the plain words switch stands only where the facts give it, shows the
 	assert.ok(row, "the switch stands in its own row at the top");
 	const words = withClass(top, "plain-words-switch")[0];
 	assert.ok(words);
-	assert.deepEqual([words.textContent, words.attributes.get("aria-pressed")], ["Plain words on", "true"], "the switch shows plain words on");
-	assert.ok(seen(top).indexOf("Plain words on") < seen(top).indexOf("Priority floor"), "the switch stands above the priority floor");
+	/** What he sees in the row, and what a screen reader is told of the control in it. */
+	const told = (control: typeof words) => [seen(row).slice(0, 2), control.attributes.get("role"), control.attributes.get("aria-label"), control.attributes.get("aria-checked")];
+	assert.deepEqual(told(words), [["Plain words", "On"], "switch", "Plain words", "true"], "the label, the word On, and a switch named Plain words that is on");
+	assert.ok(seen(top).indexOf("Plain words") < seen(top).indexOf("Priority floor"), "the switch stands above the priority floor");
 
 	await tap(words);
 	assert.deepEqual(screen.sent.map((each) => [each.path, each.body]), [["plain-words", { on: false }]], "one tap sends off");
@@ -1412,7 +1414,7 @@ void test("the plain words switch stands only where the facts give it, shows the
 	await screen.show(facts([project("alpha")], { plain_words: "off" }));
 	const backOff = withClass(top, "plain-words-switch")[0];
 	assert.ok(backOff === words, "the same switch stands after the tap, kept across the refresh");
-	assert.deepEqual([backOff.textContent, backOff.attributes.get("aria-pressed")], ["Plain words off", "false"], "the switch now shows plain words off");
+	assert.deepEqual(told(backOff), [["Plain words", "Off"], "switch", "Plain words", "false"], "the same label, the word Off, and the switch now off");
 
 	await tap(backOff);
 	assert.deepEqual(screen.sent.map((each) => [each.path, each.body]), [["plain-words", { on: false }], ["plain-words", { on: true }]], "one tap on the standing off switch sends on again");

@@ -295,9 +295,14 @@ details details details { margin-left: var(--size-4); }
 /* While a limit stands at 0, what that means on its own line under the control, through every refresh. */
 #global .global-limit .limit-zero { flex: 1 1 100%; margin-top: var(--size-1); }
 #global .global-limit .limit-zero:empty { display: none; }
-/* The plain words switch, first in the global section where it stands: one tap turns the layer off and on, so its target is at least 44 pixels high — a thumb's height, not the smaller height the floor and limits share — and its refusal stands on its own line inside its row, as a limit's does. */
+/* The plain words switch, first in the global section where it stands: one tap turns the layer off and on, so its target is at least 44 pixels high — a thumb's height, not the smaller height the floor and limits share — and its refusal stands on its own line inside its row, as a limit's does. On and off differ by where the thumb stands, by whether the track is filled, and by the word beside it, so colour is never the only sign; the word keeps one width, so a tap does not move the control's edge. */
 #global .global-plain-words { display: flex; flex-wrap: wrap; align-items: center; margin-top: var(--size-1); }
-#global button.plain-words-switch { height: auto; min-height: 44px; }
+#global button.plain-words-switch { display: inline-flex; align-items: center; gap: var(--size-2); height: auto; min-height: 44px; margin-left: var(--size-2); }
+.switch-track { box-sizing: border-box; display: flex; width: 2.5rem; height: 1.5rem; padding: 2px; border: var(--border-size-2) solid var(--ink); border-radius: var(--radius-round); background: var(--surface); }
+.switch-thumb { height: 100%; aspect-ratio: 1; border-radius: var(--radius-round); background: var(--ink); }
+[aria-checked="true"] .switch-track { justify-content: flex-end; background: var(--ink); }
+[aria-checked="true"] .switch-thumb { background: var(--surface); }
+.switch-word { min-width: 2em; text-align: left; }
 #global .global-plain-words .global-message { flex: 1 1 100%; margin-top: var(--size-1); }
 summary select, summary button { font-size: var(--font-size-1); height: var(--control-height); margin-left: var(--size-1); box-shadow: var(--shadow-2); }
 summary button { padding: 0 var(--size-1); }

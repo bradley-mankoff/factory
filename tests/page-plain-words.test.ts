@@ -20,7 +20,7 @@ import { servePage } from "./fixtures/page-server.ts";
 
 const task = (id: string): Bead => ({ id, title: `Bead ${id}`, issue_type: "task", parent: "alpha-root" });
 
-type SwitchBox = { x: number; y: number; width: number; height: number; right: number; text: string; pressed: string | null };
+type SwitchBox = { x: number; y: number; width: number; height: number; right: number; word: string; checked: string | null; thumb: number; fill: string };
 
 /** The plain words switch as the browser drew it, or false where no switch stands yet. */
 const switchBox = async (page: Page): Promise<SwitchBox | false> => {
@@ -31,7 +31,12 @@ const switchBox = async (page: Page): Promise<SwitchBox | false> => {
 	return found.evaluate((element) => {
 		const rect = element.getBoundingClientRect();
 
-		return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, right: rect.right, text: element.textContent ?? "", pressed: element.getAttribute("aria-pressed") };
+		const track = element.querySelector(".switch-track");
+		const thumb = element.querySelector(".switch-thumb");
+
+		if (!track || !thumb) {throw new Error("the switch has no track or no thumb");}
+
+		return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, right: rect.right, word: element.textContent ?? "", checked: element.getAttribute("aria-checked"), thumb: thumb.getBoundingClientRect().x - track.getBoundingClientRect().x, fill: getComputedStyle(track).backgroundColor };
 	});
 };
 
@@ -53,10 +58,10 @@ void test("the plain words switch fits at phone width with a target at least 44 
 	const standing = await until("the plain words switch standing on", async () => {
 		const box = await switchBox(page);
 
-		return box && box.pressed === "true" ? box : false;
+		return box && box.checked === "true" ? box : false;
 	});
 
-	assert.deepEqual(standing.text, "Plain words on", "the switch shows plain words on");
+	assert.equal(standing.word, "On", "the switch shows plain words on");
 	assert.ok(standing.height >= 44, `the switch target is at least 44 pixels high, and is ${standing.height}`);
 	assert.ok(standing.x >= 0 && standing.right <= 375, `the switch fits inside the phone width, from ${standing.x} to ${standing.right} of 375`);
 	assert.ok(standing.width > 0 && standing.y >= 0, "the switch stands on the page a phone shows first");
@@ -66,10 +71,12 @@ void test("the plain words switch fits at phone width with a target at least 44 
 	const off = await until("the switch standing off after one tap", async () => {
 		const box = await switchBox(page);
 
-		return box && box.pressed === "false" ? box : false;
+		return box && box.checked === "false" ? box : false;
 	});
 
-	assert.deepEqual(off.text, "Plain words off", "one tap turns the switch off where he stands");
+	assert.equal(off.word, "Off", "one tap turns the switch off where he stands");
+	assert.ok(standing.thumb > off.thumb, `the thumb stands further along when on: ${standing.thumb} against ${off.thumb}`);
+	assert.notEqual(standing.fill, off.fill, "and the track is filled differently");
 	assert.ok(off.height >= 44, `the off switch is still at least 44 pixels high, and is ${off.height}`);
 	assert.doesNotMatch(profile(), /PLAIN_WORDS=on/, "the tap wrote off in the Profile");
 
@@ -77,7 +84,7 @@ void test("the plain words switch fits at phone width with a target at least 44 
 	await until("the switch standing on after a second tap", async () => {
 		const box = await switchBox(page);
 
-		return box && box.pressed === "true" ? box : false;
+		return box && box.checked === "true" ? box : false;
 	});
 	assert.match(profile(), /PLAIN_WORDS=on/, "a second tap wrote on again in the Profile");
 });

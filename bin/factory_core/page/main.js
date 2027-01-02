@@ -1826,15 +1826,31 @@ function renderGlobal(data, container) {
     // sends the other standing, on or off.
     const plainRow = document.createElement('div');
     plainRow.className = 'global-plain-words';
+    // A switch, and not a button whose words change: beside the go button, "Plain words off"
+    // reads as an action. Its label stands still, and a screen reader is told the state.
+    const plainLabel = document.createElement('span');
+    plainLabel.textContent = 'Plain words';
     const plainButton = document.createElement('button');
     plainButton.type = 'button';
     plainButton.className = 'plain-words-switch';
+    plainButton.setAttribute('role', 'switch');
+    plainButton.setAttribute('aria-label', 'Plain words');
+    const track = document.createElement('span');
+    track.className = 'switch-track';
+    const thumb = document.createElement('span');
+    thumb.className = 'switch-thumb';
+    const plainWord = document.createElement('span');
+    plainWord.className = 'switch-word';
+    track.append(thumb);
+    plainButton.append(track);
+    plainButton.append(plainWord);
     const plainMessage = document.createElement('span');
     plainMessage.className = 'global-message small-message';
+    plainRow.append(plainLabel);
     plainRow.append(plainButton);
     plainRow.append(plainMessage);
     const plainEntry = { message: plainMessage, on: false };
-    globalEntry = { floorRow, control, message, runsLimit, projectsLimit, plainRow, plainButton, plainEntry };
+    globalEntry = { floorRow, control, message, runsLimit, projectsLimit, plainRow, plainButton, plainWord, plainEntry };
     go.onclick = async () => { await sendGoAll(globalEntry); };
 
     plainButton.onclick = async () => { await sendPlainWords(plainEntry, plainEntry.on !== true); };
@@ -1880,8 +1896,8 @@ function renderGlobal(data, container) {
   if (plainStands) {
     placeAt(container, globalEntry.plainRow, 0);
     globalEntry.plainEntry.on = data.plain_words === 'on';
-    globalEntry.plainButton.textContent = globalEntry.plainEntry.on ? 'Plain words on' : 'Plain words off';
-    globalEntry.plainButton.setAttribute('aria-pressed', globalEntry.plainEntry.on ? 'true' : 'false');
+    globalEntry.plainWord.textContent = globalEntry.plainEntry.on ? 'On' : 'Off';
+    globalEntry.plainButton.setAttribute('aria-checked', String(globalEntry.plainEntry.on));
   } else if (globalEntry.plainRow.parentNode) {
     globalEntry.plainRow.remove();
   }
