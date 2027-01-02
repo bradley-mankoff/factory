@@ -42,7 +42,7 @@ const withoutWaited = (items: Array<LiveWaiting>) => items.map((item) => {
 	return rest;
 });
 
-/** The seconds the door allows one read in the two hanging-read tests: wide, so a busy Mac cuts off
+/** The seconds the door allows one read in the tests where a read hangs: wide, so a busy Mac cuts off
  * no healthy read, and well short of the 60 seconds the hanging read takes. */
 const READ_ALLOWED_SECONDS = "10";
 
@@ -826,8 +826,8 @@ void test("when only a project's ready read is cut off, its Asks still stand and
 
 	writeFileSync(join(mac.home, "projects", "slowready", ".beads", "slow.json"), JSON.stringify({ ready: 60 }));
 
-	const door = await serveDoor(mac, { FACTORY_ASKS_READ_TIMEOUT_SECONDS: "2" });
-	const { status, state, body } = await door.callState(await door.signIn());
+	const door = await serveDoor(mac, { FACTORY_ASKS_READ_TIMEOUT_SECONDS: READ_ALLOWED_SECONDS });
+	const { status, state, body } = await hangLimit().untilEnded(door.callState(await door.signIn()), "the answer while one project's ready read hangs");
 	assert.equal(status, 200, body);
 	assert.ok(state);
 
@@ -958,7 +958,9 @@ void test("ready work kept by signature is read again once its deferral passes, 
 	const door = await serveDoor(mac);
 	const token = await door.signIn();
 
-	const soonDeferred = mac.beads("alpha").map((bead) => bead.id === "alpha-epic" ? { ...bead, defer_until: new Date(Date.now() + 8000).toISOString() } : bead);
+	// A minute off, so that a busy Mac's first answer still comes before it.
+	const deferredUntil = Date.now() + 60_000;
+	const soonDeferred = mac.beads("alpha").map((bead) => bead.id === "alpha-epic" ? { ...bead, defer_until: new Date(deferredUntil).toISOString() } : bead);
 	writeFileSync(join(alpha, ".beads", "stand-in.json"), JSON.stringify(soonDeferred));
 
 	const first = await door.callState(token);
@@ -966,7 +968,7 @@ void test("ready work kept by signature is read again once its deferral passes, 
 	assert.ok(first.state);
 	assert.ok((first.state.out_of_work ?? []).includes("alpha"), `alpha is out of work while its Epic stands deferred: ${JSON.stringify(first.state.out_of_work)}`);
 
-	await new Promise((resolve) => { setTimeout(resolve, 9000); });
+	await new Promise((resolve) => { setTimeout(resolve, deferredUntil + 1000 - Date.now()); });
 
 	const second = await door.callState(token);
 	assert.equal(second.status, 200, second.body);
