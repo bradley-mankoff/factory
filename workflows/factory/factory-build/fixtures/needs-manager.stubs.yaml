@@ -4,6 +4,7 @@ prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "mark
 fixture:
   reached: [rounds, verdict, tell-project-manager]
   iteration-stubs:
+    round-open: [""]
     work: ["Added subtract() with a test."]
     git-config: ["git-config-guard: no guarded shared git config key changed."]
     checks: ["CHECKS PASSED"]

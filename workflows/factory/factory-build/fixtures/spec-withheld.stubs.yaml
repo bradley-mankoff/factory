@@ -2,6 +2,7 @@ bead: "fac-1 · Add subtraction [P2 · OPEN]"
 prompts: '{"work": "Build test first.", "review_spec": "Review the spec.", "marker_work": "FLOWS {}", "marker_mend": "FLOWS {}"}'
 fixture:
   iteration-stubs:
+    round-open: [""]
     work: ["Added subtract() without a test."]
     git-config: ["git-config-guard: no guarded shared git config key changed."]
     checks: ["CHECKS PASSED"]

@@ -45,7 +45,15 @@ nodes:
       on_exhausted: complete
       until_bash: 'next=$verdict.output.next; [ "$next" != rework ]'
       nodes:
+        # pi-flows only ever appends the failed checks and a resumed Run keeps its artifacts, so
+        # each round, a resumed one included, starts without an earlier pass's. The flows start
+        # tree stays: a resumed pass that finds its work committed needs it for changed-files.
+        - id: round-open
+          bash: |
+            rm -f "$ARTIFACTS_DIR/flows-failed.txt"
+
         - id: work
+          depends_on: [round-open]
           context: same
           model: ["@work", medium]
           # interactive lets the flow-check-heartbeat extension tell Archon the node is alive while its
