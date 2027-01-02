@@ -11,11 +11,25 @@ holds a slot or waits for one (factory_core/check_slots.py).
 **The hold** is a `caffeinate -i -t` process, so the screen may still turn off. A look that finds
 work starts a new one and then ends the one before, so there is no gap and never more than one. It
 ends by itself three minutes later, so a program that dies leaves nothing holding the Mac awake. A
-look that finds no work ends it at once.
+look that finds no work ends it at once, save after a full check: then each look renews it until
+Archon is next asked, two minutes at most (below).
+
+**The closed lid** is a second hold: macOS's own request from a plain user, which needs no password.
+It is asked again at every look that renews the first, and given back with it, or at the first look
+after the first has run out. It does not end with the program that asked for it, only with a restart
+of the Mac, so it is written down before it is asked for, and a later look gives back what a program
+that died left behind.
+
+**Sent to sleep.** A Mac with its lid closed is sent to sleep when the lid is given back because
+Archon says no Run is going, and at each look on a low battery once the Runs need no longer be held
+for. Never with the lid open, and never while it has power and an outside screen in use. What cannot be
+read about the lid, the power or the screens keeps it from being sent.
 
 **Archon** is asked which Runs are going at most once in two minutes, because one asking costs about
 2.4 seconds of processor time, and not at all while a check holds the Mac anyway. When it cannot say,
 its last answer stands: a hold for Runs is neither renewed nor given back, and runs out by itself.
+A Run may have started while a check held the Mac, so after a check the Mac is held as for a Run
+until Archon is next asked.
 
 **A low battery** is under 20% with no power connected (factory_core/power.py). Each running Run
 is then asked to pause, once, which Archon does before the Run's next step. The Mac stays held until
@@ -29,12 +43,13 @@ name is, so not one that waits at a Human gate or that somebody else paused. One
 looked at again, at most once in two minutes, and one that ended is forgotten. A power that cannot
 be read pauses and resumes nothing.
 
-keep-awake.json in the Factory's folder holds Archon's last answer, the hold's process number, the
-ids of the Runs paused for the battery, and since when it has been low. Each id is written before
-its pause is asked, so a restart of the Mac loses none.
+keep-awake.json in the Factory's folder holds Archon's last answer, the hold's process number and
+end, whether the lid is held, the ids of the Runs paused for the battery, and since when it has been
+low. Each id is written before its pause is asked, so a restart of the Mac loses none.
 FACTORY_KEEP_AWAKE_ASK_SECONDS names other than two minutes, and FACTORY_KEEP_AWAKE_NOW the time
 of a look in seconds, both for tests alone.
 """
+import ctypes
 import json
 import os
 import signal
@@ -50,7 +65,11 @@ from factory_core.reads import run_bounded
 
 STATE = os.path.join(FACTORY_ROOT, "keep-awake.json")
 # Longer than the two minutes between askings, so one that fails does not drop the hold at once.
-HOLD = ["caffeinate", "-i", "-t", "180"]
+HOLD_SECONDS = 180
+HOLD = ["caffeinate", "-i", "-t", str(HOLD_SECONDS)]
+IOKIT = "/System/Library/Frameworks/IOKit.framework/IOKit"
+# kPMSetClamshellSleepState, of IOKit's root power domain.
+LID_SELECTOR = 12
 ASK_SECONDS = 120.0
 ARCHON_SECONDS = 30.0
 # How long the Mac is held on a low battery for the Runs to pause.
@@ -72,10 +91,63 @@ def release(state):
             os.kill(pid, signal.SIGTERM)
 
 
+def ask_lid(held):
+    """Asks macOS to stay awake with the lid closed, or gives that back. Whether it accepted."""
+    iokit = ctypes.CDLL(IOKIT)
+    # A Mach port is a 32-bit number.
+    iokit.IOPMFindPowerManagement.argtypes = [ctypes.c_uint32]
+    iokit.IOPMFindPowerManagement.restype = ctypes.c_uint32
+    iokit.IOConnectCallScalarMethod.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p]
+    iokit.IOServiceClose.argtypes = [ctypes.c_uint32]
+    connection = iokit.IOPMFindPowerManagement(0)
+    value = ctypes.c_uint64(int(held))
+    said = iokit.IOConnectCallScalarMethod(connection, LID_SELECTOR, ctypes.byref(value), 1, None, None)
+    iokit.IOServiceClose(connection)
+    if said != 0:
+        print(f"keep-awake: macOS refused to {'hold' if held else 'give back'} the closed lid: {said:#x}", file=sys.stderr)
+    return said == 0
+
+
 def hold(state):
     new = subprocess.Popen(HOLD, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     release(state)
-    state["pid"] = new.pid
+    state.update(pid=new.pid, until=now() + HOLD_SECONDS, lid=True)
+    save(state)
+    ask_lid(True)
+
+
+def end_hold(state):
+    """Ends both holds. Whether the closed lid was held and now is not."""
+    release(state)
+    if not state.get("lid") or not ask_lid(False):
+        return False
+    del state["lid"]
+    return True
+
+
+def answered(command):
+    """What the command printed, or None when it did not say."""
+    said = run_bounded(command, default_timeout=10)
+    return said.stdout if said is not None and said.returncode == 0 else None
+
+
+def outside_screen():
+    """Whether a screen besides the built-in one is in use, or None when macOS does not say."""
+    try:
+        cards = json.loads(answered(["system_profiler", "SPDisplaysDataType", "-json"]) or "")["SPDisplaysDataType"]
+    except (ValueError, KeyError):
+        return None
+    return any(screen.get("spdisplays_connection_type") != "spdisplays_internal" for card in cards for screen in card.get("spdisplays_ndrvs", []))
+
+
+def sleep_if_closed(read):
+    """Sends the Mac to sleep if its lid is closed and it does not work on an outside screen with
+    power. `read` is the power, or None when pmset did not say."""
+    if read is None or '"AppleClamshellState" = Yes' not in (answered(["ioreg", "-r", "-k", "AppleClamshellState", "-d", "1"]) or ""):
+        return
+    if read.connected and outside_screen() is not False:
+        return
+    run_bounded(["pmset", "sleepnow"], default_timeout=10)
 
 
 def now():
@@ -111,14 +183,22 @@ def ask_archon(state, archon):
     return found
 
 
+def none_going(state):
+    """Whether Archon, at the last asking, said that no Run is pending or running."""
+    return state.get("runs") is False and not state.get("unsaid")
+
+
 def hold_for_runs(state):
+    """Holds for the Runs Archon last named. Whether the closed lid was given back instead: none is
+    going, or Archon has not said for as long as a hold lasts."""
     if state.get("runs") and not state.get("unsaid"):
         hold(state)
-    elif state.get("runs") is False:
-        release(state)
+    elif state.get("runs") is False or now() >= state.get("until", 0):
+        return end_hold(state)
+    return False
 
 
-def pause_runs(state):
+def pause_runs(state, read):
     """A look on a low battery."""
     if "low" not in state:
         state["low"] = {"since": now(), "asked": []}
@@ -131,8 +211,9 @@ def pause_runs(state):
         save(state)
         if runs.pause(archon, run.id, PAUSER, ARCHON_SECONDS):
             low["asked"].append(run.id)
-    if now() - low["since"] >= PAUSING_SECONDS:
-        release(state)
+    if now() - low["since"] >= PAUSING_SECONDS or none_going(state):
+        end_hold(state)
+        sleep_if_closed(read)
     else:
         hold_for_runs(state)
 
@@ -167,16 +248,19 @@ def resume_runs(state):
 def look(state):
     read = power.read()
     if read is not None and read.low:
-        pause_runs(state)
+        pause_runs(state, read)
         return
     if read is not None and state.pop("low", None):
         state.pop("asked_at", None)
         state.pop("resume_asked_at", None)
     if check_slots.any_held():
+        # A Run may have started since Archon was asked, so it is held for until the next asking.
+        state["runs"] = True
         hold(state)
     else:
         ask_archon(state, runs.find_archon())
-        hold_for_runs(state)
+        if hold_for_runs(state) and none_going(state):
+            sleep_if_closed(read)
     if read is not None:
         # The hold is written down first, because a resume can take a while.
         save(state)

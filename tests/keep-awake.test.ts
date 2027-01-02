@@ -1,6 +1,6 @@
 /**
  * bin/keep-awake, one look at a time as its login job makes it, on a person's home with the stand-in
- * Archon, pmset and caffeinate, and beside the real bin/full-check. Its job is in the install tests.
+ * Archon, pmset, caffeinate, ioreg, system_profiler and call to macOS, and beside the real bin/full-check. Its job is in the install tests.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -479,4 +479,151 @@ void test("a Run in a worktree of its own is resumed from the project's main che
 
 	const resumed = promised<{ folder: string }>(readFileSync(join(dirname(mac.home), "stand-ins", `started-${run.id}.json`), "utf8"));
 	assert.equal(resumed.folder, realpathSync(checkout));
+});
+
+/** What macOS was asked about the closed lid, oldest first: selector 12 with 1 holds, with 0 gives back. */
+const lid = (mac: Home): Array<string> => mac.log("lid").split("\n").filter(Boolean);
+
+const slept = (mac: Home): boolean => mac.log("pmset").split("\n").includes("sleepnow");
+
+void test("with a running Run the lid is held at every look, and with none it is given back once", () => {
+	const mac = home();
+	mac.runs([aRun("running")]);
+	look(mac);
+	look(mac);
+	assert.deepEqual(lid(mac), ["12 1", "12 1"]);
+
+	mac.runs([]);
+	look(mac);
+	look(mac);
+
+	assert.deepEqual(lid(mac), ["12 1", "12 1", "12 0"]);
+	assert.equal(slept(mac), false, "the lid is open");
+});
+
+void test("a Mac that never had work is asked nothing about its lid, and is not sent to sleep", () => {
+	const mac = home();
+	mac.stand("lid-closed", "");
+
+	look(mac);
+
+	assert.deepEqual([lid(mac), slept(mac)], [[], false]);
+});
+
+const power = {
+	battery: pmsetSays("Battery Power", "60%; discharging; 3:00 remaining"),
+	plugged: pmsetSays("AC Power"),
+	unread: "pmset: error\n",
+};
+
+for (const [name, says, outside, sleeps] of [
+	["on battery", power.battery, false, true],
+	["on battery beside an outside screen", power.battery, true, true],
+	["with power connected and no outside screen", power.plugged, false, true],
+	["with power connected and an outside screen in use", power.plugged, true, false],
+	["with a power that cannot be read", power.unread, false, false],
+] as const) {
+	void test(`when the last work ends with the lid closed ${name}, the Mac is ${sleeps ? "" : "not "}sent to sleep`, () => {
+		const mac = home();
+		mac.runs([aRun("running")]);
+		mac.stand("pmset-batt", says);
+		mac.stand("lid-closed", "");
+
+		if (outside) {mac.stand("outside-screen", "");}
+
+		look(mac);
+		assert.equal(slept(mac), false, "not while a Run is going");
+		mac.runs([]);
+		look(mac);
+
+		assert.deepEqual([lid(mac).at(-1), slept(mac)], ["12 0", sleeps]);
+	});
+}
+
+for (const closed of [true, false]) {
+	const name = closed ? "closed" : "open";
+
+	void test(`on battery at 19% with the lid ${name}, once the Runs are paused the Mac is ${closed ? "" : "not "}sent to sleep`, () => {
+		const mac = home();
+
+		if (closed) {mac.stand("lid-closed", "");}
+
+		mac.runs(twoRunning);
+		mac.stand("pmset-batt", low);
+		look(mac);
+		assert.deepEqual([lid(mac), slept(mac)], [["12 1"], false], "held while they pause");
+		stepEnds(mac, aRun("running").id, OTHER);
+		look(mac);
+
+		assert.deepEqual([lid(mac).at(-1), slept(mac)], ["12 0", closed]);
+	});
+
+	void test(`on battery at 19% with the lid ${name} and a Run that does not pause, the Mac is ${closed ? "" : "not "}sent to sleep after five minutes`, () => {
+		const mac = home();
+
+		if (closed) {mac.stand("lid-closed", "");}
+
+		mac.runs([aRun("running")]);
+		mac.stand("pmset-batt", low);
+		look(mac, { FACTORY_KEEP_AWAKE_NOW: "1000" });
+		look(mac, { FACTORY_KEEP_AWAKE_NOW: "1299" });
+		assert.equal(slept(mac), false);
+
+		look(mac, { FACTORY_KEEP_AWAKE_NOW: "1300" });
+
+		assert.deepEqual([lid(mac).at(-1), slept(mac)], ["12 0", closed]);
+	});
+}
+
+void test("a look after the program was killed while holding the lid, with no work left, gives the lid back", async () => {
+	const mac = home();
+	mac.runs([aRun("running")]);
+	// Killed as soon as macOS is asked, before the look could write anything more.
+	mac.stand("lid-kills", "");
+	assert.notEqual(mac.run("keep-awake").status, 0);
+	rmSync(join(dirname(mac.home), "stand-ins", "lid-kills"));
+	await settled(mac, 1);
+
+	mac.runs([]);
+	look(mac);
+
+	assert.deepEqual(lid(mac), ["12 1", "12 0"]);
+});
+
+void test("while Archon cannot say, the lid is given back when the caffeinate hold has run out, and not before, and the closed Mac is not sent to sleep", () => {
+	const mac = home();
+	mac.runs([aRun("running")]);
+	mac.stand("lid-closed", "");
+	look(mac, { FACTORY_KEEP_AWAKE_NOW: "1000" });
+	mac.stand("archon-broken", "");
+	look(mac, { FACTORY_KEEP_AWAKE_NOW: "1179" });
+	assert.deepEqual(lid(mac), ["12 1"]);
+
+	look(mac, { FACTORY_KEEP_AWAKE_NOW: "1180" });
+
+	assert.deepEqual([lid(mac), slept(mac)], [["12 1", "12 0"], false]);
+});
+
+void test("after a full check the Mac stays held until Archon is due to be asked, and is sent to sleep once it says no Run is going", async (context) => {
+	const mac = home();
+	const release = join(mac.home, "release");
+	context.after(() => {writeFileSync(release, "");});
+	const at = (seconds: string): void => {look(mac, { FACTORY_KEEP_AWAKE_ASK_SECONDS: "", FACTORY_KEEP_AWAKE_NOW: seconds });};
+
+	at("1000");
+	const asked = mac.log("archon");
+	const running = fullCheck(mac, release);
+	await running.began();
+	mac.stand("lid-closed", "");
+	at("1030");
+	writeFileSync(release, "");
+	await running.ended;
+
+	at("1060");
+	at("1119");
+	assert.equal(mac.log("archon"), asked, "not asked again within two minutes");
+	assert.deepEqual([lid(mac), slept(mac)], [["12 1", "12 1", "12 1"], false]);
+
+	at("1120");
+	assert.deepEqual([lid(mac).at(-1), slept(mac)], ["12 0", true]);
 });
