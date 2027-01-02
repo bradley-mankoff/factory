@@ -13,6 +13,10 @@ come back empty, as bd's do where the caller's repo has the contributor role and
 contributors to a store of their own. A linked worktree's Beads are its main checkout's. A folder with
 the file `.beads/broken` answers as a Beads database that cannot be read. `.beads/slow.json` names calls
 that take that many seconds first, by verb or by verb and Bead: {"list": 5, "comments alpha-2": 5}.
+`slow.json` may also hold `mark: true`, writing each call's verb to `.beads/slow-begun` before it sleeps
+and to `.beads/slow-finished` after, and `hold: {"export": 8}`, holding a named verb's call until that
+many calls of the verb have begun in `$STAND_INS`, writing how many had begun when they were let go to
+`bd-hold-<verb>.reached` there; either hook leaves the answer itself unchanged.
 When `BD_CALLS_LOG` names a file, every call is appended there as one line of its arguments, before any
 refusal, so a test can count how often a caller asked. A project's lessons (`memories`, `remember`)
 stand in `.beads/stand-in-memories.json` beside the Beads, as {key: text}.
@@ -215,7 +219,29 @@ store = os.environ.get("BD_STATE") or os.path.join(repo, ".beads", "stand-in.jso
 if os.path.exists(os.path.join(repo, ".beads", "slow.json")):
     with open(os.path.join(repo, ".beads", "slow.json"), encoding="utf8") as handle:
         slow = json.load(handle)
+    if slow.get("mark"):
+        with open(os.path.join(repo, ".beads", "slow-begun"), "a", encoding="utf8") as handle:
+            handle.write(verb + "\n")
+    shared = os.environ.get("STAND_INS")
+    until_begun = (slow.get("hold") or {}).get(verb)
+    if until_begun and shared:
+        begun = os.path.join(shared, f"bd-hold-{verb.replace(' ', '-')}.begun")
+        with open(begun, "a", encoding="utf8") as handle:
+            handle.write(f"{os.getpid()}\n")
+        while os.path.isdir(shared):
+            try:
+                with open(begun, encoding="utf8") as handle:
+                    begun_count = sum(1 for _line in handle)
+            except OSError:
+                break
+            if begun_count >= int(until_begun):
+                replace(os.path.join(shared, f"bd-hold-{verb.replace(' ', '-')}.reached"), f"{begun_count}\n")
+                break
+            time.sleep(0.02)
     time.sleep(max(slow.get(args[0], 0), slow.get(" ".join(args[:2]), 0)))
+    if slow.get("mark"):
+        with open(os.path.join(repo, ".beads", "slow-finished"), "a", encoding="utf8") as handle:
+            handle.write(verb + "\n")
 if os.path.exists(os.path.join(repo, ".beads", "broken")):
     sys.exit("Error: the Beads database could not be read")
 if not os.path.exists(store):

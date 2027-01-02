@@ -7,13 +7,14 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { factoryHome, promised } from "./fixtures/factory-home.ts";
 import type { Json } from "./fixtures/factory-home.ts";
 import { doorEnv, freeDoorPort, serveDoor } from "./fixtures/door-server.ts";
 import type { LiveWaiting } from "./fixtures/door-server.ts";
+import { hangLimit } from "./fixtures/hang-limit.ts";
 
 const root = join(import.meta.dirname, "..");
 
@@ -40,6 +41,13 @@ const withoutWaited = (items: Array<LiveWaiting>) => items.map((item) => {
 
 	return rest;
 });
+
+/** The seconds the door allows one read in the tests where a read hangs: wide, so a busy Mac cuts off
+ * no healthy read, and well short of the 60 seconds the hanging read takes. */
+const READ_ALLOWED_SECONDS = "10";
+
+/** The lines of the file at `path`, or none where it stands not: evidence a stand-in wrote, or did not. */
+const linesOf = (path: string): Array<string> => existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : [];
 
 
 void test("without a token, with a wrong token and with another GitHub account, a client gets no tool list and no fact", async () => {
@@ -284,7 +292,7 @@ void test("with a project's git repository unreadable, the answer names live for
 	assert.deepEqual(doorLive.waiting.map((item) => item.id), ["alpha-epic"], "the readable project's landed work still comes, and gamma's does not stand as none waited");
 });
 
-void test("a Beads read cut off at the time limit is named, and the answer comes back in time", async () => {
+void test("a Beads read cut off at the time limit is named, and the answer comes back while that read is still hanging", async () => {
 	const mac = factoryHome();
 	const alpha = mac.project("alpha", { beads: [{ id: "alpha-ask", title: "Ask bead", status: "in_progress" }] });
 	const beta = mac.project("beta", { beads: [{ id: "beta-ask", title: "Ask bead", status: "in_progress" }] });
@@ -294,18 +302,17 @@ void test("a Beads read cut off at the time limit is named, and the answer comes
 		assert.equal(asked.status, 0, asked.stderr);
 	}
 
-	// Alpha's one export read takes 25 seconds; the door's reads run under the same two-second
-	// per-read bound factory asks allows through the environment.
-	writeFileSync(join(alpha, ".beads", "slow.json"), JSON.stringify({ export: 25 }));
-	mac.env["FACTORY_ASKS_READ_TIMEOUT_SECONDS"] = "2";
+	// Alpha's one export read takes 60 seconds, longer than the door allows one read. The mark lets the stand-in say
+	// afterwards whether that read ever finished, which is how this test judges the answer's timing.
+	writeFileSync(join(alpha, ".beads", "slow.json"), JSON.stringify({ export: 60, mark: true }));
+	mac.env["FACTORY_ASKS_READ_TIMEOUT_SECONDS"] = READ_ALLOWED_SECONDS;
 
 	const door = await serveDoor(mac);
-	const started = Date.now();
-	const { status, state, body } = await door.callState(await door.signIn());
-	const elapsed = Date.now() - started;
+	const { status, state, body } = await hangLimit().untilEnded(door.callState(await door.signIn()), "the answer while alpha's export read hangs");
 	assert.equal(status, 200, body);
-	assert.ok(Number.isFinite(elapsed) && elapsed < 20_000, `the answer came back inside its bound, not after alpha's 25-second read: ${elapsed}ms`);
 	assert.ok(state);
+	assert.ok(linesOf(join(alpha, ".beads", "slow-begun")).includes("export"), "alpha's export read began");
+	assert.ok(!linesOf(join(alpha, ".beads", "slow-finished")).includes("export"), "alpha's export read had not finished when the answer came back, so the answer did not wait for it to end");
 
 	const unreadable = state.unreadable ?? [];
 	assert.ok(
@@ -689,7 +696,7 @@ void test("a key planted in the open question is blanked, and no owner, author o
 	assert.ok(!sent.includes('"created_by"'), "no answer holds a created_by field at any depth");
 });
 
-void test("with 24 projects whose Beads reads each take a second, the first answer reads them side by side within 15 seconds and a second answer with nothing changed within 5, reading no project's Beads again", async () => {
+void test("with 24 projects held at the stand-in until eight reads of a kind have begun, the first answer reads them side by side and a second answer with nothing changed reads none again", async () => {
 	const mac = factoryHome();
 	const names = Array.from({ length: 24 }, (_each, index) => `proj${String(index + 1).padStart(2, "0")}`);
 
@@ -697,7 +704,9 @@ void test("with 24 projects whose Beads reads each take a second, the first answ
 		const folder = mac.project(name, { beads: [{ id: `${name}-ask`, title: "Ask bead", status: "in_progress" }] });
 		const asked = mac.run("factory", ["ask", `${name}-ask`, "decision", `Question for ${name}?`], { cwd: folder });
 		assert.equal(asked.status, 0, asked.stderr);
-		writeFileSync(join(folder, ".beads", "slow.json"), JSON.stringify({ export: 1, list: 1, ready: 1, show: 1, comments: 1, label: 1 }));
+		// Each read is held at the stand-in until eight of its kind have begun there, so the read
+		// can go on only if the door began the others while it waited; a serial door hangs there.
+		writeFileSync(join(folder, ".beads", "slow.json"), JSON.stringify({ hold: { export: 8, ready: 8 } }));
 
 		return folder;
 	});
@@ -709,28 +718,26 @@ void test("with 24 projects whose Beads reads each take a second, the first answ
 	const exportsRead = () => mac.log("bd").split("\n").filter((line) => line === "export").length;
 	const readyReads = () => mac.log("bd").split("\n").filter((line) => line.startsWith("ready ")).length;
 
-	const firstStart = Date.now();
-	const first = await door.callState(token);
-	const firstElapsed = Date.now() - firstStart;
+	const hang = hangLimit();
+	const first = await hang.untilEnded(door.callState(token), "the first answer over 24 projects whose reads are held at the stand-in");
 	assert.equal(first.status, 200, first.body);
 	assert.ok(first.state);
-	assert.ok(firstElapsed < 15_000, `the first answer came within 15 seconds though 24 one-second Beads reads stand in it: ${firstElapsed}ms`);
 	assert.deepEqual((first.state.asks ?? []).map((each) => each.project), names, "every project's question stands in the first answer");
 	assert.equal(exportsRead(), 24, "each project's Beads were read once for the whole answer");
 	assert.equal(readyReads(), 24, "each project's ready work was asked of bd once, side by side");
+	const begunAtLetGo = (verb: string): number => Number(linesOf(join(mac.env.STAND_INS ?? "", `bd-hold-${verb}.reached`))[0] ?? 0);
+	assert.ok(begunAtLetGo("export") >= 8, "the stand-in let the export reads go on only once eight of them had begun, so the door read the projects side by side");
+	assert.ok(begunAtLetGo("ready") >= 8, "the stand-in let the ready reads go on only once eight of them had begun, so the door asked the projects side by side");
 
-	const secondStart = Date.now();
-	const second = await door.callState(token);
-	const secondElapsed = Date.now() - secondStart;
+	const second = await hang.untilEnded(door.callState(token), "the second answer over 24 projects with nothing changed");
 	assert.equal(second.status, 200, second.body);
 	assert.ok(second.state);
-	assert.ok(secondElapsed < 5000, `a second answer with nothing changed came within 5 seconds: ${secondElapsed}ms`);
 	assert.deepEqual((second.state.asks ?? []).map((each) => each.project), names, "the second answer carries the same questions");
 	assert.equal(exportsRead(), 24, "no project's Beads were read again while its store stood unchanged");
 	assert.equal(readyReads(), 24, "no project's ready work was asked of bd again while its store stood unchanged");
 });
 
-void test("with every Archon queue answer taking a second, the first answer still comes within 15 seconds, and a paused Run's gate still stands in it", async () => {
+void test("with every Archon queue answer taking a second and 24 projects, Archon is asked for the paused Run's project's queue alone, and a paused Run's gate and every project's question stand in the answer", async () => {
 	const mac = factoryHome();
 	const names = Array.from({ length: 24 }, (_each, index) => `proj${String(index + 1).padStart(2, "0")}`);
 
@@ -749,15 +756,13 @@ void test("with every Archon queue answer taking a second, the first answer stil
 	const door = await serveDoor(mac);
 	const token = await door.signIn();
 
-	const firstStart = Date.now();
-	const first = await door.callState(token);
-	const firstElapsed = Date.now() - firstStart;
+	const first = await hangLimit().untilEnded(door.callState(token), "the first answer while every Archon queue answer takes a second");
 
 	assert.equal(first.status, 200, first.body);
 	assert.ok(first.state);
-	assert.ok(firstElapsed < 15_000, `the first answer came within 15 seconds though every Archon queue answer takes a second and 24 projects stand in it: ${firstElapsed}ms`);
 	assert.deepEqual((first.state.asks ?? []).filter((each) => each.question?.startsWith("Question for")).map((each) => each.project), names, "every project's own question stands in the first answer");
 	assert.ok((first.state.asks ?? []).some((each) => each.question === "Gate question?"), "the paused Run's gate, asked of its project's queue alone, stands in the answer too");
+	assert.equal(mac.log("archon").split("\n").filter((line) => line.includes('"attention"')).length, 1, "Archon's queue was asked once, of the paused Run's project alone, not one after another for each of the 24 projects");
 });
 
 void test("a question put into one project between two answers stands in the second", async () => {
@@ -794,15 +799,15 @@ void test("one project whose Beads read hangs is named as unreadable, and the ot
 		assert.equal(asked.status, 0, asked.stderr);
 	}
 
-	writeFileSync(join(mac.home, "projects", "hanging", ".beads", "slow.json"), JSON.stringify({ export: 60, list: 60, ready: 60, show: 60, comments: 60, label: 60 }));
+	const hanging = join(mac.home, "projects", "hanging");
+	writeFileSync(join(hanging, ".beads", "slow.json"), JSON.stringify({ export: 60, list: 60, ready: 60, show: 60, comments: 60, label: 60, mark: true }));
 
-	const door = await serveDoor(mac, { FACTORY_ASKS_READ_TIMEOUT_SECONDS: "2" });
-	const started = Date.now();
-	const { status, state, body } = await door.callState(await door.signIn());
-	const elapsed = Date.now() - started;
+	const door = await serveDoor(mac, { FACTORY_ASKS_READ_TIMEOUT_SECONDS: READ_ALLOWED_SECONDS });
+	const { status, state, body } = await hangLimit().untilEnded(door.callState(await door.signIn()), "the answer while one project's Beads read hangs");
 	assert.equal(status, 200, body);
 	assert.ok(state);
-	assert.ok(elapsed < 15_000, `the answer came back though one project's Beads read hangs: ${elapsed}ms`);
+	assert.ok(linesOf(join(hanging, ".beads", "slow-begun")).includes("export"), "the hanging project's export read began");
+	assert.ok(!linesOf(join(hanging, ".beads", "slow-finished")).includes("export"), "the hanging project's export read had not finished when the answer came back, so the answer did not wait for it to end");
 	assert.deepEqual((state.asks ?? []).map((each) => each.project), ["healthyone", "healthytwo"], "the other projects' questions still come, and the hanging project's does not stand as none waiting");
 	assert.ok(
 		(state.unreadable ?? []).some((each) => each.detail.includes("hanging")),
@@ -821,8 +826,8 @@ void test("when only a project's ready read is cut off, its Asks still stand and
 
 	writeFileSync(join(mac.home, "projects", "slowready", ".beads", "slow.json"), JSON.stringify({ ready: 60 }));
 
-	const door = await serveDoor(mac, { FACTORY_ASKS_READ_TIMEOUT_SECONDS: "2" });
-	const { status, state, body } = await door.callState(await door.signIn());
+	const door = await serveDoor(mac, { FACTORY_ASKS_READ_TIMEOUT_SECONDS: READ_ALLOWED_SECONDS });
+	const { status, state, body } = await hangLimit().untilEnded(door.callState(await door.signIn()), "the answer while one project's ready read hangs");
 	assert.equal(status, 200, body);
 	assert.ok(state);
 
@@ -953,7 +958,9 @@ void test("ready work kept by signature is read again once its deferral passes, 
 	const door = await serveDoor(mac);
 	const token = await door.signIn();
 
-	const soonDeferred = mac.beads("alpha").map((bead) => bead.id === "alpha-epic" ? { ...bead, defer_until: new Date(Date.now() + 8000).toISOString() } : bead);
+	// A minute off, so that a busy Mac's first answer still comes before it.
+	const deferredUntil = Date.now() + 60_000;
+	const soonDeferred = mac.beads("alpha").map((bead) => bead.id === "alpha-epic" ? { ...bead, defer_until: new Date(deferredUntil).toISOString() } : bead);
 	writeFileSync(join(alpha, ".beads", "stand-in.json"), JSON.stringify(soonDeferred));
 
 	const first = await door.callState(token);
@@ -961,7 +968,7 @@ void test("ready work kept by signature is read again once its deferral passes, 
 	assert.ok(first.state);
 	assert.ok((first.state.out_of_work ?? []).includes("alpha"), `alpha is out of work while its Epic stands deferred: ${JSON.stringify(first.state.out_of_work)}`);
 
-	await new Promise((resolve) => { setTimeout(resolve, 9000); });
+	await new Promise((resolve) => { setTimeout(resolve, deferredUntil + 1000 - Date.now()); });
 
 	const second = await door.callState(token);
 	assert.equal(second.status, 200, second.body);
