@@ -15,7 +15,8 @@
  */
 import { spawnSync } from "node:child_process";
 
-const GIVE_UP_MS = 5000;
+// The variable is for the test that judges what is stopped: on a busy Mac one ps can take 5 seconds.
+const GIVE_UP_MS = Number(process.env.FACTORY_END_LEFTOVERS_GIVE_UP_MS) || 5000;
 const PAUSE_MS = 10;
 
 /** Set on the process and not in this module, because one pi can load an extension's module more

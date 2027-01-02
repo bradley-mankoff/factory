@@ -10,5 +10,5 @@
 - **Never start a Manager or open a herdr pane**: the herdr server is the person's own screen. By hand, use a server of your own, `herdr --session <name> server`, with `HERDR_SOCKET_PATH` set to its socket. A test puts a stand-in `herdr` first on its PATH.
 - **Stop only a process you started**, by the id you got when you started it. Other Runs on this Mac run the same commands.
 - **Prepare Node dependencies with `~/.local/share/factory/bin/shared-deps`** where the project has a root `package-lock.json`, and again after the lockfile changed. Never run an installer over the `node_modules` link it makes: that empties the install every worktree shares. Install privately only where it steps aside.
-- **Size a large read first.** A file or diff you open reaches you whole up to 50KB. Any other result over 16KB is stored in a file you are given the path of, with its first and last lines shown: search that file for the lines you need.
+- **Size a large read first.** Narrow a noisy command before you run it, so the result is the part you need.
 - What a shell command destroys is first copied to `~/.local/share/soft-delete/`, each time with a `note.md` that says how to restore it.

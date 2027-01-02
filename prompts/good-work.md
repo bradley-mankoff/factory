@@ -2,7 +2,7 @@
 
 The agent that does the work and the agent that reviews it are given this same page, word for word.
 
-**What was asked.** The Bead says what to build, and the Spec, which is its Epic's description, holds the plan behind it. Good work does all of both that falls to this Bead, and nothing neither asks for. Read the Spec whole, with `bd show <parent id>` when this prompt does not print it. Where there is no Epic, the Bead's own criteria are the measure.
+**What was asked.** The Bead says what to build, and the Spec, which is its Epic's description, holds the plan behind it. Good work does all of both that falls to this Bead, and nothing neither asks for. Where there is no Epic, the Bead's own criteria are the measure.
 
 **What sends work back:**
 
@@ -20,7 +20,7 @@ The agent that does the work and the agent that reviews it are given this same p
 
 **The written rules, and their order.** Where the Bead leaves open how to do a thing, take the first of these that speaks:
 
-1. The convention pages printed after the Bead, when its Epic names any: every rule on them. A departure that the Spec's `## Shared design` part states beats the page, and following it breaks no rule.
+1. The convention pages its Epic names, when it names any: every rule on them. A departure that the Spec's `## Shared design` part states beats the page, and following it breaks no rule.
 2. That shared design, when the Spec has one: the project's ways for this Epic.
 3. The project's own rule files (`AGENTS.md`, `CODING_STANDARDS.md`, `CONTRIBUTING.md`), the words in its `GLOSSARY.md`, and its decision records in the area.
 4. What the project already does. Search for an existing way before you write a new one, and use it.

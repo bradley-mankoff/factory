@@ -27,12 +27,14 @@ const stubborn = "trap '' TERM; i=0; while [ $i -lt 60 ]; do sleep 1; i=$((i+1))
 type Ending = { code: number | null; left: Array<string>; tookMs: number };
 
 /** How one pi is started. `ps` is the shell script pi finds as ps, the real one unless said.
- * `command` is what leads the process group, pi itself unless said. */
+ * `command` is what leads the process group, pi itself unless said. `giveUpMs` replaces the
+ * extension's 5 seconds. */
 type Start = {
 	extensions?: Array<string>;
 	failingReply?: boolean;
 	ps?: string;
 	command?: (pi: Array<string>) => Array<string>;
+	giveUpMs?: number;
 };
 
 /** The commands of the processes in a group that have not ended (Z has). */
@@ -50,6 +52,7 @@ async function runPi({
 	failingReply = false,
 	ps = 'exec /bin/ps "$@"',
 	command = (pi) => pi,
+	giveUpMs,
 }: Start): Promise<Ending> {
 	const dir = realpathSync(scratchDir("factory-end-leftovers-"));
 	const settled = join(dir, "settled");
@@ -98,6 +101,7 @@ export default function (pi) {
 			PI_SKIP_VERSION_CHECK: "1",
 			PI_OFFLINE: "1",
 			PI_TELEMETRY: "0",
+			FACTORY_END_LEFTOVERS_GIVE_UP_MS: giveUpMs?.toString() ?? "",
 			// The provider fails its reply when this names a file that exists.
 			REPLY_TEST_FAIL: failingReply ? testProvider : "",
 		},
@@ -126,7 +130,8 @@ export default function (pi) {
 }
 
 void test("a pi that leads its process group leaves nobody in it", async () => {
-	const ending = await runPi({ extensions: [endLeftovers] });
+	// The extension would give up far later than runPi kills pi, so the 30-second limit on pi is the only time limit left.
+	const ending = await runPi({ extensions: [endLeftovers], giveUpMs: 600_000 });
 
 	assert.deepEqual(ending.left, []);
 });
