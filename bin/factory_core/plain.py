@@ -168,6 +168,8 @@ an answer that never arrived (the package missing, silent past its limit, or pri
 nothing readable) is the same error, never an empty list.
 
     factory plain --of <bead id>   what was kept for that Bead's latest question
+    factory plain --plan <epic id> the reworded plan kept for the Epic's plan as it reads now;
+                                   ends with an error where none is
     factory plain --mode           {"setting": ...} and nothing else, for the sister package
     factory plain --reply [--pane <agent name>] [--kept]
                                    a closing reply on standard input, reworded as above
@@ -177,7 +179,13 @@ nothing readable) is the same error, never an empty list.
     factory words --know <word>    mark a word known, in the package's own record
     factory words --explain <word> mark a word always explained, in that same record
 
-`factory ask` calls `reword_before_writing` before a question is written, whoever asked it.
+`factory ask` calls `reword_before_writing` before a question is written, whoever asked it,
+and `reword_plan` once a question to approve a plan (`spec-review`) is written: on `on` and
+`record` alike the plan is read and reworded in the background, with the long limit, as four
+parts — what is wrong today, what he gets, what was decided and what
+is left out — and kept like a question, under the Bead and the hash of the plan as written, so a
+changed plan has no version until it is asked about again. The Bead is never written. Only
+`on` gives a screen anything (`plan_for`).
 """
 import fcntl
 import glob
@@ -218,6 +226,16 @@ KEPT_FOR = timedelta(days=60)
 # The Markdown marks taken out before a text is hashed, so bold type and spacing alone
 # never make a second kept file for the same Bead's words.
 _MARKDOWN_MARKS = re.compile(r"[*`_#>]")
+
+# The four headings of a reworded plan, each with the parts the rewriter is sent for it and the
+# line that stands over a part. Those lines are added here, so no rewrite can drop or blur which
+# decisions were made without asking him.
+_PLAN_HEADINGS = (
+    ("What is wrong today", (("problem", ""),)),
+    ("What you get", (("solution", ""),)),
+    ("What was decided", (("decided", "In the plan, your decisions and the planner's:"), ("unasked", "Decided without asking you:"))),
+    ("What is left out", (("left_out", ""),)),
+)
 
 # Quoted passages in a message, straight or curly double quotes, over as many lines as
 # the passage runs to; whether one is the person's own is judged against his answers.
@@ -629,13 +647,8 @@ def shown_for(bead, question, round_parts=None, repo=None, kind=None, waiting=Fa
     return shown
 
 
-def _spec_parts(description):
-    """The Problem Statement and Solution parts of a Spec, headed as they stand, or "" without them.
-
-    Their texts together run to at most 3,500 characters: a part that would crowd the other
-    out past the cap is cut, so both parts still stand in what is handed over, and a part
-    shorter than its half hands the rest of its share to the other.
-    """
+def _sections(description):
+    """A Spec's second-level parts: each heading's words to the text under it."""
     sections = {}
     name, lines = None, []
     for line in (description or "").split("\n"):
@@ -648,6 +661,17 @@ def _spec_parts(description):
             lines.append(line)
     if name:
         sections[name] = "\n".join(lines).strip()
+    return sections
+
+
+def _spec_parts(description):
+    """The Problem Statement and Solution parts of a Spec, headed as they stand, or "" without them.
+
+    Their texts together run to at most 3,500 characters: a part that would crowd the other
+    out past the cap is cut, so both parts still stand in what is handed over, and a part
+    shorter than its half hands the rest of its share to the other.
+    """
+    sections = _sections(description)
     problem = sections.get("Problem Statement") or sections.get("Problem")
     solution = sections.get("Solution")
     if problem and solution:
@@ -1207,11 +1231,91 @@ def _call_rewriter(parts, background, keep, command, env, deadline, limit, gathe
     return plain_parts, ending, reason, tokens, seconds, model
 
 
+def _plan_text(parts):
+    """A reworded plan as one Markdown text: its four headings, with what was reworded for each."""
+    shown = []
+    for heading, sources in _PLAN_HEADINGS:
+        body = "\n\n".join(f"{lead}\n\n{parts[name]}" if lead else parts[name] for name, lead in sources if parts.get(name))
+        shown.append(f"## {heading}\n\n{body or 'Nothing is listed.'}")
+    return "\n\n".join(shown)
+
+
+def _rewrite_plan(payload):
+    """Reads the plan an Epic holds now and has its four parts reworded and kept.
+
+    The parts are the Spec's problem, solution and out-of-scope parts, its whole decisions part
+    and the Epic's "Decided without asking" comments. The whole decisions part, because a plan
+    marks the decisions made without asking in too many ways to pick them out, and one missed
+    would be reported as none. Headings count in any case. A plan or comments bd cannot read in
+    time make no version, since what was decided would then read as nothing, and a plan with none
+    of these is not sent.
+    """
+    from factory_core.asks import bead_comments, comment_text
+
+    bead, repo = payload["bead"], payload["repo"]
+    started = time.monotonic()
+    deadline = started + _limit_seconds("record")
+    record, _epic, _readable_chain = _bead_and_epic(repo, bead, deadline)
+    comments = bead_comments(repo, bead, hard_deadline=deadline) if record else None
+    if comments is None:
+        sys.stderr.write(f"factory: warning: {bead}'s plan could not be read, so it was not reworded\n")
+        return
+    plan = record.get("description") or ""
+    sections = {name.lower(): text for name, text in _sections(plan).items()}
+    unasked = []
+    for text in map(comment_text, comments):
+        if text.startswith("Decided without asking"):
+            # The header goes, up to its colon; what is decided may stand on the same line.
+            unasked.append(re.sub(r"^Decided without asking(?:[^:\n]*:)?", "", text).strip())
+    parts = {
+        "problem": sections.get("problem statement") or sections.get("problem"),
+        "solution": sections.get("solution"),
+        "decided": sections.get("implementation decisions") or sections.get("decisions"),
+        "unasked": "\n\n".join(filter(None, unasked)),
+        "left_out": sections.get("out of scope"),
+    }
+    parts = {name: text for name, text in parts.items() if text}
+    if parts:
+        rewrite_and_keep({**payload, "question": plan, "parts": parts, "started": started})
+
+
+def reword_plan(bead, repo):
+    """Starts rewording the plan a question asks him to approve, and returns at once.
+
+    On `on` and `record` alike the rewrite runs detached, with the long limit: a plan is long,
+    and the question never waits for it.
+    """
+    current = mode()
+    if current == "off":
+        return
+    payload = {"kind": "plan", "bead": bead, "repo": repo, "mode": current, "asked_at": datetime.now(timezone.utc).isoformat(timespec="microseconds")}
+    try:
+        _spawn_worker(payload, os.path.join(FOLDER, f"{bead}-plan-{os.getpid()}.request.json"))
+    except OSError as error:
+        sys.stderr.write(f"factory: warning: {bead}'s plan could not be handed to the plain-words rewriter ({error.strerror or error})\n")
+
+
+def _kept_plan(bead, plan):
+    """The reworded text kept for this Bead's plan as it reads now, or "" where none is."""
+    record = kept_for(bead, plan)
+    if record and record.get("kind") == "plan" and record.get("ending") == "reworded":
+        return record.get("plain_question") or ""
+    return ""
+
+
+def plan_for(bead, plan):
+    """The reworded plan a screen shows: "" where he reads it as written, and None where the
+    setting is not `on`, so the screen stays as it is without the layer."""
+    return _kept_plan(bead, plan) if mode() == "on" else None
+
+
 def rewrite_and_keep(payload):
     """Rewrites one recorded message through the rewriter and keeps both texts, however it ends.
 
     The payload is one question as `factory ask` wrote it: bead, kind, question, its round
-    parts where it has them, the folder it was asked in and the setting it runs under. Answers
+    parts where it has them, the folder it was asked in and the setting it runs under; for a
+    plan (`_rewrite_plan`) the question is the plan as written, with its `parts` and the
+    moment reading it `started`, and the long limit whatever the setting. Answers
     the kept record. Every asking is reworded again — a question put again, on its Bead or
     another, is never handed a version kept for an earlier asking, whose record of his words
     may not be this Bead's — and replaces that Bead's own file, unless a later asking's
@@ -1226,16 +1330,17 @@ def rewrite_and_keep(payload):
     """
     bead, kind = payload.get("bead"), payload.get("kind")
     question, round_parts = payload.get("question", ""), payload.get("round")
-    parts = parts_for(question, round_parts)
+    parts = payload.get("parts") or parts_for(question, round_parts)
     running_mode = payload.get("mode") or mode()
-    limit = _limit_seconds(running_mode)
+    # A plan is long and rewritten in the background under either setting.
+    limit = _limit_seconds("record" if kind == "plan" else running_mode)
     kept_path = _kept_path(bead, question)
     # The deadline starts before the rewriter is found and the person's PATH adopted, and
     # the login shell is asked only for the seconds left of it: finding either is part of
     # what the caller may wait for, never time on top of the limit. The running marker
     # stands from here, so no reader starts a second rewrite of the same words while
     # this one runs (see `_rewrite_in_progress`).
-    gathering_started = time.monotonic()
+    gathering_started = payload.get("started") or time.monotonic()
     deadline = gathering_started + limit
     _mark_rewrite_started(bead, question, running_mode)
     command = rewriter_command()
@@ -1289,7 +1394,7 @@ def rewrite_and_keep(payload):
         "original": parts,
         "plain": plain_parts,
         "question": question,
-        "plain_question": _readable(question, round_parts, plain_parts),
+        "plain_question": _plan_text(plain_parts) if kind == "plan" else _readable(question, round_parts, plain_parts),
         "round": round_parts,
         "plain_round": _round_from_parts(round_parts, plain_parts) if round_parts else None,
     }
@@ -1745,7 +1850,8 @@ def _reused_blocks(segments, agent, deadline, parents, records):
     wanted = {key for _start, _end, key in runs}
     passages, checked = {}, {}
     for record in records:
-        if record.get("kind") == "reply" or record.get("ending") != "reworded":
+        # A plan's kept version is its four parts, not the text it was made from reworded.
+        if record.get("kind") in ("reply", "plan") or record.get("ending") != "reworded":
             continue
         items = [(record.get("question") or "", record.get("plain_question") or "")]
         originals = record.get("original") if isinstance(record.get("original"), dict) else {}
@@ -2040,7 +2146,7 @@ def _reply_command(argv):
 
 
 def plain(argv):
-    """`factory plain --of <bead id>`, `--mode`, `--reply`, or `--worker <file>` (see the top of this module)."""
+    """`factory plain --of <bead id>`, `--plan <epic id>`, `--mode`, `--reply`, or `--worker <file>` (see the top of this module)."""
     if "--reply" in argv:
         _reply_command(argv)
         return
@@ -2060,6 +2166,16 @@ def plain(argv):
             return
         print(_show_kept(record))
         return
+    if len(argv) == 2 and argv[0] == "--plan":
+        bead = argv[1]
+        record, _epic, _readable_chain = _bead_and_epic(os.getcwd(), bead, time.monotonic() + _limit_seconds("on"))
+        if record is None:
+            sys.exit(f"factory: could not read {bead}, so nothing was printed")
+        reworded = _kept_plan(bead, record.get("description") or "")
+        if not reworded:
+            sys.exit(f"factory: no reworded plan of {bead} is kept")
+        print(reworded)
+        return
     if len(argv) == 2 and argv[0] == "--worker":
         request = argv[1]
         try:
@@ -2067,7 +2183,7 @@ def plain(argv):
                 payload = json.load(handle)
             # The running marker stands before the request file goes, so no reading in
             # between finds neither and starts a second rewrite of the same question.
-            if payload.get("bead"):
+            if payload.get("bead") and payload.get("question"):
                 _mark_rewrite_started(payload.get("bead"), payload.get("question", ""), payload.get("mode") or mode())
             # The worker has the question in hand now: take its file away at once, so a
             # worker killed halfway through the rewrite leaves no copy of the text behind.
@@ -2079,6 +2195,8 @@ def plain(argv):
                 _text, _reason, _kept, _deadline, left_running = _reply_answer(payload.get("reply", ""), payload.get("pane"), payload.get("mode") or "record", False, payload.get("repo") or os.getcwd())
                 for process in left_running:
                     end_process_group(process)
+            elif payload.get("kind") == "plan":
+                _rewrite_plan(payload)
             else:
                 rewrite_and_keep(payload)
         except Exception as error:
@@ -2089,7 +2207,7 @@ def plain(argv):
             except OSError:
                 pass
         return
-    sys.exit(f"factory: plain takes --of <bead id>, --mode, --reply or --worker <file>\n{verb_usage('plain')}")
+    sys.exit(f"factory: plain takes --of <bead id>, --plan <epic id>, --mode, --reply or --worker <file>\n{verb_usage('plain')}")
 
 
 def _glossary_terms():

@@ -1297,11 +1297,44 @@ function landingView(ask) {
   return container;
 }
 
+// The plan under a spec-review Ask where PLAIN_WORDS is on (the facts then carry
+// `reworded_plan`): one button that opens the reworded plan, with the plan as written
+// behind its Original button, or the plan as written until there is a reworded one.
+// The words above the plan say which of the two he is reading. Whether it stands open
+// is kept on the Ask's entry, so the reworded plan arriving does not close it.
+function planView(entry, ask) {
+  const container = document.createElement('div');
+  container.className = 'spec-review';
+  const panel = document.createElement('div');
+  panel.className = 'plan-panel';
+  panel.hidden = !entry.planOpen;
+  const which = document.createElement('p');
+  which.className = 'plan-which';
+  which.textContent = ask.reworded_plan ? 'In plain words' : 'As written';
+  panel.append(which);
+  panel.append(markdownPart(ask.reworded_plan || ask.spec));
+
+  if (ask.reworded_plan) { panel.append(originalToggle(markdownPart(ask.spec))); }
+
+  const button = makeButton('Read the plan', () => {
+    entry.planOpen = !entry.planOpen;
+    panel.hidden = !entry.planOpen;
+    button.setAttribute('aria-expanded', entry.planOpen ? 'true' : 'false');
+  });
+
+  button.className = 'plan-button';
+  button.setAttribute('aria-expanded', entry.planOpen ? 'true' : 'false');
+  container.append(button);
+  container.append(panel);
+
+  return container;
+}
+
 // What an Ask shows beyond its question, by its kind (fac-ook.13): a
 // spec-review Ask shows its Epic's Spec, a landing Ask shows what landing
 // takes, and every other kind shows nothing extra, exactly as it always has.
-function askContextView(ask) {
-  if (ask.kind === 'spec-review') { return specReviewView(ask); }
+function askContextView(entry, ask) {
+  if (ask.kind === 'spec-review') { return typeof ask.reworded_plan === 'string' ? planView(entry, ask) : specReviewView(ask); }
 
   if (ask.kind === 'landing') { return landingView(ask); }
 
@@ -1316,11 +1349,14 @@ function askContextView(ask) {
 // its parts, the plain question otherwise — put before its message, keeping
 // for a plain Ask the words already typed into its box.
 function askBodySignature(ask) {
-  return (ask.id || '') + '\0' + (ask.kind || '') + '\0' + ask.question + '\0' + JSON.stringify(ask.round || null) + '\0' + (ask.original || '') + '\0' + JSON.stringify(ask.original_round || null) + '\0' + (ask.not_reworded ? 'not-reworded' : '') + '\0' + (ask.spec || '') + '\0' + JSON.stringify(ask.closed_beads || []) + '\0' + (ask.change || '') + '\0' + (ask.change_branch || '') + '\0' + (ask.landing_context_unread ? 'unread' : '');
+  return (ask.id || '') + '\0' + (ask.kind || '') + '\0' + ask.question + '\0' + JSON.stringify(ask.round || null) + '\0' + (ask.original || '') + '\0' + JSON.stringify(ask.original_round || null) + '\0' + (ask.not_reworded ? 'not-reworded' : '') + '\0' + (ask.spec || '') + '\0' + JSON.stringify(ask.reworded_plan ?? null) + '\0' + JSON.stringify(ask.closed_beads || []) + '\0' + (ask.change || '') + '\0' + (ask.change_branch || '') + '\0' + (ask.landing_context_unread ? 'unread' : '');
 }
 
 function showAskBody(entry, ask) {
   const keptTyped = entry.typed ? entry.typed.value : '';
+
+  // Another question's plan starts closed.
+  if (entry.shownId !== ask.id) { entry.planOpen = false; }
 
   for (const shown of [entry.question, entry.controls, entry.context, entry.grilling ? entry.grilling.container : null]) {
     if (shown) { shown.remove(); }
@@ -1403,7 +1439,7 @@ function showAskBody(entry, ask) {
     entry.block.insertBefore(shownQuestion, entry.demoBox || entry.message);
     // The kind's context stands under the question, ahead of the demo and
     // the answer controls alike, so what the person is judging is read first.
-    const context = askContextView(ask);
+    const context = askContextView(entry, ask);
 
     if (context) { entry.block.insertBefore(context, entry.demoBox || entry.message); }
 

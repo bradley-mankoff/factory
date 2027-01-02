@@ -620,7 +620,9 @@ def ask_context(asks, beads, repo):
     """What each Ask adds beyond its question, read from the project's Beads (fac-ook.13).
 
     A spec-review Ask carries the Spec it asks about — the description of the
-    Epic it sits on, where the Spec lives — and a landing Ask carries that
+    Epic it sits on, where the Spec lives, and under PLAIN_WORDS=on
+    `reworded_plan`, its version in plain words or "" while he reads it as
+    written (factory_core/plain.py) — and a landing Ask carries that
     Epic's closed Beads and the branch its Epic lands from, the branch its
     epic-branch label names, so the person judges each from what is on the
     page rather than from the question alone. The page shows the change the
@@ -681,6 +683,7 @@ def ask_context(asks, beads, repo):
         ask["spec"] = ""
         ask["closed_beads"] = []
         ask["change_branch"] = ""
+        ask.pop("reworded_plan", None)
         if ask["kind"] == "spec-review":
             epic = by_id.get(ask["bead"])
             if epic is not None and isinstance(epic.get("description"), str):
@@ -707,6 +710,10 @@ def ask_context(asks, beads, repo):
                     # Spec last read stands, and where none was ever
                     # read the Ask says the Spec could not be read.
                     ask["spec"] = prior_spec or SPEC_COULD_NOT_BE_READ
+            if ask["spec"] and ask["spec"] != SPEC_COULD_NOT_BE_READ:
+                reworded = plain_module.plan_for(ask["bead"], ask["spec"])
+                if reworded is not None:
+                    ask["reworded_plan"] = reworded
         elif ask["kind"] == "landing":
             epic = by_id.get(ask["bead"])
             if epic is not None:

@@ -268,6 +268,10 @@ details details details { margin-left: var(--size-4); }
 .grilling-question { border-top: var(--border-size-1) solid var(--line-soft); padding: var(--size-1) 0; margin-top: var(--size-1); }
 .grilling-yes.selected { font-weight: var(--font-weight-7); background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .spec-review details { margin: var(--size-1) 0; }
+/* The reworded plan (PLAIN_WORDS=on): a thumb's target to open it, the words saying which version stands in the muted colour of a help line, and its four headings quieter than a project's. */
+.ask button.plan-button { min-height: 44px; }
+.plan-which { color: var(--muted); }
+.plan-panel h2 { font-size: var(--font-size-2); margin: var(--size-2) 0 0; }
 .closed-beads { margin: var(--size-1) 0; }
 .change-address { overflow-wrap: anywhere; margin: var(--size-1) 0; }
 /* Every small message on the main page and on the Settings page (a refusal, a failure, a saved change, help and Sending… alike, at the floor, the limits, a project's priority, the go buttons and an answer on the main page, and beside each setting and in its help lines on the Settings page): smaller than the text around it, and coloured by its kind — red for a refusal or failure, green for saved, and the page's muted colour for help. The colours are the page's own tokens, which the dark block redefines, so each kind reads in light and in dark; the two-class selectors stand over a placing rule's own colour. The words still say whether it worked: colour only marks them. */

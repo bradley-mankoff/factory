@@ -50,7 +50,7 @@ OPTIONS = {
     "label list": ("", "--json"),
     "label add": ("", ""),
     "label remove": ("", ""),
-    "update": ("--status -s --priority -p --parent --add-label --remove-label --set-metadata --unset-metadata", ""),
+    "update": ("--description -d --status -s --priority -p --parent --add-label --remove-label --set-metadata --unset-metadata", ""),
     "close": ("--reason", ""),
     "metrics": ("", ""),
 }
@@ -521,6 +521,8 @@ elif verb == "update":
         sys.exit(f"Error updating {bead['id']}: {wrong}\n{refusal.replace('{id}', bead['id'])}updating issue: {wrong}")
     if parent is not None:
         bead["parent"] = parent
+    if option("--description", "-d") is not None:
+        bead["description"] = option("--description", "-d")
     labels = [*bead.get("labels", []), *(each for each in given.get("--add-label", []) if each not in bead.get("labels", []))]
     bead["labels"] = [each for each in labels if each not in given.get("--remove-label", [])]
     if status:

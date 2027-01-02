@@ -2459,6 +2459,28 @@ void test("on on, the page's server gives his version with the original beside i
 	assert.deepEqual([gate?.kind, gate?.question, gate?.original], ["gate", "Plain words: Does the demo look right?", "Does the demo look right?"], "a Human gate's question stands in his version with the original beside it");
 });
 
+void test("on record the reworded plan is kept, and the page shows the plan question as it does on off", async () => {
+	const mac = factoryHome();
+	const folder = mac.project("alpha", { beads: [epic("alpha-1", { description: "## Problem Statement\n\nPlans are hard to read." })] });
+	installStandInRewriter(mac);
+	mac.profile("PLAIN_WORDS=record\n");
+	ask(mac, folder, "alpha-1", "spec-review", "May I build it?");
+	const page = await servePage(mac);
+
+	for (let waited = 0; mac.run("factory", ["plain", "--plan", "alpha-1"], { cwd: folder }).status !== 0; waited += 100) {
+		assert.ok(waited < 20_000, "no reworded plan was kept within 20 seconds");
+		await pause(0.1);
+	}
+
+	const recorded = askOn(await page.data(), "alpha", "alpha-1");
+	mac.profile("PLAIN_WORDS=off\n");
+	await pause(1);
+	const off = askOn(await page.data(), "alpha", "alpha-1");
+
+	assert.equal(recorded?.spec, "## Problem Statement\n\nPlans are hard to read.");
+	assert.deepEqual(recorded, off);
+});
+
 void test("a question still waiting when PLAIN_WORDS is turned on gets his version on the page with no restart of its server", async () => {
 	const mac = factoryHome();
 	const folder = mac.project("alpha", { beads: [task("alpha-1")] });

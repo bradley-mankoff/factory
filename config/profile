@@ -143,14 +143,15 @@ WATCHDOG=on
 # whatever the other says. It takes on, record, off.
 TIDYING=on
 
-# Whether questions and closing replies are reworded in plain words. Whether a second model rewords
-# each question put to you and each closing reply an agent writes to you in plain words, through the
-# plain-voice-reword program: on rewords it and keeps the result to show, record rewords it in the
-# background and keeps the result while every screen shows it as written, and off sends nothing. It
-# is off until you turn it on. While it is on or on record, the question or closing reply, a little
-# of its background and any words of yours it quotes go to the model this Mac names for plain words
-# in that package's own setting — each Mac names its own — and what is kept stands on this Mac for
-# 60 days. It takes on, record, off.
+# Whether questions, plans and closing replies are reworded in plain words. Whether a second model
+# rewords each question put to you, each plan you are asked to approve and each closing reply an
+# agent writes to you in plain words, through the plain-voice-reword program: on rewords it and
+# keeps the result to show, record rewords it in the background and keeps the result while every
+# screen shows it as written, and off sends nothing. It is off until you turn it on. While it is on
+# or on record, the question, plan or closing reply, a little of its background and any words of
+# yours it quotes go to the model this Mac names for plain words in that package's own setting —
+# each Mac names its own — and what is kept stands on this Mac for 60 days. It takes on, record,
+# off.
 PLAIN_WORDS=off
 
 # --- Phone and peer ---

@@ -2399,3 +2399,96 @@ void test("on on, a kept file that cannot be written still draws the reworded re
 	assert.equal(promised<{ text: string }>(shown.stdout).text, "Plain words: A closing reply in insider words.");
 	assert.match(shown.stderr, /could not be kept/, "the keeping failure is warned, not a traceback");
 });
+
+const PLAN = "## Problem Statement\n\nPlans are hard to read.\n\n## Solution\n\nHe gets a plain one.";
+
+/** One Epic holding a plan, and a way to ask him to approve it and to read its reworded version. */
+const planned = (mac: Home) => {
+	const folder = mac.project("app", { beads: [{ id: "app-1", title: "plan", issue_type: "epic", description: PLAN }] });
+	installRewriter(mac);
+	mac.profile("PLAIN_WORDS=on\n");
+
+	return {
+		folder,
+		ask: (env: NodeJS.ProcessEnv = {}) => mac.run("factory", ["ask", "app-1", "spec-review", "--replace", "May I build it?"], { cwd: folder, env }),
+		reworded: () => mac.run("factory", ["plain", "--plan", "app-1"], { cwd: folder }),
+	};
+};
+
+/** Waits until `factory plain --plan` prints a plan holding these words. */
+const planHolding = async (reworded: () => { stdout: string }, words: string): Promise<string> => {
+	for (let waited = 0; waited < 20_000; waited += 100) {
+		const { stdout } = reworded();
+
+		if (stdout.includes(words)) {return stdout;}
+
+		await new Promise((resolve) => { setTimeout(resolve, 100); });
+	}
+
+	throw new Error(`no reworded plan holding "${words}" was kept within 20 seconds`);
+};
+
+void test("a plan question is put while the plan's rewriter still hangs", (t) => {
+	const mac = factoryHome();
+	const plan = planned(mac);
+	mac.stand("plain-wait-plan", "");
+	t.after(() => { mac.stand("plain-release-plan", ""); });
+
+	const started = Date.now();
+	const asked = plan.ask();
+
+	assert.equal(asked.status, 0, asked.stderr);
+	assert.ok(Date.now() - started < 15_000, "asking did not wait out the rewriter, which hangs for 30 seconds");
+	assert.equal(plan.reworded().status, 1, "no reworded plan stands while its rewriter hangs");
+});
+
+void test("a plan changed and asked about again gets a new reworded version", async () => {
+	const mac = factoryHome();
+	const plan = planned(mac);
+	plan.ask();
+	const first = await planHolding(plan.reworded, "Plain words: He gets a plain one.");
+	assert.equal(first, [
+		"## What is wrong today", "Plain words: Plans are hard to read.",
+		"## What you get", "Plain words: He gets a plain one.",
+		"## What was decided", "Nothing is listed.",
+		"## What is left out", "Nothing is listed.",
+	].join("\n\n") + "\n");
+
+	assert.equal(spawnSync("bd", ["update", "app-1", "--description", PLAN.replace("a plain one", "a plainer one")], { cwd: plan.folder, env: mac.env }).status, 0);
+	assert.equal(plan.reworded().status, 1, "the old version does not stand for the changed plan");
+	plan.ask();
+
+	await planHolding(plan.reworded, "Plain words: He gets a plainer one.");
+});
+
+void test("a closing reply quoting a plan whole is reworded, not swapped for the plan's four parts", async () => {
+	const mac = factoryHome();
+	const plan = planned(mac);
+	plan.ask();
+	await planHolding(plan.reworded, "Plain words:");
+
+	const reply = mac.run("factory", ["plain", "--reply"], { cwd: plan.folder, input: PLAN });
+
+	assert.equal(promised<{ text: string }>(reply.stdout).text, `Plain words: ${PLAN}`);
+});
+
+void test("the reworded plan holds the decisions written in the plan and in one-line comments, and its parts whatever the case of their headings", async () => {
+	const mac = factoryHome();
+	const description = "## Problem Statement\n\nPlans are hard to read.\n\n## Implementation Decisions\n\nDecided without being asked: the limit is a minute.\n\n## Out of scope\n\nThe menu bar app.";
+	const comments = ["Decided without asking, second plan (2026-12-27): a look every 20 seconds.", "Decided without asking: one Bead."].map((text) => ({ text, created_at: "2026-12-25T00:00:00Z" }));
+	const folder = mac.project("app", { beads: [{ id: "app-1", title: "plan", issue_type: "epic", description, comments }] });
+	installRewriter(mac);
+	mac.profile("PLAIN_WORDS=on\n");
+	mac.run("factory", ["ask", "app-1", "spec-review", "May I build it?"], { cwd: folder });
+
+	const reworded = await planHolding(() => mac.run("factory", ["plain", "--plan", "app-1"], { cwd: folder }), "Plain words:");
+
+	assert.equal(reworded, [
+		"## What is wrong today", "Plain words: Plans are hard to read.",
+		"## What you get", "Nothing is listed.",
+		"## What was decided",
+		"In the plan, your decisions and the planner's:", "Plain words: Decided without being asked: the limit is a minute.",
+		"Decided without asking you:", "Plain words: a look every 20 seconds.", "one Bead.",
+		"## What is left out", "Plain words: The menu bar app.",
+	].join("\n\n") + "\n");
+});

@@ -99,7 +99,9 @@ the question from then on, so no later message need print it again. Before it is
 the question also goes to the plain-words rewriter (factory_core/plain.py) under the
 PLAIN_WORDS setting: on on it is reworded in this call before the comment, the label or
 the news exists, so he never sees it unreworded while that runs; on record its rewrite is
-started in the background here; on off nothing is started. The question also goes into
+started in the background here; on off nothing is started. Once a `spec-review` question is
+written, the plan it asks about is reworded in the background on on and record alike, and
+`factory ask` does not wait for it. The question also goes into
 the news (factory_core/news.py), which wakes nobody, carrying it as written as it always
 did. The Ask's
 comment also records the pane that asked it, from the caller's
@@ -504,6 +506,8 @@ def ask(argv, asked=None, pane=None):
             # A fresh landing Ask starts unused: whatever an earlier approval landed is
             # history, and this Ask's answer must be asked for again (fac-as77.1.5).
             bd_write(bead, "label", "remove", bead, LANDING_USED)
+    if kind == "spec-review":
+        plain.reword_plan(bead, record["repo"])
     news.happened(news.QUESTION, record["project"], question_news_text(record["project"], bead, kind, question))
     delivery = "show the question in full in the pane, once: not again where it already stands there."
     if kind == GATE:
