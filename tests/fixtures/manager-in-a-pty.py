@@ -29,6 +29,10 @@ import sys
 import termios
 import time
 
+# Five minutes, as hangLimit in hang-limit.ts: every wait here for something to happen takes it,
+# so that only a hang reaches it and a busy Mac is never taken for one.
+HANG_SECONDS = 5 * 60
+
 repo, home, pi, provider, projects = sys.argv[1:6]
 scenario = sys.argv[-1]
 factory = os.path.join(home, ".local", "share", "factory")
@@ -155,25 +159,32 @@ def rows():
     return json.loads(done.stdout) if done.returncode == 0 and done.stdout.strip() else []
 
 
-def wait_for(holds, seconds=20):
-    """The Manager's row once it is as wanted, or as it stands when the time is up."""
-    until = time.time() + seconds
-    while time.time() < until:
-        found = rows()
-        if found and holds(found[0]):
-            return found[0]
-        look(0.2)
+def until_true(what, found, rest=lambda: look(0.2)):
+    """What `found` gives once it gives something; stops the scenario, naming `what`, on a hang."""
+    end = time.time() + HANG_SECONDS
+    while True:
+        value = found()
+        if value:
+            return value
+        if time.time() > end:
+            raise RuntimeError(f"waited {HANG_SECONDS} seconds for {what}")
+        rest()
+
+
+def first_row(holds):
     found = rows()
-    return found[0] if found else {}
+    return found[0] if found and holds(found[0]) else None
+
+
+def wait_for(what, holds=lambda row: True):
+    """The Manager's row once it is as wanted."""
+    return until_true(what, lambda: first_row(holds))
 
 
 def two_managers():
     """Every Manager started once each stands idle in the record and has reported to herdr: the
     record's label and folder for each, and the resume command each reported."""
-    until = time.time() + 60
-    found = []
-    reports = []
-    while time.time() < until:
+    def all_reported():
         found = rows()
         try:
             with open(os.path.join(os.environ["STAND_INS"], "herdr.log")) as handle:
@@ -182,9 +193,10 @@ def two_managers():
             told = []
         reports = [line.rsplit(" -- ", 1)[-1] for line in told if "report-agent" in line]
         if len(found) >= len(children) and all(row["state"] == "idle" for row in found) and len(reports) >= len(children):
-            break
-        look(0.2)
-    return {"folder": projects, "managers": [{"label": row["label"], "folder": row["folder"]} for row in found], "reports": reports}
+            return {"folder": projects, "managers": [{"label": row["label"], "folder": row["folder"]} for row in found], "reports": reports}
+        return None
+
+    return until_true("every Manager to stand idle and report to herdr", all_reported)
 
 
 def kill_started():
@@ -205,34 +217,22 @@ if scenario == "two":
 child, screen = children[0], screens[0]
 
 
-def idle_row(seconds=20):
+def idle_row():
     """The Manager's row once idle, polled tightly: the caller acts in the first moments
     after the start, before the Manager's first look for a change."""
-    until = time.time() + seconds
-    while time.time() < until:
-        found = rows()
-        if found and found[0]["state"] == "idle":
-            return found[0]
+    def drain():
         if select.select([screen], [], [], 0.01)[0]:
             try:
                 os.read(screen, 65536)
-            except OSError:
-                break
-    found = rows()
-    return found[0] if found else {}
+            except OSError as error:
+                raise RuntimeError("the Manager's terminal closed before the Manager stood idle") from error
 
-
-def restarted(row, before, label):
-    """The row a restart left; stops the story there when none did, so a stage that misses
-    its restart does not wait out every later stage's limit as well."""
-    if row.get("started_at") == before["started_at"]:
-        raise RuntimeError(f"the Manager did not restart {label}")
-    return row
+    return until_true("the Manager to stand idle after its start", lambda: first_row(lambda row: row["state"] == "idle"), drain)
 
 
 def stage(key, before, words=None):
     """Waits for the restart a stage asks for, stores its row under key, and hands it back."""
-    row = restarted(wait_for(lambda found: found["started_at"] != before["started_at"] and found["state"] == "idle"), before, words or key)
+    row = wait_for(f"the Manager to restart {words or key}", lambda found: found["started_at"] != before["started_at"] and found["state"] == "idle")
     seen[key] = row
     return row
 
@@ -242,28 +242,24 @@ if scenario == "rename":
     try:
         first = seen["started"] = idle_row()
         stamp("two")
-        seen["restarted"] = restarted(wait_for(lambda found: found["label"].startswith("em-") and found["started_at"] != first["started_at"] and found["state"] == "idle"), first, "at the install")
+        seen["restarted"] = wait_for("the Manager to restart at the install", lambda found: found["label"].startswith("em-") and found["started_at"] != first["started_at"] and found["state"] == "idle")
         # Both unread lines reach the renamed session: poll the provider's log, letting the
         # terminal run so nothing blocks, then a little longer so a second handing-over
         # would show in it before the test counts each line once.
-        requests = ""
-        until = time.time() + 60
-        while time.time() < until:
+        def sent():
             try:
                 with open(os.path.join(home, "requests.log")) as handle:
-                    requests = handle.read()
+                    return handle.read()
             except OSError:
-                requests = ""
-            if "waited unread in the old file" in requests and "retired agent left unread" in requests:
-                break
-            look(0.5)
+                return ""
+
+        def both_lines_sent():
+            text = sent()
+            return text if "waited unread in the old file" in text and "retired agent left unread" in text else None
+
+        until_true("the two unread lines to reach the renamed session", both_lines_sent, lambda: look(0.5))
         look(3)
-        try:
-            with open(os.path.join(home, "requests.log")) as handle:
-                requests = handle.read()
-        except OSError:
-            pass
-        seen["requests"] = requests
+        seen["requests"] = sent()
     finally:
         kill_started()
     print(json.dumps({"rows": {key: value for key, value in seen.items() if isinstance(value, dict)}, "requests": seen.get("requests", ""), "child": child}))
@@ -280,7 +276,7 @@ try:
     look(0.5)
     stamp("two")
     look(3)
-    seen["with words in its box"] = wait_for(lambda row: True)
+    seen["with words in its box"] = wait_for("the Manager's row")
     os.write(screen, b"\x15")
     second = stage("once the box is empty", first)
     asked = subprocess.run([os.path.join(factory, "bin", "factory"), "restart", "gm", "a test asked"], env=env, capture_output=True, text=True)
@@ -292,13 +288,13 @@ try:
     look(0.5)
     fourth = stage("after /new", third)
     look(3)
-    seen["still after /new"] = wait_for(lambda row: True)
+    seen["still after /new"] = wait_for("the Manager's row")
     stamp("four")
     os.write(screen, b"/reload\r")
     look(0.5)
     stage("after /reload", fourth)
     look(3)
-    seen["still after /reload"] = wait_for(lambda row: True)
+    seen["still after /reload"] = wait_for("the Manager's row")
     os.write(screen, b"/model reply-test/reply-two\r")
     look(0.5)
     os.write(screen, b"/thinking high\r")
@@ -383,17 +379,17 @@ try:
     current = seen["after the hand-picked model on the chain again"]
     leave_close_request(180)
     look(1.5)
-    seen["stale close dropped"] = wait_for(lambda row: True)
+    seen["stale close dropped"] = wait_for("the Manager's row")
     seen["close requests after the stale one"] = os.listdir(close_dir)
     # A key pressed for /new still counts after the reload it makes: no key is pressed after
     # it, so a Manager that had forgotten it would close at once instead of standing.
     os.write(screen, b"/new\r")
     look(3)
-    current = wait_for(lambda row: row["state"] == "idle")
+    current = wait_for("the Manager to stand idle", lambda row: row["state"] == "idle")
     seen["after /new for closing"] = current
     leave_close_request()
     look(2)
-    seen["close after /new, a recent key"] = wait_for(lambda row: True)
+    seen["close after /new, a recent key"] = wait_for("the Manager's row")
     take_close_request()
     # A key pressed just before a stamp restart still counts in the process that follows it.
     os.write(screen, b"x\x15")
@@ -401,31 +397,31 @@ try:
     current = stage("after a restart that followed a key", current)
     leave_close_request()
     look(2)
-    seen["close after a restart, a recent key"] = wait_for(lambda row: True)
+    seen["close after a restart, a recent key"] = wait_for("the Manager's row")
     take_close_request()
     look(0.5)
     # A prompt open is not quiet, although the box behind it is empty: held open longer than
     # the close's ten seconds after the last key that opened it.
     os.write(screen, b"/reply-test-prompt\r")
-    current = wait_for(lambda row: row["state"] == "asking")
+    current = wait_for("the Manager to show a prompt", lambda row: row["state"] == "asking")
     seen["with a prompt open"] = current
     leave_close_request()
     look(12)
-    seen["close with a prompt open"] = wait_for(lambda row: True)
+    seen["close with a prompt open"] = wait_for("the Manager's row")
     take_close_request()
     os.write(screen, b"\x1b")
-    current = wait_for(lambda row: row["state"] == "idle")
+    current = wait_for("the Manager to stand idle", lambda row: row["state"] == "idle")
     # A turn starting drops a close request left while the Manager stood idle.
     with open(hold_file, "w") as handle:
         handle.write("hold\n")
     leave_close_request()
     os.write(screen, b"start please\r")
-    current = wait_for(lambda row: row["state"] == "working")
+    current = wait_for("the Manager to be at work", lambda row: row["state"] == "working")
     seen["working after a close request"] = current
     look(1)
     seen["close requests after agent start"] = os.listdir(close_dir)
     os.unlink(hold_file)
-    current = wait_for(lambda row: row["state"] == "idle")
+    current = wait_for("the Manager to stand idle", lambda row: row["state"] == "idle")
     # A Manager at work is not quiet: held at work longer than the close's ten seconds after
     # the last key that started the turn, so the work alone keeps it standing. A message sent
     # behind that turn queues in pi, and /compact below shows that queue outliving the turn:
@@ -437,20 +433,20 @@ try:
     with open(hold_file, "w") as handle:
         handle.write("hold\n")
     os.write(screen, b"hold please\r")
-    current = wait_for(lambda row: row["state"] == "working")
+    current = wait_for("the Manager to be at work", lambda row: row["state"] == "working")
     leave_close_request()
     look(12)
-    seen["close while working"] = wait_for(lambda row: True)
+    seen["close while working"] = wait_for("the Manager's row")
     os.write(screen, b"queued please\r")
     look(1)
-    seen["close while queued"] = wait_for(lambda row: True)
+    seen["close while queued"] = wait_for("the Manager's row")
     take_close_request()
     os.write(screen, b"/compact\r")
     look(3)
-    current = wait_for(lambda row: row["state"] == "idle")
+    current = wait_for("the Manager to stand idle", lambda row: row["state"] == "idle")
     leave_close_request()
     look(20)
-    seen["close while queued and idle"] = wait_for(lambda row: True)
+    seen["close while queued and idle"] = wait_for("the Manager's row")
     seen["close requests while queued and idle"] = os.listdir(close_dir)
     take_close_request()
     os.unlink(hold_file)
@@ -460,7 +456,7 @@ try:
     look(0.5)
     os.write(screen, b"\x15")
     look(0.5)
-    current = wait_for(lambda row: row["state"] == "idle")
+    current = wait_for("the Manager to stand idle", lambda row: row["state"] == "idle")
     look(0.5)
     # Words in the box hold the close past the full fifteen minutes (ten seconds here, against
     # the restart's one second above): held there longer than those ten seconds after the last
@@ -469,12 +465,12 @@ try:
     look(0.5)
     leave_close_request()
     look(12)
-    seen["close with words in its box"] = wait_for(lambda row: True)
+    seen["close with words in its box"] = wait_for("the Manager's row")
     seen["close requests with words in its box"] = os.listdir(close_dir)
     os.write(screen, b"\x15")
     look(2)
-    seen["close just after its box was emptied"] = wait_for(lambda row: True)
-    seen["closed"] = wait_for(lambda row: row["state"] == "ended")
+    seen["close just after its box was emptied"] = wait_for("the Manager's row")
+    seen["closed"] = wait_for("the Manager to close itself", lambda row: row["state"] == "ended")
     seen["close requests after closing"] = os.listdir(close_dir)
     seen["before closing"] = seen["after the hand-picked model on the chain again"]
     seen["before the final close"] = current
