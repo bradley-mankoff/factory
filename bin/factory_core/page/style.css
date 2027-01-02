@@ -194,6 +194,8 @@ h1 { font-size: var(--font-size-3); margin: var(--size-2) 0 var(--size-1); }
 .held-line[hidden] { display: none; }
 /* Room left for the held line whenever the browser or the page scrolls something into view — a question an address lands on, a field he taps into — so its top is not under the line. Scoped to the page that holds the line, the only page with it. The answer message above the line is left by JavaScript where it stands (main.js showHashTarget). */
 html:has(#held-line) { scroll-padding-top: var(--held-line-height); }
+/* The page keeps his place through a refresh itself (main.js keepingPlace), so the browser's own hold is off there: two holds could correct the same move twice. */
+html:has(#held-line), html:has(#held-line) body { overflow-anchor: none; }
 .held-words { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .held-line .held-count { flex: none; margin-left: 0; }
 @media (min-width: 721px) {
