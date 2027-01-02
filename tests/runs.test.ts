@@ -69,7 +69,7 @@ void test("a Run inside a loop names the step inside it, not the loop, and says 
 
 	const { runs } = listed(mac);
 
-	const every = ["bead", "prompts", "work", "git-config", "checks", "work-finished", "spec", "verdict", "standards", "land"];
+	const every = ["bead", "prompts", "round-open", "work", "git-config", "checks", "work-finished", "spec", "verdict", "standards", "land"];
 	assert.deepEqual(runs.map((run) => [run.id, run.step, run.round, run.steps]), [["loop1", "work", 1, every], ["loop2", "work", 2, every]]);
 	assert.match(mac.run("factory", ["runs"]).stdout, /factory-build {2}work, round 2 {2}app-1\.3/);
 	assert.doesNotMatch(mac.run("factory", ["runs"]).stdout, /round 1/);

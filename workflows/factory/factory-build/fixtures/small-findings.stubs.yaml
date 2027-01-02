@@ -6,6 +6,7 @@ fixture:
   resolved-text-contains:
     mend: "README.md:4 says the old flag still works"
   iteration-stubs:
+    round-open: [""]
     work: ["Added test_subtract and subtract(); tests pass; committed."]
     git-config: ["git-config-guard: no guarded shared git config key changed."]
     checks: ["CHECKS PASSED"]
