@@ -342,23 +342,38 @@ def epic_branch_of(bead):
     return None
 
 
-def epics_carried(main):
-    """The Epics develop carries that main does not, as (id, title) pairs in bd's order.
+def epics_carried_readable(main, hard_deadline=None):
+    """The Epics develop carries that main does not, as (id, title) pairs in bd's order,
+    or a BeadRecordUnreadable where bd could not list them within the deadline.
 
     The record is the label `factory land` left on an Epic when it landed on develop:
     an Epic branch carries one squash commit per Bead while landing puts one combined
     squash on develop, so no patch comparison against the branch can name it, however
     many commits the Epic holds. A promotion takes the label off, since main then
-    carries the Epic and develop no longer carries it onto main (fac-as77.1.5).
+    carries the Epic and develop no longer carries it onto main (fac-as77.1.5). A
+    list bd could not answer is missing, never read as no Epics carried, so this raises
+    BeadRecordUnreadable naming the list.
     """
-    listed = bd_json("-C", main, "list", "--all", "--label", CARRIED_ON_DEVELOP, "--json", "--limit", "0")
+    listed = bd_json("-C", main, "list", "--all", "--label", CARRIED_ON_DEVELOP, "--json", "--limit", "0", hard_deadline=hard_deadline)
     if not isinstance(listed, list):
-        return []
+        raise BeadRecordUnreadable("bd could not list the Epics develop carries onto main")
     carried = []
     for bead in listed:
         if isinstance(bead, dict):
             carried.append((str(bead.get("id", "")), str(bead.get("title", ""))))
     return carried
+
+
+def epics_carried(main):
+    """The Epics develop carries that main does not, as (id, title) pairs in bd's order.
+
+    epics_carried_readable's list, with an unreadable list read as none carried, as
+    every caller that only names what is carried has always read it.
+    """
+    try:
+        return epics_carried_readable(main)
+    except BeadRecordUnreadable:
+        return []
 
 
 def _epic_branches(repo, arguments):

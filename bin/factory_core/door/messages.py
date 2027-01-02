@@ -9,7 +9,9 @@ argument of an argument list, never through a shell, and every run of whitespace
 is folded to one space before it is kept or written to the news, so the Notice is one line
 holding every other character as written; a NUL character is dropped, because no argument can
 carry one. The GM's reply is not folded: it is kept as he wrote it, line breaks and all, and only
-the news feed folds its own copy of it, as it folds every event's text.
+the news feed folds its own copy of it, as it folds every event's text. His plain version
+of a reply is made in factory_core/plain.py before the reply is kept, and read back beside
+the original only on PLAIN_WORDS=on.
 
 Every message and reply is kept in one append-only file, `assistant-messages.jsonl` in the
 Factory root, one JSON line each (`id`, `kind` — `message` or `reply` — `text`, `at`), written
@@ -40,10 +42,11 @@ import datetime
 import fcntl
 import json
 import os
+import re
 import sys
 import uuid
 
-from factory_core import managers, news
+from factory_core import managers, news, plain
 from factory_core.place import FACTORY_ROOT, verb_usage
 
 # The one file every message and reply is kept in, beside the news feed. Read fresh on every
@@ -103,6 +106,28 @@ def _records():
     except OSError as error:
         return [], f"the kept messages at {STORE} could not be read: {error.strerror or error}"
     return records, None
+
+
+def reply_news_line(message_id, text):
+    """The news feed's line for a GM reply: who replied, through his assistant, under the message's id."""
+    return f"The GM replied to the person through his assistant ({message_id}): {text}"
+
+
+# The wrapper reply_news_line puts round a reply, up to and including the colon and space after
+# the message's id: what a reader of the feed takes back off to find the reply inside the line.
+_REPLY_NEWS_LINE = re.compile(r"\A(The GM replied to the person through his assistant \([^)]*\): )(.*)\Z", re.DOTALL)
+
+
+def reply_in_news_line(text):
+    """(wrapper, reply) where a news line is reply_news_line's, or None where it is not.
+
+    The feed folds a line's runs of spaces to one, so the reply taken back off is the folded
+    reply; factory_core/plain.py names a kept version by the text with its runs of spaces
+    taken out either way, so the folded reply still finds the version made of the reply as
+    the GM wrote it.
+    """
+    matched = _REPLY_NEWS_LINE.match(text or "")
+    return (matched.group(1), matched.group(2)) if matched else None
 
 
 def _append(record):
@@ -224,7 +249,10 @@ def reply_for(message_id):
     `found` says a message bears the id: false where none does — never shown as a message with
     no reply yet — and left out, with the store named, where the kept messages could not be
     read. Where the message stands and no reply has been given yet, `reply` is None; where one
-    stands, the last reply kept under the id, with the moment it was kept.
+    stands, the last reply kept under the id, with the moment it was kept. On `on` that reply
+    is his version, made where it was kept, with `original` beside it holding what the GM
+    wrote, and `not_reworded` where no version was made; off and on record it stands as
+    written and carries no original field.
     """
     read_moment, unreadable = _read_moment_and_unreadable()
     started = read_moment()
@@ -239,6 +267,15 @@ def reply_for(message_id):
         "id": target, "found": True,
         "reply": replies[-1]["text"] if replies else None, "read_at": started,
     }
+    if replies:
+        # His version, made where the reply was kept: on `on` the reply stands in his
+        # version with the original beside it; off and on record `shown_for_text`
+        # answers nothing, so the reply stands as written and carries no original.
+        shown = plain.shown_for_text(replies[-1]["text"])
+        if shown:
+            if "text" in shown:
+                facts["reply"] = shown.pop("text")
+            facts.update(shown)
     if replies and replies[-1].get("at"):
         facts["replied_at"] = replies[-1]["at"]
     return facts
@@ -250,7 +287,9 @@ def gm_reply(argv):
     The id is the one the Notice carried, named exactly. A reply naming no kept message is
     refused and nothing is kept, so a mistyped id leaves no reply where the assistant would
     never look for it; a reply to a kept message is kept under its id as the GM wrote it — only
-    its ends are trimmed, so its line breaks stand — and stands in the news.
+    its ends are trimmed, so its line breaks stand — and stands in the news. Its version in
+    plain words is made through plain.py before the reply is kept, whatever the rewriter
+    does, so on `on` the assistant, who polls for the reply, never reads it without one.
     """
     text = " ".join(argv[1:]).strip() if len(argv) > 1 else ""
     if len(argv) < 2 or not argv[0].strip() or not text:
@@ -264,10 +303,10 @@ def gm_reply(argv):
             f"factory: gm-reply: no message from the person through his assistant has the id {message_id}, "
             "so the reply was not kept; name the id exactly as the Notice carried it"
         )
+    # His version is made first: the assistant takes the first reply it finds under the
+    # message's id, so none may stand there while the rewrite runs.
+    plain.reword_text(text, "gm-reply")
     if not _append({"id": message_id, "kind": REPLY, "text": text, "at": _now()}):
         sys.exit(f"factory: gm-reply: the reply could not be kept at {STORE}, so it was not kept")
-    news.happened(
-        news.ASSISTANT_REPLY, GM_LABEL,
-        f"The GM replied to the person through his assistant ({message_id}): {text}",
-    )
+    news.happened(news.ASSISTANT_REPLY, GM_LABEL, reply_news_line(message_id, text))
     print(f"factory: gm-reply: reply kept for message {message_id}")

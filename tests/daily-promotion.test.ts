@@ -12,8 +12,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { putProgram } from "./fixtures/copy-template.ts";
 import { factoryHome, promised, stopManager } from "./fixtures/factory-home.ts";
 import type { Bead, Home } from "./fixtures/factory-home.ts";
 
@@ -43,6 +44,25 @@ const carriedEpic = (id: string, title: string): Bead => ({
 	status: "closed",
 	labels: ["carried-on-develop"],
 });
+
+/** The stand-in rewriter standing on this Mac's PATH, under the name the real one carries. */
+const installRewriter = (mac: Home): void => {
+	putProgram(
+		join(dirname(mac.home), "bin", "plain-voice-reword"),
+		readFileSync(join(import.meta.dirname, "fixtures", "stand-in-plain-voice-reword.py"), "utf8"),
+	);
+};
+
+/** What the stand-in rewriter was given, one request per line it recorded. */
+const received = (mac: Home): Array<{ parts: Record<string, string>; background: string; keep: Array<string> }> => {
+	const file = join(dirname(mac.home), "stand-ins", "plain-received.jsonl");
+
+	return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => promised(line)) : [];
+};
+
+/** An Epic Spec holding only the two parts the rewriter is given, marked by name. */
+const specFor = (mark: string): string =>
+	`## Problem Statement\n\nPROBLEM ${mark} words.\n\n## Solution\n\nSOLUTION ${mark} words.\n\n## Out of Scope\n\nSCOPE ${mark} never sent.`;
 
 /** The folder of a scratch project, as the fixture makes it. */
 const folderOf = (mac: Home, name: string): string => join(mac.home, "projects", name);
@@ -1097,4 +1117,109 @@ void test("with two projects to ask and herdr not answering in time for the firs
 	assert.match(result.stderr, /whether its Manager's Notice was left could not be confirmed \(bin\/tell-pm did not answer within 3 seconds\)/, "standard error says no answer came within the shared limit, without claiming the line tell-pm wrote was not left");
 	assert.equal(noticeLines(mac, "timedfirst").length, 1, "tell-pm wrote the first line before herdr was asked");
 	assert.equal(noticeLines(mac, "timedsecond").length, 1, "the second project's running Manager still gets its line");
+});
+
+void test("on on, the release question's background holds both Spec parts of every Epic it carries, and asks JSON shows his version with the original", () => {
+	const mac = factoryHome();
+
+	installRewriter(mac);
+	mac.profile("PLAIN_WORDS=on\n");
+	projectWithDevelopAhead(mac, "releasebg", [
+		{ ...carriedEpic("releasebg-epic-a", "First carried piece"), description: specFor("ALPHA") },
+		{ ...carriedEpic("releasebg-epic-b", "Second carried piece"), description: specFor("BETA") },
+		{ ...carriedEpic("releasebg-epic-c", "Third carried piece"), description: specFor("GAMMA") },
+	]);
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const original = "Move develop onto main? Develop carries First carried piece, Second carried piece and Third carried piece that main does not.";
+	const questions = landingQuestions(mac, "releasebg");
+
+	assert.equal(questions.length, 1, "one landing question is put");
+	assert.ok(questions[0]?.includes(original), `the written question stands as written: ${questions[0]}`);
+
+	const [given] = received(mac);
+
+	assert.ok(given, "the stand-in rewriter was given the question");
+	assert.deepEqual(given.parts, { question: original }, "the rewriter was given the release question");
+
+	for (const mark of ["ALPHA", "BETA", "GAMMA"]) {
+		assert.match(given.background, new RegExp(`PROBLEM ${mark} words\\.`), `the background holds ${mark}'s Problem Statement`);
+		assert.match(given.background, new RegExp(`SOLUTION ${mark} words\\.`), `the background holds ${mark}'s Solution`);
+		assert.doesNotMatch(given.background, new RegExp(`SCOPE ${mark}`), `the background leaves out ${mark}'s other Spec parts`);
+	}
+
+	const asks = promised<Array<{ bead: string; kind: string; question: string; original?: string }>>(
+		mac.run("factory", ["asks", "--open", "--json"], { cwd: folderOf(mac, "releasebg") }).stdout,
+	);
+
+	const shown = asks.find((each) => each.bead === rootId("releasebg") && each.kind === "landing");
+
+	assert.deepEqual([shown?.question, shown?.original], [`Plain words: ${original}`, original], "asks JSON shows his version with the original beside it");
+});
+
+void test("a failing rewriter leaves the release question asked, with the original", () => {
+	const mac = factoryHome();
+
+	installRewriter(mac);
+	mac.stand("plain-refuse", "");
+	mac.profile("PLAIN_WORDS=on\n");
+	projectWithDevelopAhead(mac, "refusedrewrite", [carriedEpic("refusedrewrite-epic-a", "Build the Epic work")]);
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const original = "Move develop onto main? Develop carries Build the Epic work that main does not.";
+	const questions = landingQuestions(mac, "refusedrewrite");
+
+	assert.equal(questions.length, 1, "the landing question is put all the same");
+	assert.ok(questions[0]?.includes(original), `the written question is the original: ${questions[0]}`);
+
+	const asks = promised<Array<{ bead: string; kind: string; question: string; original?: string }>>(
+		mac.run("factory", ["asks", "--open", "--json"], { cwd: folderOf(mac, "refusedrewrite") }).stdout,
+	);
+
+	const shown = asks.find((each) => each.bead === rootId("refusedrewrite") && each.kind === "landing");
+
+	assert.deepEqual([shown?.question, shown?.original], [original, original], "asks JSON shows the original where the rewrite was refused");
+});
+
+void test("on record, the release question is byte for byte the off question and a kept file stands with the carried background", async () => {
+	const mac = factoryHome();
+
+	installRewriter(mac);
+	mac.profile("PLAIN_WORDS=record\n");
+	projectWithDevelopAhead(mac, "recordbg", [
+		{ ...carriedEpic("recordbg-epic-a", "Build the Epic work"), description: specFor("ALPHA") },
+	]);
+
+	const result = runDaily(mac, DAY_ONE);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const original = "Move develop onto main? Develop carries Build the Epic work that main does not.";
+	const questions = landingQuestions(mac, "recordbg");
+
+	assert.equal(questions.length, 1, "one landing question is put");
+	assert.ok(questions[0]?.includes(`Question: ${original}`), `the written question is byte for byte the off one: ${questions[0]}`);
+
+	const asks = promised<Array<{ bead: string; kind: string; question: string; original?: string }>>(
+		mac.run("factory", ["asks", "--open", "--json"], { cwd: folderOf(mac, "recordbg") }).stdout,
+	);
+
+	const shown = asks.find((each) => each.bead === rootId("recordbg") && each.kind === "landing");
+
+	assert.equal(shown?.question, original, "asks JSON shows the original on record");
+	assert.equal(shown?.original, undefined, "asks JSON carries no original field on record");
+
+	const folder = folderOf(mac, "recordbg");
+	let kept = "";
+
+	for (let waited = 0; waited < 15_000 && !kept.includes("Ending:"); waited += 100) {
+		kept = mac.run("factory", ["plain", "--of", rootId("recordbg")], { cwd: folder }).stdout;
+		await new Promise((resolve) => { setTimeout(resolve, 100); });
+	}
+
+	assert.match(kept, /Ending: reworded/, "a kept file stands for the release question on record");
+	assert.match(received(mac).at(-1)?.background ?? "", /PROBLEM ALPHA words\./, "the background kept on record holds the carried Epic's Problem Statement");
 });

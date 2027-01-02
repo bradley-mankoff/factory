@@ -51,7 +51,7 @@ import time
 
 from factory_core.build_order import priority_level
 from factory_core import managers as managers_module
-from factory_core import news, runs as runs_module, settings
+from factory_core import news, plain, runs as runs_module, settings
 from factory_core.place import BIN, FACTORY_ROOT, verb_usage
 from factory_core.projects import (
     beads_read_with_signature, below_priority_floor, due_moment, exported_beads, listed_repos, not_a_project,
@@ -495,6 +495,10 @@ def stuck(argv):
     if not argv:
         sys.exit(verb_usage('stuck'))
     name = managers_module.project_of_folder(os.getcwd())
-    if not news.happened(news.STUCK, name, f"{name} is stuck: {' '.join(argv)}"):
+    text = f"{name} is stuck: {' '.join(argv)}"
+    # His version is made here, where the news is written, through plain.py: the feed
+    # below keeps the text as written, and a failing rewriter still tells the news.
+    plain.reword_text(text, "news-stuck", repo=os.getcwd())
+    if not news.happened(news.STUCK, name, text):
         sys.exit(1)
-    print(f"factory: kept for the catch-up: {name} is stuck: {' '.join(argv)}")
+    print(f"factory: kept for the catch-up: {text}")

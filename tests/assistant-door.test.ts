@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { factoryHome, promised } from "./fixtures/factory-home.ts";
@@ -1131,4 +1131,183 @@ void test("on on, factory_state gives his version of a waiting question with the
 	const shown = (state.asks ?? []).find((each) => each.bead === "alpha-ask");
 	assert.deepEqual([shown?.question, shown?.original], ["Plain words: Which of the two totals should ship?", "Which of the two totals should ship?"], "the door gives his version, with what was written beside it");
 	assert.equal((state.news ?? []).map((each) => String(each.text)).some((text) => text.includes("New question waiting in alpha (alpha-ask, decision)")), false, "the question event the asks already carry in full is not repeated in news, matched by the original");
+});
+
+void test("on on, factory_state gives his version of the release question and of stuck news, each with the original beside it", async () => {
+	const mac = factoryHome();
+
+	const alpha = mac.project("alpha");
+
+	putProgram(
+		join(dirname(mac.home), "bin", "plain-voice-reword"),
+		readFileSync(join(root, "tests", "fixtures", "stand-in-plain-voice-reword.py"), "utf8"),
+	);
+	mac.profile("PLAIN_WORDS=on\n");
+
+	const releaseOriginal = "Move develop onto main? Develop carries Build the Epic work that main does not.";
+	const asked = mac.run("factory", ["ask", "alpha-root", "landing", releaseOriginal], { cwd: alpha });
+	assert.equal(asked.status, 0, asked.stderr);
+
+	const stuck = mac.run("factory", ["stuck", "the build farm is down for the heading totals"], { cwd: alpha });
+	assert.equal(stuck.status, 0, stuck.stderr);
+	const stuckOriginal = "alpha is stuck: the build farm is down for the heading totals";
+
+	const door = await serveDoor(mac);
+	const token = await door.signIn();
+	const { status, state, body } = await door.callState(token);
+	assert.equal(status, 200, body);
+	assert.ok(state, "factory_state answered nothing");
+
+	const release = (state.asks ?? []).find((each) => each.bead === "alpha-root" && each.kind === "landing");
+	assert.deepEqual([release?.question, release?.original], [`Plain words: ${releaseOriginal}`, releaseOriginal], "the door gives his version of the release question, with what was written beside it");
+
+	const stuckShown = (state.stuck ?? []).find((each) => String(each.text).includes("build farm"));
+	assert.deepEqual([stuckShown?.text, stuckShown?.original], [`Plain words: ${stuckOriginal}`, stuckOriginal], "the door gives his version of the stuck news, with what was written beside it");
+	assert.equal((state.news ?? []).map((each) => String(each.text)).some((text) => text.includes("build farm")), false, "the stuck event stands in stuck only, not repeated in news");
+});
+
+void test("a failing rewriter leaves the stuck news told through the door, marked as not reworded", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha");
+
+	putProgram(
+		join(dirname(mac.home), "bin", "plain-voice-reword"),
+		readFileSync(join(root, "tests", "fixtures", "stand-in-plain-voice-reword.py"), "utf8"),
+	);
+	mac.stand("plain-refuse", "");
+	mac.profile("PLAIN_WORDS=on\n");
+
+	const stuck = mac.run("factory", ["stuck", "the build farm is down"], { cwd: alpha });
+	assert.equal(stuck.status, 0, stuck.stderr);
+
+	const door = await serveDoor(mac);
+	const { status, state, body } = await door.callState(await door.signIn());
+	assert.equal(status, 200, body);
+
+	const shown = (state?.stuck ?? []).find((each) => String(each.text).includes("build farm"));
+	const original = "alpha is stuck: the build farm is down";
+	assert.deepEqual([shown?.text, shown?.original, shown?.not_reworded], [original, original, true]);
+});
+
+/** A scratch Mac where develop is promoted onto main for real, and the door is then asked for its state. */
+const promotedState = async (setting: string, failing = false) => {
+	const mac = factoryHome();
+
+	const alpha = mac.project("alpha", { beads: [{
+		id: "alpha-epic-a", title: "Build the Epic work", issue_type: "epic", status: "closed",
+		labels: ["carried-on-develop"],
+		description: "## Problem Statement\n\nPROBLEM ALPHA words.\n\n## Solution\n\nSOLUTION ALPHA words.",
+	}] });
+
+	mac.origin("alpha", ["main", "develop"]);
+	mac.manager("pm-alpha", { role: "pm", folder: alpha });
+	putProgram(
+		join(dirname(mac.home), "bin", "plain-voice-reword"),
+		readFileSync(join(root, "tests", "fixtures", "stand-in-plain-voice-reword.py"), "utf8"),
+	);
+
+	if (failing) {
+		mac.stand("plain-refuse", "");
+	}
+
+	mac.profile(`PLAIN_WORDS=${setting}\nLANDING=squash\nPROTECTED_TARGETS=alpha\n`);
+	mkdirSync(join(alpha, ".archon"), { recursive: true });
+	writeFileSync(join(alpha, ".archon", ".env"), "FACTORY_CHECK=true\nFACTORY_LANDING=squash\nFACTORY_PM_AGENT=pm-alpha\n");
+
+	const asked = mac.run("factory", ["ask", "alpha-root", "landing", "Move develop onto main? Develop carries Build the Epic work that main does not."], { cwd: alpha });
+	assert.equal(asked.status, 0, asked.stderr);
+	const answered = mac.run("factory", ["answer", "--yes", "alpha-root", "yes"], { cwd: alpha });
+	assert.equal(answered.status, 0, answered.stderr || answered.stdout);
+
+	const promoted = mac.run("factory", ["land", "--promote"], { cwd: alpha, env: { FACTORY_CHECK: "true" } });
+	assert.equal(promoted.status, 0, promoted.stderr || promoted.stdout);
+
+	const door = await serveDoor(mac);
+	const { status, state, body } = await door.callState(await door.signIn());
+	assert.equal(status, 200, body);
+	assert.ok(state, "factory_state answered nothing");
+
+	const feed = promised<Array<{ kind: string; text: string }>>(mac.run("factory", ["news", "--peek", "--json"]).stdout);
+	const landedInFeed = feed.find((each) => each.kind === "landed");
+	const landed = (state.news ?? []).find((each) => each.kind === "landed");
+
+	return { landed, landedInFeed, mac };
+};
+
+const landedOriginal = /^Work reached main in alpha: develop promoted onto main carrying alpha-epic-a \(.+\)$/;
+
+void test("on on, factory_state gives his version of release news with the original beside it, and the feed keeps the original", async () => {
+	const { landed, landedInFeed } = await promotedState("on");
+
+	assert.ok(landed, "the release news stands in the door's news");
+	assert.match(String(landed.original), landedOriginal, "the original beside it is what the promotion wrote");
+	assert.equal(landed.text, `Plain words: ${String(landed.original)}`, "the door gives his version of the release news");
+	assert.match(landedInFeed?.text ?? "", landedOriginal, "the news feed itself keeps the original text");
+});
+
+void test("a failing rewriter leaves the release news told through the door, with the original", async () => {
+	const { landed, landedInFeed } = await promotedState("on", true);
+
+	assert.ok(landed, "the release news stands in the door's news");
+	assert.match(String(landed.text), landedOriginal, "the door gives the original release news where the rewrite was refused");
+	assert.equal(landed.original, landed.text, "the original stands beside it");
+	assert.equal(landed.not_reworded, true, "the release news is marked as not reworded");
+	assert.match(landedInFeed?.text ?? "", landedOriginal, "the news feed keeps the original text");
+});
+
+/** Waits until a kept file for `text` stands in this Mac's plain folder, and reads it. */
+const keptForText = async (mac: ReturnType<typeof factoryHome>, text: string): Promise<{ ending?: string }> => {
+	const folder = join(mac.factory, "plain");
+
+	for (let waited = 0; waited < 15_000; waited += 100) {
+		if (existsSync(folder)) {
+			for (const name of readdirSync(folder).filter((each) => each.endsWith(".json") && !each.endsWith(".request.json"))) {
+				const record = promised<{ ending?: string; question?: string }>(readFileSync(join(folder, name), "utf8"));
+
+				if (record.question === text) {
+					return record;
+				}
+			}
+		}
+
+		await new Promise((resolve) => { setTimeout(resolve, 100); });
+	}
+
+	return {};
+};
+
+void test("on record, stuck news read through the door is byte for byte the off news, carries no original, and a kept file stands", async () => {
+	const mac = factoryHome();
+	const alpha = mac.project("alpha");
+
+	putProgram(
+		join(dirname(mac.home), "bin", "plain-voice-reword"),
+		readFileSync(join(root, "tests", "fixtures", "stand-in-plain-voice-reword.py"), "utf8"),
+	);
+	mac.profile("PLAIN_WORDS=record\n");
+
+	const stuck = mac.run("factory", ["stuck", "the build farm is down for the heading totals"], { cwd: alpha });
+	assert.equal(stuck.status, 0, stuck.stderr);
+	const original = "alpha is stuck: the build farm is down for the heading totals";
+
+	const door = await serveDoor(mac);
+	const { status, state, body } = await door.callState(await door.signIn());
+	assert.equal(status, 200, body);
+	assert.ok(state, "factory_state answered nothing");
+
+	const shown = (state.stuck ?? []).find((each) => String(each.text).includes("build farm"));
+
+	assert.equal(shown?.text, original, "the door gives the stuck news byte for byte as written on record");
+	assert.equal(shown?.original, undefined, "the stuck event carries no original field on record");
+	assert.equal((await keptForText(mac, original)).ending, "reworded", "a kept file stands for the stuck news on record");
+});
+
+void test("on record, release news read through the door is byte for byte the off news, carries no original, and a kept file stands", async () => {
+	const { landed, landedInFeed, mac } = await promotedState("record");
+
+	assert.ok(landed, "the release news stands in the door's news");
+	assert.match(String(landed.text), landedOriginal, "the door gives the release news byte for byte as written on record");
+	assert.equal(landed.original, undefined, "the release event carries no original field on record");
+	assert.equal(landed.text, landedInFeed?.text, "the door's release news is the feed's text");
+	assert.equal((await keptForText(mac, String(landed.text))).ending, "reworded", "a kept file stands for the release news on record");
 });

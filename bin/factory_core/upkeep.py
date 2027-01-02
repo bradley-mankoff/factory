@@ -41,7 +41,7 @@ import sys
 import time
 from typing import NamedTuple, Optional
 
-from factory_core import news, release, runs as runs_module, start_requests
+from factory_core import news, plain, release, runs as runs_module, start_requests
 from factory_core.place import BIN, FACTORY_ROOT, verb_usage
 from factory_core.reads import run_bounded
 from factory_core.waking import PAUSED, hand_on, paused
@@ -377,7 +377,11 @@ def _ends(job, worked, said):
 
     _state(ends)
     if not worked:
-        news.happened(news.STUCK, "factory", f"The Factory's upkeep '{job}' failed: {said.splitlines()[-1] if said else 'it said nothing'}")
+        text = f"The Factory's upkeep '{job}' failed: {said.splitlines()[-1] if said else 'it said nothing'}"
+        # His version is made here, where the news is written, through plain.py: the
+        # feed keeps the text as written, and a failing rewriter still tells it.
+        plain.reword_text(text, "news-stuck")
+        news.happened(news.STUCK, "factory", text)
 
 
 def _is_kept_waiting(waits):

@@ -12,6 +12,9 @@ catch-up and an always-on agent each see every event once, whatever the other ha
     factory news --json             the events as data: at, kind, project, text
 
 A question's text here is what was asked at that moment. What waits now is `factory asks`.
+Release and stuck events likewise stand here as written; his plain version of them is made
+where they are written and kept by factory_core/plain.py, and shown only where a reader on
+PLAIN_WORDS=on reads them.
 """
 import datetime
 import fcntl

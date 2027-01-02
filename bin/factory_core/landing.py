@@ -62,7 +62,7 @@ from factory_core.epics import (
 )
 from factory_core.epic_ready import ready_to_land
 from factory_core.runs import find_archon, going, run_message, waiting
-from factory_core import news
+from factory_core import news, plain
 from factory_core.managers import label_for
 from factory_core.asks import open_ask_beads, open_ask_kind
 from factory_core.answers import landing_state
@@ -880,7 +880,12 @@ def land_epic(epic, onto=None):
     else:
         worktree_part = f"removed its worktree at {worktree}"
     if target == "main":
-        news.happened(news.LANDED, project, f"Work reached main in {project}: {epic} landed on main ({reason})")
+        landed_text = f"Work reached main in {project}: {epic} landed on main ({reason})"
+        # His version is made here, where the news is written, with the landed Epic's
+        # Spec as its background: the feed keeps the text as written, and a failing
+        # rewriter still tells the landing.
+        plain.reword_text(landed_text, "news-landed", repo=main, background_beads=[epic])
+        news.happened(news.LANDED, project, landed_text)
     summary = (
         f"factory: landed {epic} on {target} ({reason}), {outcome}, "
         f"and {worktree_part}"
@@ -984,10 +989,18 @@ def land_promote(release_version=""):
         if not label_bead(main, epic_id, CARRIED_ON_DEVELOP, "remove"):
             left_steps.append(f"taking {epic_id}'s carried-on-develop label off failed")
     carried_part = f" carrying {', '.join(epic_id for epic_id, _title in carried)}" if carried else ""
-    news.happened(
-        news.LANDED, project,
-        f"Work reached main in {project}: develop promoted onto main{carried_part} ({landing.note or 'promoted by factory land --promote'})",
+    landed_text = (
+        f"Work reached main in {project}: develop promoted onto main{carried_part} "
+        f"({landing.note or 'promoted by factory land --promote'})"
     )
+    # His version is made here, where the news is written, with every carried Epic's
+    # Spec as its background: the feed keeps the text as written, and a failing
+    # rewriter still tells the promotion.
+    plain.reword_text(
+        landed_text, "news-landed", repo=main,
+        background_beads=[epic_id for epic_id, _title in carried if epic_id],
+    )
+    news.happened(news.LANDED, project, landed_text)
     # After the labels, so a release that fails leaves neither the yes unused nor an Epic marked.
     clause, release_left = cut_and_deliver_release(main, version, titles) if version else ("", [])
     left_steps.extend(release_left)

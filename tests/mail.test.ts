@@ -11,7 +11,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promised } from "./fixtures/factory-home.ts";
@@ -240,6 +240,17 @@ function aFile(harness: Harness, name: string, text = "finished work\n"): string
 
 	return path;
 }
+
+/** The Profile with the one address and the plain words setting named. */
+const plainProfile = (harness: Harness, setting: string): void => {
+	writeFileSync(join(harness.home, ".config", "factory", "profile"), `MAIL_ADDRESS=${personAddress}\nPLAIN_WORDS=${setting}\n`);
+};
+
+/** The stand-in rewriter in the harness's bin folder, under the name the real one carries. */
+const installRewriter = (harness: Harness): void => {
+	writeFileSync(join(harness.bin, "plain-voice-reword"), readFileSync(join(root, "tests", "fixtures", "stand-in-plain-voice-reword.py"), "utf8"));
+	chmodSync(join(harness.bin, "plain-voice-reword"), 0o755);
+};
 
 /** The one recipient every send in a test names, and no other recipient flag at all. */
 function assertOnlyThePersonsAddress(call: GogCall): Map<string, Array<string>> {
@@ -607,4 +618,72 @@ void test("when gog's answer is lost (exit 8), the verb does not claim nothing w
 	assert.match(result.stderr, /may have gone/, "the refusal says the mail may have gone");
 	assert.equal(result.stderr.includes("nothing was sent"), false, "the verb claims nothing it does not know");
 	assert.deepEqual(harness.news(), [], "the news gains nothing");
+});
+
+void test("on on, a mailed note holds his version and then the original", () => {
+	const harness = makeHarness();
+
+	plainProfile(harness, "on");
+	installRewriter(harness);
+	const report = aFile(harness, "report.txt");
+	const note = "the finished report for the heading totals";
+
+	const result = harness.run(["mail", note, report]);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const options = assertOnlyThePersonsAddress(harness.send().args);
+
+	assert.deepEqual(options.get("body"), [`Plain words: ${note}\n\n${note}`], "the body is his version, then the original under it");
+});
+
+void test("a failing rewriter leaves the mail sent, with the original marked as not reworded", () => {
+	const harness = makeHarness();
+
+	plainProfile(harness, "on");
+	installRewriter(harness);
+	writeFileSync(join(harness.work, "plain-refuse"), "");
+	const report = aFile(harness, "report.txt");
+	const note = "the finished report for the heading totals";
+
+	const result = harness.run(["mail", note, report], { STAND_INS: harness.work });
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const options = assertOnlyThePersonsAddress(harness.send().args);
+
+	assert.deepEqual(options.get("body"), [`Not reworded\n\n${note}`], "the body is the original note under the mark");
+});
+
+void test("on record, a mailed note is byte for byte the off note and a kept file stands", async () => {
+	const harness = makeHarness();
+
+	plainProfile(harness, "record");
+	installRewriter(harness);
+	const report = aFile(harness, "report.txt");
+	const note = "the finished report for the heading totals";
+
+	const result = harness.run(["mail", note, report]);
+
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const options = assertOnlyThePersonsAddress(harness.send().args);
+
+	assert.deepEqual(options.get("body"), [note], "the body is byte for byte the off note");
+
+	const folder = join(harness.home, ".local", "share", "factory", "plain");
+	let kept: { ending?: string; question?: string } | undefined;
+
+	for (let waited = 0; waited < 15_000 && !kept; waited += 100) {
+		if (existsSync(folder)) {
+			for (const name of readdirSync(folder).filter((each) => each.endsWith(".json") && !each.endsWith(".request.json"))) {
+				const record = promised<{ ending?: string; question?: string }>(readFileSync(join(folder, name), "utf8"));
+
+				if (record.question === note) {
+					kept = record;
+				}
+			}
+		}
+
+		await new Promise((resolve) => { setTimeout(resolve, 100); });
+	}
+
+	assert.equal(kept?.ending, "reworded", "a kept file stands for the mailed note on record");
 });

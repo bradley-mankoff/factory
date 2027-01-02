@@ -31,7 +31,10 @@ News repeats nothing the answer already says elsewhere: a stuck event stands in 
 of twice, and a question event whose Ask stands open in full in `asks` is left out of `news`.
 Every event kept — in `news` and in `stuck` alike — carries only its words (`text`), project,
 kind and time (`at`), the fields an assistant has use for; any other field the feed carried is
-left behind.
+left behind. On `on` a release or stuck event's `text` is his version, kept by plain.py where
+the news was written, with `original` beside it holding what was written; a GM reply event's
+line carries his version of the reply inside its wrapper, with the line as written beside it
+(see `kept_event`).
 """
 import datetime
 import os
@@ -41,8 +44,10 @@ from dataclasses import asdict
 from factory_core import asks as asks_mod
 from factory_core import live as live_mod
 from factory_core import news as news_mod
+from factory_core import plain as plain_mod
 from factory_core import runs as runs_mod
 from factory_core import waking as waking_mod
+from factory_core.door import messages as messages_mod
 from factory_core.door.leaving import read_moment, unreadable
 from factory_core.projects import (
     PARALLEL_LIMIT, exported_beads_with_signature, listed_repos, not_a_project, project_name, repo_groups,
@@ -218,8 +223,39 @@ def _news_moment(value):
 
 
 def kept_event(event):
-    """One news event with only the fields an assistant has use for: its words, project, kind and time."""
-    return {field: event[field] for field in ("at", "kind", "project", "text") if field in event}
+    """One news event with only the fields an assistant has use for: its words, project, kind and time.
+
+    On `on`, a release or stuck event's words are his version, made where the news
+    was written and kept by plain.py, with `original` beside them holding what was
+    written; where no version was reworded the original stands in both, with
+    `not_reworded` beside them. A GM reply
+    event's line is messages.reply_news_line's wrapper round the reply, so his
+    version stands inside that wrapper with the line as written beside it. Off and
+    on record, `plain.shown_for_text` answers nothing, so the event stands exactly
+    as the feed keeps it and carries no original field.
+    """
+    kept = {field: event[field] for field in ("at", "kind", "project", "text") if field in event}
+    if kept.get("kind") in (news_mod.LANDED, news_mod.STUCK) and isinstance(kept.get("text"), str):
+        shown = plain_mod.shown_for_text(kept["text"])
+        if shown:
+            if "text" in shown:
+                kept["text"] = shown.pop("text")
+            kept.update(shown)
+    elif kept.get("kind") == news_mod.ASSISTANT_REPLY and isinstance(kept.get("text"), str):
+        # The reply inside the line, not the line whole: its version was made of the reply
+        # alone where the reply was kept, so the wrapper stands as written round his version
+        # and the whole line as written stands beside it. A line in no wrapper the GM's
+        # replies are kept under is left as it stands.
+        parts = messages_mod.reply_in_news_line(kept["text"])
+        if parts:
+            wrapper, reply = parts
+            shown = plain_mod.shown_for_text(reply)
+            if shown:
+                shown["original"] = kept["text"]
+                if "text" in shown:
+                    kept["text"] = wrapper + shown.pop("text")
+                kept.update(shown)
+    return kept
 
 
 def _already_in_asks(event, asks):

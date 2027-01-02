@@ -32,13 +32,18 @@ the Sent folder of the account gog sends from before sending again, lest the
 file go twice.
 A file that went stands in the news (factory_core/news.py) under its name and the
 time the news carries, and the address stands nowhere in it.
+
+The note itself goes through the plain-words caller (factory_core/plain.py) after
+every check above: on `on` the body is his version with the original note under it,
+and on record and off it is the note byte for byte as written; a failing rewriter
+sends the original marked "Not reworded", so the mail still goes.
 """
 import json
 import os
 import shutil
 import sys
 
-from factory_core import news, settings
+from factory_core import news, plain, settings
 from factory_core.place import verb_usage
 from factory_core.reads import run_bounded
 
@@ -205,8 +210,21 @@ def mail(argv):
                 "then try again; nothing was sent"
             )
 
+    # The note is reworded here, after every check above and before the send, through
+    # plain.py like every other text: on `on` his version goes out with the original
+    # note under it, or the original marked "Not reworded" where the rewrite failed, so
+    # no failure of the rewriter holds the mail back; on record and off the body is the
+    # note byte for byte as written (record keeps its version in the background).
+    plain.reword_text(note, "mail", repo=os.getcwd())
+    shown = plain.shown_for_text(note)
+    shown_note = note
+    if shown.get("not_reworded"):
+        shown_note = f"Not reworded\n\n{note}"
+    elif shown.get("text", note) != note:
+        shown_note = f"{shown['text']}\n\n{note}"
+
     # One call, built here: the recipient is the setting's address and nothing a
-    # caller said, the note is the body word for word, and each file travels as
+    # caller said, the body is the note as shown above, and each file travels as
     # one --attach=value word, so no argument can become a flag gog reads instead.
     command = [
         gog,
@@ -214,7 +232,7 @@ def mail(argv):
         "send",
         f"--to={address}",
         f"--subject={MAIL_SUBJECT}",
-        f"--body={note}",
+        f"--body={shown_note}",
         *[f"--attach={named}" for named in attach],
         "--no-input",
     ]

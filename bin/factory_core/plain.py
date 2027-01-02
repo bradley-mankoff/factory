@@ -76,11 +76,22 @@ factory_core/asks.py's own `round_text`, so the kept version is the readable tex
 shape. The background is chosen here alone. For a Bead it is the Bead's description and the
 Problem Statement and Solution parts of its Epic's Spec, the two parts sharing 3,500
 characters between their texts so a short one leaves its rest to the other; for an Epic
-itself, those two parts of its own Spec. A quoted passage is handed over as `keep`, exact
+itself, those two parts of its own Spec. For the release question — a landing question on
+a project's root Bead — it is those two parts, at most 3,500 characters for each, of
+every Epic the question carries onto main, so his version can say what each piece does
+for him; a landing question on any other Bead keeps that Bead's background as above.
+A quoted passage is handed over as `keep`, exact
 as quoted, only where it stands — whatever the spaces and line ends, and with a full stop
 or a comma an agent put inside the quotation marks taken off it for the comparison — in one
 of the person's recorded answers on that Bead or its Epic; an insider word an agent put in
 quotes is in no answer and is reworded like any other word.
+
+A text with no Bead of its own — the news of a release and of a stuck project, a GM's
+reply to his assistant, a mailed note — goes through this same caller as one part by
+`reword_text`, made where the text is written and kept by its hash alone, and a reader
+reads it back with `shown_for_text`, which answers nothing off `on` so no reader has a
+rule of its own for record. The news feed itself keeps the original text, as it always
+did; his version stands only in the kept file and in what a reader on `on` is shown.
 
 A closing reply goes through this same caller. `factory plain --reply [--pane <agent name>]`
 takes the whole reply on standard input — the sister package's drawing in a pane hands it
@@ -181,7 +192,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from factory_core import settings as settings_module
-from factory_core.epics import BeadRecordUnreadable, ancestor_records
+from factory_core.epics import BeadRecordUnreadable, ancestor_records, epics_carried_readable
 from factory_core.place import BIN, FACTORY_ROOT, LASTING_FOLDER, adopt_person_path, verb_usage
 from factory_core.reads import _PROCESS_STARTED_AT, AskReadLimits, GROUP_TERM_GRACE_SECONDS, _deadline_seconds_from_env, bd_json, end_process_group, run_bounded
 
@@ -683,6 +694,45 @@ def _background_from(record, epic):
     if epic_parts:
         bits.append(epic_parts)
     return "\n\n".join(bits)
+
+
+def _epics_background(repo, epic_ids, deadline):
+    """The Problem Statement and Solution parts of each named Epic's Spec, read under the
+    one deadline, and whether bd could answer for every one of them.
+
+    Each Epic's two parts share at most 3,500 characters between their texts, as
+    `_spec_parts` gives them. An Epic bd could not answer for marks the whole background
+    unread — missing, never read as none — beside the parts that were read.
+    """
+    bits, readable = [], True
+    for epic_id in epic_ids:
+        if not epic_id:
+            continue
+        record, epic, read = _bead_and_epic(repo, epic_id, deadline)
+        if not read:
+            readable = False
+        held = epic or record
+        if held:
+            spec = _spec_parts(held.get("description") or "")
+            if spec:
+                bits.append(spec)
+    return "\n\n".join(bits), readable
+
+
+def _release_background(repo, deadline, fallback):
+    """The background for a release question: both Spec parts of every Epic it carries.
+
+    The Epics are the ones develop carries onto main (`epics.epics_carried_readable`,
+    the one reading of that label), read under the one deadline the caller gives.
+    Where that list could not be read the caller's own background stands beside a
+    False, so the rewrite still runs and its kept file says the carried Epics were
+    not read rather than none being carried.
+    """
+    try:
+        carried = epics_carried_readable(repo, hard_deadline=deadline)
+    except BeadRecordUnreadable:
+        return fallback, False
+    return _epics_background(repo, [epic_id for epic_id, _title in carried if epic_id], deadline)
 
 
 def _collapsed(text):
@@ -1194,16 +1244,32 @@ def rewrite_and_keep(payload):
     # carries none is asked when its rewrite starts, not when
     # it ends, so a first rewrite ending last still carries the earlier moment.
     asked_at = _asked_at(payload)
+    bead_record, epic, background, background_read = None, None, "", False
     if payload.get("repo") and bead:
         bead_record, epic, background_read = _bead_and_epic(payload.get("repo"), bead, deadline)
         background = _background_from(bead_record, epic)
-    else:
-        bead_record, epic, background, background_read = None, None, "", False
+    named_epics = payload.get("background_beads") or []
+    if payload.get("repo") and named_epics:
+        # A caller that names the Epics a text is about (a release's news naming the
+        # Epics it carries) hands their Spec parts over as its background, in place of
+        # the Bead's own.
+        background, background_read = _epics_background(payload.get("repo"), named_epics, deadline)
+    elif kind == "landing" and bead_record is not None:
+        # The release question: a landing question on a project's root Bead. Its
+        # background is both Spec parts of every Epic it carries, so his version can
+        # say what each piece does for him. A landing question on any other Bead
+        # keeps that Bead's background above.
+        from factory_core.projects import is_root_bead
+
+        if is_root_bead(bead_record):
+            background, carried_read = _release_background(payload.get("repo"), deadline, background)
+            background_read = background_read and carried_read
     # Where the walk up to the Epic broke, his answers on it never arrived either: they
     # are unread, not none, however the Bead's own comments read. His passages are judged
-    # for this Bead alone, and handed over to keep on every asking.
+    # for this Bead alone, and handed over to keep on every asking. A text on no Bead
+    # has no answers to judge them by, so every quoted passage in it is handed over.
     epic_id = epic.get("id") if epic else None
-    answer_words = None if not background_read else _own_answer_words(payload.get("repo"), bead, epic_id, deadline)
+    answer_words = None if not background_read or not bead else _own_answer_words(payload.get("repo"), bead, epic_id, deadline)
     plain_parts, ending, reason, tokens, seconds, model = _call_rewriter(
         parts, background, _passages_to_keep(parts, answer_words), command, env, deadline, limit, gathering_started,
     )
@@ -1296,6 +1362,77 @@ def reword_before_writing(bead, kind, question, round_parts=None, repo=None):
         sys.stderr.write(f"factory: warning: this question could not be handed to the plain-words rewriter ({getattr(error, 'strerror', None) or error}): {question}\n")
         return False
     return True
+
+
+def reword_text(text, kind, repo=None, bead=None, background_beads=None):
+    """Hands one text with no Bead of its own to the rewriter before its caller sends it.
+
+    A news text, a GM's reply to his assistant and a mailed note are made here, where
+    they are written and before anyone can see them, through the same caller and the
+    same setting as a question: off starts nothing and answers the text as written;
+    on `record` the rewrite is started detached through `--worker` and the text is
+    answered at once, byte for byte as on off; on `on` the rewrite runs in the call
+    and his version is answered, or the text as written where it ended any other way.
+    No failure inside the rewrite stops the caller. `background_beads` names the
+    Epics the text is about, whose Spec parts then ride along as its background; a
+    text on no Bead gets no answers to judge its quoted passages by, so every quoted
+    passage in it is handed over to keep. The version is kept by the text's hash
+    alone, like a message with no Bead, and read back with `shown_for_text`.
+    """
+    if not text:
+        return text
+    current = mode()
+    if current == "off":
+        return text
+    payload = {
+        "bead": bead,
+        "kind": kind,
+        "question": text,
+        "round": None,
+        "repo": repo or os.getcwd(),
+        "mode": current,
+        "asked_at": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+    }
+    if background_beads:
+        payload["background_beads"] = list(background_beads)
+    try:
+        if current == "record":
+            _spawn_worker(payload, os.path.join(FOLDER, f"{_key(text)}-{os.getpid()}.request.json"))
+            return text
+        record = rewrite_and_keep(payload)
+    except Exception as error:
+        sys.stderr.write(f"factory: warning: this text could not be handed to the plain-words rewriter ({getattr(error, 'strerror', None) or error}): {text}\n")
+        return text
+    plain_text = record.get("plain_question")
+    if record.get("ending") == "reworded" and isinstance(plain_text, str) and plain_text:
+        return plain_text
+    return text
+
+
+def shown_for_text(text, bead=None):
+    """What a reader shows for one text made with `reword_text`, as fields to merge.
+
+    Only `on` shows his version: off and record answer nothing, so the reader shows
+    the text as written and carries no original field. On `on` the answer carries
+    `original` always and `text` — his version — where a kept version was reworded;
+    where none was, `not_reworded` marks the reader's own text, unless its rewrite is
+    still running.
+    No reader waits for a model here: the version was made where the text was written.
+    """
+    if mode() != "on" or not text:
+        return {}
+    shown = {"original": text}
+    record = kept_for(bead, text)
+    if (
+        record is not None
+        and record.get("ending") == "reworded"
+        and isinstance(record.get("plain_question"), str)
+        and record.get("plain_question")
+    ):
+        shown["text"] = record["plain_question"]
+    elif record is not None or not _rewrite_in_progress(bead, text):
+        shown["not_reworded"] = True
+    return shown
 
 
 def _show_kept(record):

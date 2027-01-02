@@ -8,10 +8,11 @@
  * file, and what is kept is read where a catch-up reads it, the news feed.
  */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { putProgram } from "./fixtures/copy-template.ts";
 import { factoryHome, promised } from "./fixtures/factory-home.ts";
 import type { Home, Json } from "./fixtures/factory-home.ts";
 import { serveDoor } from "./fixtures/door-server.ts";
@@ -35,12 +36,35 @@ type Reply = {
 	id?: string;
 	found?: boolean;
 	reply?: string | null;
+	original?: string;
+	not_reworded?: boolean;
 	replied_at?: string;
 	unreadable?: Array<{ source: string; detail: string }>;
 };
 
+/** The stand-in rewriter standing on this Mac's PATH, under the name the real one carries. */
+const installRewriter = (mac: Home): void => {
+	putProgram(
+		join(dirname(mac.home), "bin", "plain-voice-reword"),
+		readFileSync(join(root, "tests", "fixtures", "stand-in-plain-voice-reword.py"), "utf8"),
+	);
+};
+
 /** One news event as `factory news --json` prints it. */
 type NewsEvent = { at: string; kind: string; project: string; text: string };
+
+/** The GM reply's line in factory_state's news: the same reply the reply tool gives, as a news event. */
+const stateReplyLine = async (door: Door, token: string): Promise<Json> => {
+	const { status, state, body } = await door.callState(token);
+
+	assert.equal(status, 200, body);
+	assert.ok(state, "factory_state answered nothing");
+	const line = (state.news ?? []).find((each) => each.kind === "assistant-reply");
+
+	assert.ok(line, "the GM reply stands in factory_state's news");
+
+	return line;
+};
 
 /** Calls one door tool and takes its answer as the shape named: a refusal or a missing answer fails here, naming the reply. */
 const callTool = async <Answer>(door: Door, token: string, name: string, args: Record<string, Json> = {}): Promise<Answer> => {
@@ -345,4 +369,167 @@ void test("a message tell-pm refuses stands in the news saying it did not reach 
 	assert.ok(event, `the refused message still stands in the news: ${JSON.stringify(news(mac))}`);
 	assert.ok(event.text.includes("did not reach the GM"), `the news line says it did not reach the GM: ${event.text}`);
 	assert.ok(event.text.includes("this one cannot be left"), `the news line carries the message: ${event.text}`);
+});
+
+void test("on on, a GM reply read through the door gives his version with the original beside it", async () => {
+	const mac = factoryHome();
+	mac.project("alpha");
+	installRewriter(mac);
+	mac.profile("PLAIN_WORDS=on\n");
+	const door = await serveDoor(mac);
+	const token = await door.signIn();
+
+	const sent = await callTool<Sent>(door, token, "factory_tell_gm", { message: "should the total round up?" });
+	assert.ok(sent.id, `the send gives back the message's id: ${JSON.stringify(sent)}`);
+
+	const original = "Round it up for the heading totals";
+	const replied = mac.run("factory", ["gm-reply", sent.id, original]);
+	assert.equal(replied.status, 0, replied.stderr);
+
+	const answer = await callTool<Reply>(door, token, "factory_gm_reply", { id: sent.id });
+
+	assert.deepEqual([answer.reply, answer.original], [`Plain words: ${original}`, original], "the door gives his version of the GM reply, with what he wrote beside it");
+
+	const line = await stateReplyLine(door, token);
+	const wrapper = `The GM replied to the person through his assistant (${sent.id}): `;
+
+	assert.deepEqual([line.text, line.original], [`${wrapper}Plain words: ${original}`, `${wrapper}${original}`], "the reply's line in the door's state news gives his version, with what he wrote beside it");
+});
+
+void test("a failing rewriter leaves the GM reply read through the door as the original, with the original beside it", async () => {
+	const mac = factoryHome();
+	mac.project("alpha");
+	installRewriter(mac);
+	mac.stand("plain-refuse", "");
+	mac.profile("PLAIN_WORDS=on\n");
+	const door = await serveDoor(mac);
+	const token = await door.signIn();
+
+	const sent = await callTool<Sent>(door, token, "factory_tell_gm", { message: "should the total round up?" });
+	assert.ok(sent.id, `the send gives back the message's id: ${JSON.stringify(sent)}`);
+
+	const original = "Round it up for the heading totals";
+	const replied = mac.run("factory", ["gm-reply", sent.id, original]);
+	assert.equal(replied.status, 0, replied.stderr);
+
+	const answer = await callTool<Reply>(door, token, "factory_gm_reply", { id: sent.id });
+
+	assert.deepEqual([answer.reply, answer.original], [original, original], "the door gives the original GM reply where the rewrite was refused");
+	assert.equal(answer.not_reworded, true, "the reply is marked as not reworded");
+
+	const line = await stateReplyLine(door, token);
+	const wrapper = `The GM replied to the person through his assistant (${sent.id}): ${original}`;
+
+	assert.deepEqual([line.text, line.original], [wrapper, wrapper], "the reply's line in the door's state news stands as written where the rewrite was refused");
+	assert.equal(line.not_reworded, true, "the reply's line is marked as not reworded");
+});
+
+/** Waits until the stand-in, held at its first call by plain-wait-first-release, has been called. */
+const rewriterCalled = async (mac: Home): Promise<void> => {
+	const started = join(dirname(mac.home), "stand-ins", "plain-first-started");
+
+	for (let waited = 0; waited < 20 && !existsSync(started); waited += 0.1) {
+		await pause(0.1);
+	}
+
+	assert.ok(existsSync(started), "the rewriter was called");
+};
+
+void test("on on, a GM reply is not handed to the assistant while its version is still being made", async () => {
+	const mac = factoryHome();
+	mac.project("alpha");
+	installRewriter(mac);
+	mac.profile("PLAIN_WORDS=on\n");
+	const door = await serveDoor(mac);
+	const token = await door.signIn();
+
+	const sent = await callTool<Sent>(door, token, "factory_tell_gm", { message: "should the total round up?" });
+	assert.ok(sent.id, `the send gives back the message's id: ${JSON.stringify(sent)}`);
+
+	mac.stand("plain-wait-first-release", "");
+
+	const replying = spawn(join(root, "bin", "factory"), ["gm-reply", sent.id, "Round it up"], {
+		stdio: "ignore",
+		env: { ...mac.env, FACTORY_PLAIN_TIMEOUT_SECONDS: "25" },
+	});
+
+	const ended = new Promise<number | null>((resolve) => { replying.on("exit", resolve); });
+
+	await rewriterCalled(mac);
+	const during = await callTool<Reply>(door, token, "factory_gm_reply", { id: sent.id });
+	mac.stand("plain-release-first", "");
+
+	assert.equal(await ended, 0);
+	assert.equal(during.reply, null, "no reply stands while his version is being made");
+
+	const after = await callTool<Reply>(door, token, "factory_gm_reply", { id: sent.id });
+
+	assert.equal(after.reply, "First version: Round it up", "the first reply the assistant sees is his version");
+});
+
+void test("a reply whose version is still being made in the background carries no mark when the setting turns to on", async () => {
+	const mac = factoryHome();
+	mac.project("alpha");
+	installRewriter(mac);
+	mac.profile("PLAIN_WORDS=record\n");
+	const door = await serveDoor(mac);
+	const token = await door.signIn();
+
+	const sent = await callTool<Sent>(door, token, "factory_tell_gm", { message: "should the total round up?" });
+	assert.ok(sent.id, `the send gives back the message's id: ${JSON.stringify(sent)}`);
+
+	mac.stand("plain-wait-first-release", "");
+	const replied = mac.run("factory", ["gm-reply", sent.id, "Round it up"]);
+	assert.equal(replied.status, 0, replied.stderr);
+	await rewriterCalled(mac);
+	mac.profile("PLAIN_WORDS=on\n");
+	const during = await callTool<Reply>(door, token, "factory_gm_reply", { id: sent.id });
+	mac.stand("plain-release-first", "");
+
+	assert.deepEqual([during.reply, during.original, during.not_reworded], ["Round it up", "Round it up", undefined]);
+});
+
+void test("on record, a GM reply read through the door is byte for byte the off reply, carries no original, and a kept file stands", async () => {
+	const mac = factoryHome();
+	mac.project("alpha");
+	installRewriter(mac);
+	mac.profile("PLAIN_WORDS=record\n");
+	const door = await serveDoor(mac);
+	const token = await door.signIn();
+
+	const sent = await callTool<Sent>(door, token, "factory_tell_gm", { message: "should the total round up?" });
+	assert.ok(sent.id, `the send gives back the message's id: ${JSON.stringify(sent)}`);
+
+	const original = "Round it up for the heading totals";
+	const replied = mac.run("factory", ["gm-reply", sent.id, original]);
+	assert.equal(replied.status, 0, replied.stderr);
+
+	const answer = await callTool<Reply>(door, token, "factory_gm_reply", { id: sent.id });
+
+	assert.equal(answer.reply, original, "the door gives the reply byte for byte as written on record");
+	assert.equal(answer.original, undefined, "the answer carries no original field on record");
+
+	const line = await stateReplyLine(door, token);
+
+	assert.equal(line.text, `The GM replied to the person through his assistant (${sent.id}): ${original}`, "the reply's line in the door's state news is byte for byte as written on record");
+	assert.equal(line.original, undefined, "the reply's line carries no original field on record");
+
+	const folder = join(mac.factory, "plain");
+	let kept: { ending?: string; question?: string } | undefined;
+
+	for (let waited = 0; waited < 15_000 && !kept; waited += 100) {
+		if (existsSync(folder)) {
+			for (const name of readdirSync(folder).filter((each) => each.endsWith(".json") && !each.endsWith(".request.json"))) {
+				const record = promised<{ ending?: string; question?: string }>(readFileSync(join(folder, name), "utf8"));
+
+				if (record.question === original) {
+					kept = record;
+				}
+			}
+		}
+
+		await new Promise((resolve) => { setTimeout(resolve, 100); });
+	}
+
+	assert.equal(kept?.ending, "reworded", "a kept file stands for the GM reply on record");
 });

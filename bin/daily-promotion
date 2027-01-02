@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Asks once a day whether develop should move onto main, with no model call.
+"""Asks once a day whether develop should move onto main, deciding without a model whether to ask.
 
     daily-promotion
 
@@ -27,7 +27,10 @@ that clash and saying that joining the two is work for an Epic, and no second on
 develop or main has changed. Otherwise it puts one landing Ask on the project's root Bead,
 through factory_core.asks.ask, the one place a question is written. The question names what
 develop carries that main does not, by the titles factory_core.epics.epics_carried reads,
-and names no commit and no branch but develop and main. On the Human's yes the project's
+and names no commit and no branch but develop and main. Whether to ask is decided here,
+without a model; the question's plain-words version is made through factory_core.plain
+inside asks.ask, with both Spec parts of every carried Epic as its background, and the
+question is put all the same where that rewriting fails. On the Human's yes the project's
 Project Manager runs `factory land --promote`, as its instructions say.
 
 One project is asked at most once a day. While any question waits on its root Bead, read
