@@ -229,7 +229,13 @@ function answerHeight() {
 // (goToHeldSection below aims exactly at it). Before the first heading
 // reaches the line, nothing is held. Where no layout can be read (the
 // tests' stand-in browser), nothing is held either.
+// Each call also notes where he is, for the video hold (videoSizes below):
+// every scroll of his ends here.
+let seenY = 0;
+
 function updateHeldLine() {
+  if (typeof window !== 'undefined') {seenY = window.scrollY;}
+
   const entry = heldLine();
 
   if (!entry) {return;}
@@ -238,7 +244,7 @@ function updateHeldLine() {
 
   if (entry.line.style) {entry.line.style.top = above + 'px';}
 
-  const bottom = above + lineHeight(entry.line);
+  const bottom = readingTop();
   let current = null;
 
   for (const held of heldSections) {
@@ -277,7 +283,7 @@ function goToHeldSection() {
   const entry = heldEntry;
 
   if (rect && entry && typeof window !== 'undefined' && typeof window.scrollTo === 'function' && typeof window.scrollY === 'number') {
-    window.scrollTo(0, window.scrollY + rect.top - (answerHeight() + lineHeight(entry.line)));
+    window.scrollTo(0, window.scrollY + rect.top - readingTop());
     updateHeldLine();
 
     return;
@@ -285,6 +291,136 @@ function goToHeldSection() {
 
   if (typeof header.scrollIntoView === 'function') {header.scrollIntoView();}
 }
+
+// What he reads stays where it is on his screen through a refresh
+// (fac-as77.236): keepingPlace notes the things in view, lets the refresh
+// draw, and scrolls by however far the first of them that still stands has
+// moved — all in one task, so no frame shows the jump. A thing is as small as
+// a paragraph or a round's question; the block holding it stands for it where
+// a redraw replaced it. The page's own hold is the only one: the browser's is
+// off (style.css).
+const THINGS = 'h1, h2, h3, h4, h5, h6, p, li, pre, summary, video, iframe, .grilling-question, .spec-review > div, .closed-beads > div, .change-address, .manager-facts, .run-line, .snapshot-section, #counts, #global > div, .ask, .run-lines, #providers';
+const BLOCKS = '.ask, .run-lines, #providers';
+
+// Whether an element is drawn: not one taken out, emptied, or inside a folded section.
+function standing(element) {
+  return Boolean(element && element.isConnected && heightOf(element) && (!element.checkVisibility || element.checkVisibility()));
+}
+
+// Where what he reads begins: below the answer message and the held line.
+function readingTop() {
+  const line = heldLine();
+
+  return answerHeight() + (line ? lineHeight(line.line) : 0);
+}
+
+// The box he is typing in, where it is in view: what he reads, ahead of
+// anything else. moved is how far the page has pushed it down since he saw it.
+function typingBox(moved = 0) {
+  const box = document.activeElement;
+
+  if (!box || !box.matches('textarea, input') || !standing(box)) { return null; }
+
+  const rect = rectOf(box);
+
+  return rect.bottom - moved > readingTop() && rect.top - moved < window.innerHeight ? box : null;
+}
+
+function keepingPlace(draw) {
+  // The tests' stand-in browser has no layout to keep a place in.
+  if (typeof window === 'undefined' || typeof window.scrollTo !== 'function') {
+    draw();
+
+    return;
+  }
+
+  const top = readingTop();
+
+  const note = (element) => {
+    const block = element.closest(BLOCKS);
+
+    return { element, top: rectOf(element).top, block, blockTop: block ? rectOf(block).top : 0 };
+  };
+
+  const inView = (element) => standing(element) && rectOf(element).bottom > top && rectOf(element).top < window.innerHeight;
+  const things = [...document.getElementById('content').querySelectorAll(THINGS)].filter((element) => element.id !== 'answer-message' && standing(element));
+  const seen = things.filter(inView);
+  const smallest = seen.filter((element) => !seen.some((other) => other !== element && element.contains(other)));
+  const typing = typingBox();
+  const held = (typing ? [typing, ...smallest] : smallest).map(note);
+  // What stood after the last thing in view, for when none in view is left.
+  const after = things.slice(things.indexOf(seen.at(-1)) + 1).map(note);
+
+  draw();
+
+  // Only a move scrolls: a scroll by nothing could still stop his flick.
+  const follow = (element, was) => {
+    const by = rectOf(element).top - was;
+
+    if (by) { window.scrollBy(0, by); }
+  };
+
+  for (const { element, top: was, block, blockTop } of held) {
+    if (standing(element)) {
+      follow(element, was);
+
+      return;
+    }
+
+    if (standing(block)) {
+      follow(block, blockTop);
+
+      return;
+    }
+  }
+
+  if (!held.length) { return; }
+
+  const next = after.map(({ element, block }) => block || element).find(standing);
+
+  window.scrollTo(0, next ? window.scrollY + rectOf(next).top - readingTop() : document.documentElement.scrollHeight);
+}
+
+// A demo video's height is known only once it begins to load, after the
+// refresh that showed it. Where it stands above what he reads — the box he is
+// typing in, and otherwise all of it above the line — the page scrolls by the
+// change, before that frame is painted. It counts from seenY, where he last
+// was, because a page that shrinks under him at its end has already been
+// pulled up by the browser.
+const videoHeights = new WeakMap();
+
+const videoSizes = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => {
+  const pulled = window.scrollY - seenY;
+  const box = document.activeElement;
+  const changes = [];
+
+  for (const { target } of entries) {
+    const height = heightOf(target);
+    const was = videoHeights.get(target);
+    videoHeights.set(target, height);
+
+    // A height of 0 is a folded or hidden video, which he did himself.
+    if (was && height) {
+      // The page is one column, so what comes earlier in it stands above.
+      const overBox = Boolean(box && target.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+      changes.push({ target, was, by: height - was, overBox });
+    }
+  }
+
+  const typing = typingBox(changes.reduce((sum, change) => sum + (change.overBox ? change.by : 0), 0) - pulled);
+  let by = 0;
+
+  for (const change of changes) {
+    const above = typing ? change.overBox : rectOf(change.target).top + pulled + change.was <= readingTop();
+
+    if (above) { by += change.by; }
+  }
+
+  if (by) { window.scrollTo(0, seenY + by); }
+
+  updateHeldLine();
+}) : null;
 
 // Scrolling is when the line's section changes; a resize can move the
 // answer message's height, and folding or opening a section by its
@@ -1427,6 +1563,7 @@ function addDemoBox(entry) {
 
   video.preload = 'metadata';
   video.autoplay = false;
+  videoSizes?.observe(video);
   const link = document.createElement('a');
   link.textContent = 'Open full size';
   const note = document.createElement('p');
@@ -1995,6 +2132,19 @@ function renderSettingWarnings(data) {
 }
 
 function render(data) {
+  keepingPlace(() => { draw(data); });
+
+  // A video this refresh showed, measured before it can have loaded.
+  for (const { demoVideo } of askEntries.values()) {
+    if (demoVideo && !videoHeights.has(demoVideo)) {videoHeights.set(demoVideo, heightOf(demoVideo));}
+  }
+
+  // Wherever he stands now, the held line is refreshed for the headings this
+  // refresh placed (fac-as77.24.10).
+  updateHeldLine();
+}
+
+function draw(data) {
   renderSidebar(data.pages);
   renderSettingWarnings(data);
   renderProviders(data, document.getElementById('providers'));
@@ -2121,9 +2271,6 @@ function render(data) {
   }
 
   noteQuestions(shownAsks);
-  // Wherever he has scrolled to by now, the held line is refreshed for the
-  // headings this render placed (fac-as77.24.10).
-  updateHeldLine();
 }
 
 const parentOf = (element) => element.parentNode || element.parent;
