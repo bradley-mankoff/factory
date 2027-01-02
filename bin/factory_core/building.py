@@ -106,7 +106,7 @@ from factory_core.managers import label_for
 from factory_core.place import BIN, BUILDING_FOLDER, FACTORY_DEMOS, file_value, verb_usage
 from factory_core.projects import ROOT_LABEL, epic_worktree, landing_branch, main_checkout, project_name, project_roadmap
 from factory_core.reads import bd_json, run_bd, run_bounded
-from factory_core.runs import artifacts_of, dead, epoch_of, find_archon, going, recent, run_by_id, run_message, tell_pane, waiting_bead
+from factory_core.runs import artifacts_of, ask_start, dead, epoch_of, find_archon, going, recent, run_by_id, run_message, tell_pane, waiting_bead
 from factory_core.runs import landed as run_landed
 
 # A piece carrying this label is never given a Run: its steps are for an agent's hand on the live Mac.
@@ -311,23 +311,6 @@ def _start_seconds():
         return START_SECONDS
 
 
-def _asked(archon, arguments, folder, env):
-    """Hands a start to Archon: True where it accepted or queued the start, False with what it refused
-    it in (its last word, where a warning may stand before the refusal), or None with why it could
-    not be told: no answer within the limit is unknown, never a refusal."""
-    limit = _start_seconds()
-    try:
-        done = run_bounded([archon, *arguments], cwd=folder, env=env, default_timeout=limit)
-    except OSError as failure:
-        return None, str(failure)
-    if done is None:
-        return None, f"Archon did not answer within {limit:g} seconds, so whether the start began is not known"
-    if done.returncode == 0:
-        return True, ""
-    said = [line.strip() for line in (done.stderr or done.stdout).splitlines() if line.strip()]
-    return False, said[-1] if said else "Archon refused the start and gave no reason"
-
-
 def _env(repo, epic, branch):
     """The environment of the Manager's pane, as a start asked for here carries it."""
     env = dict(os.environ)
@@ -376,11 +359,12 @@ def _start_piece(repo, epic, branch, bead, workflow, say):
         _say(say, line)
         return
     manager = _manager_label(repo, epic)
-    accepted, reason = _asked(
+    accepted, reason = ask_start(
         archon,
         ["workflow", "run", workflow, "--base", branch, "--detach", run_message(manager, bead)],
         worktree,
         _env(repo, epic, branch),
+        _start_seconds(),
     )
     if accepted:
         _clear_told(epic, {"start", f"bead:{bead}"})
@@ -423,11 +407,12 @@ def _start_review(repo, epic, branch, say, by_itself=False):
         return
     _write_marker(epic, "review-start", f"{time.time()}\t{repo}")
     base = landing_branch(repo)
-    accepted, reason = _asked(
+    accepted, reason = ask_start(
         archon,
         ["workflow", "run", EPIC_REVIEW, "--from", branch, "--base", base, "--detach", run_message(_manager_label(repo, epic), epic)],
         worktree,
         _env(repo, epic, branch),
+        _start_seconds(),
     )
     if accepted:
         _clear_told(epic, {"review", "start"})
@@ -633,7 +618,7 @@ def _make_resume(repo, epic, branch, run, say):
     if archon is None:
         accepted, reason = None, "Archon could not be read, so whether the resume began is not known"
     else:
-        accepted, reason = _asked(archon, ["workflow", "resume", run.id, "--detach"], repo, _env(repo, epic, branch))
+        accepted, reason = ask_start(archon, ["workflow", "resume", run.id, "--detach"], repo, _env(repo, epic, branch), _start_seconds())
     if accepted:
         _say(say, f"factory: asked Archon to resume Run {run.id} for Bead {run.bead}")
         return True

@@ -54,6 +54,11 @@ is `WORKFLOW_ID` and `project` the repository's main checkout folder, each empty
 when the helper can name none. A check outside a Run names no artifacts folder and
 writes no events. Nothing in the Factory reads this file back except tests.
 
+A check that fails after the Mac slept during it is run again, in the same slot, until one run
+passes or fails without sleep (`run_past_sleep` in factory_core/power.py). The saved output holds
+every run, with one line between them saying why, and the caller is shown those lines above the
+last run's last forty.
+
 A check that passes also records, in the Run's artifacts folder when it names one, the git
 tree it passed and the command it ran, through `bin/full-check-record`, the one holder of
 that record's name, format and match. A check that fails records nothing there, so a landing
@@ -125,7 +130,7 @@ import threading
 import time
 from pathlib import Path
 
-from factory_core import dependencies, settings
+from factory_core import check_slots, dependencies, power, settings
 
 DEFAULT_SLOTS = 2
 POLL_SECONDS = 0.25
@@ -388,17 +393,12 @@ def write_event(artifacts, event):
         pass
 
 
-def lock_path(slots_dir, slot):
-    """The lock file for one slot; slots are numbered from one."""
-    return slots_dir / f"slot-{slot}.lock"
-
-
-def holder_path(slots_dir, slot):
+def holder_path(slot):
     """The file naming the check that holds one slot, beside that slot's lock file."""
-    return slots_dir / f"slot-{slot}.who"
+    return check_slots.FOLDER / f"slot-{slot}.who"
 
 
-def take_a_slot(slots_dir, count):
+def take_a_slot(count):
     """The first free slot as (its number, its open file), or (None, None) when none may be taken.
 
     Every slot this Mac has ever used is looked at, not only the first `count`, so after the limit
@@ -406,10 +406,10 @@ def take_a_slot(slots_dir, count):
     runs: the lock on it is the slot. Two checks that look at the same moment can each see the
     other's look as a held slot; both then look again a moment later, and none is given twice.
     """
-    known = [int(path.stem[len("slot-"):]) for path in slots_dir.glob("slot-*.lock") if path.stem[len("slot-"):].isdigit()]
+    known = [int(path.stem[len("slot-"):]) for path in check_slots.lock_paths()]
     free, held = [], 0
     for number in range(1, max([count, *known]) + 1):
-        handle = open(lock_path(slots_dir, number), "a+")
+        handle = open(check_slots.lock_path(number), "a+")
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             free.append((number, handle))
@@ -432,9 +432,7 @@ def main(argv):
         return 2
     label, command = argv[1], argv[2]
 
-    home = Path(os.environ.get("HOME") or str(Path.home()))
-    slots_dir = home / ".local" / "share" / "factory" / "check-slots"
-    slots_dir.mkdir(parents=True, exist_ok=True)
+    check_slots.FOLDER.mkdir(parents=True, exist_ok=True)
     count = slot_count()
     # The project is read once here: it names this check in its waiting line and its
     # slot-holder record, in the summary line it writes when the check ends, and again
@@ -502,7 +500,7 @@ def main(argv):
     # The slot's file stays open in slot_file until this helper exits, so the lock on it is
     # held for the check's whole run and freed when this process dies.
     started_waiting = time.monotonic()
-    held_slot, slot_file = take_a_slot(slots_dir, count)
+    held_slot, slot_file = take_a_slot(count)
     waiting_announced = False
     wait_began = None
     wait_ended = None
@@ -515,7 +513,7 @@ def main(argv):
             holders = []
             for slot in range(1, count + 1):
                 try:
-                    holder = holder_path(slots_dir, slot).read_text().strip()
+                    holder = holder_path(slot).read_text().strip()
                 except OSError:
                     holder = ""
                 holders.append(holder or "another check")
@@ -525,7 +523,7 @@ def main(argv):
         if received_signal is not None:
             break
         # The limit is read again, so a changed one counts at once for a check that waits.
-        held_slot, slot_file = take_a_slot(slots_dir, slot_count())
+        held_slot, slot_file = take_a_slot(slot_count())
     waited = time.monotonic() - started_waiting
     if waiting_announced:
         wait_ended = utc_now()
@@ -587,7 +585,7 @@ def main(argv):
     # Say who holds this slot, for the next check that waits behind it. Best effort: a
     # waiter that reads the slot before this line lands names it only as another check.
     try:
-        holder_path(slots_dir, held_slot).write_text(description + "\n")
+        holder_path(held_slot).write_text(description + "\n")
     except OSError:
         pass
 
@@ -611,7 +609,7 @@ def main(argv):
     # holding the slot past the check it slots (fac-as77.67.1).
     last_lines = collections.deque(maxlen=40)
     leftover = bytearray()
-    child_done = threading.Event()
+    slept_lines = []
 
     # The check runs under the utility clamp through taskpolicy, and in an
     # environment marked with the held slot it runs under, so a scripts/check
@@ -625,65 +623,93 @@ def main(argv):
         if key not in (BY_HAND_ENV, TASKPOLICY_ENV)
     }
     child_env[HELD_ENV] = "1"
-    began_running = time.monotonic()
-    child = popen_under_utility_clamp(
-        ["/bin/sh", "-c", command],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        env=child_env,
-    )
-    # A signal that landed between the check above and this start found no child to
-    # forward to; it is forwarded now, so the check is stopped rather than left running
-    # slotless behind a helper that is about to end.
-    if received_signal is not None and child.poll() is None:
-        child.send_signal(received_signal)
 
-    def pump():
-        fd = child.stdout.fileno()
-        drain_deadline = None
-        while True:
-            ready, _, _ = select.select([fd], [], [], 0.1)
-            if ready:
-                try:
-                    chunk = os.read(fd, 65536)
-                except OSError:
-                    chunk = b""
-                if not chunk:
-                    break
-                if output_file is not None:
+    def run_once():
+        """One run of the check, into the saved file and last_lines: its status, and whether a signal
+        has stopped this helper."""
+        nonlocal child
+        last_lines.clear()
+        child_done = threading.Event()
+        child = popen_under_utility_clamp(
+            ["/bin/sh", "-c", command],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env=child_env,
+        )
+        # A signal that landed before this start found no child to forward to; it is
+        # forwarded now, so the check is stopped rather than left running slotless
+        # behind a helper that is about to end.
+        if received_signal is not None and child.poll() is None:
+            child.send_signal(received_signal)
+
+        def pump():
+            fd = child.stdout.fileno()
+            drain_deadline = None
+            while True:
+                ready, _, _ = select.select([fd], [], [], 0.1)
+                if ready:
                     try:
-                        output_file.write(chunk)
-                        output_file.flush()
+                        chunk = os.read(fd, 65536)
                     except OSError:
-                        pass
-                if by_hand:
-                    # Shown whole as it arrives, as a check started by hand showed
-                    # it before this helper held its slot; nothing is kept back
-                    # for a last-forty-lines showing that never happens.
-                    write_stdout(chunk)
-                else:
-                    leftover.extend(chunk)
-                    while True:
-                        newline = leftover.find(b"\n")
-                        if newline < 0:
-                            break
-                        last_lines.append(bytes(leftover[: newline + 1]))
-                        del leftover[: newline + 1]
-                if child_done.is_set():
-                    if drain_deadline is None:
-                        drain_deadline = time.monotonic() + 1.0
-                    elif time.monotonic() > drain_deadline:
+                        chunk = b""
+                    if not chunk:
                         break
-                continue
-            if child_done.is_set():
-                break
+                    if output_file is not None:
+                        try:
+                            output_file.write(chunk)
+                            output_file.flush()
+                        except OSError:
+                            pass
+                    if by_hand:
+                        # Shown whole as it arrives, as a check started by hand showed
+                        # it before this helper held its slot; nothing is kept back
+                        # for a last-forty-lines showing that never happens.
+                        write_stdout(chunk)
+                    else:
+                        leftover.extend(chunk)
+                        while True:
+                            newline = leftover.find(b"\n")
+                            if newline < 0:
+                                break
+                            last_lines.append(bytes(leftover[: newline + 1]))
+                            del leftover[: newline + 1]
+                    if child_done.is_set():
+                        if drain_deadline is None:
+                            drain_deadline = time.monotonic() + 1.0
+                        elif time.monotonic() > drain_deadline:
+                            break
+                    continue
+                if child_done.is_set():
+                    break
 
-    pump_thread = threading.Thread(target=pump, daemon=True)
-    pump_thread.start()
-    status = child.wait()
+        pump_thread = threading.Thread(target=pump, daemon=True)
+        pump_thread.start()
+        status = child.wait()
+        child_done.set()
+        pump_thread.join()
+        if leftover:
+            last_lines.append(bytes(leftover))
+            leftover.clear()
+        return status, received_signal is not None
+
+    def say_slept(line):
+        line = f"full-check: {line}"
+        # Output that broke off mid-line gets its newline, so this one stands on its own.
+        gap = "\n" if last_lines and not last_lines[-1].endswith(b"\n") else ""
+        if output_file is not None:
+            try:
+                output_file.write(f"{gap}{line}\n".encode())
+                output_file.flush()
+            except OSError:
+                pass
+        if by_hand:
+            write_stdout(f"{gap}{line}\n".encode())
+        else:
+            slept_lines.append(line)
+
+    began_running = time.monotonic()
+    status, _ = power.run_past_sleep(run_once, say_slept)
     check_ended = utc_now()
-    child_done.set()
-    pump_thread.join()
     ran = time.monotonic() - began_running
 
     if output_file is not None:
@@ -691,15 +717,13 @@ def main(argv):
             output_file.close()
         except OSError:
             pass
-    if leftover:
-        last_lines.append(bytes(leftover))
-        leftover.clear()
-
     # The last forty lines, then the timings summary on stderr, then the line naming
     # the saved file on stdout last of all, so a caller merging the two streams and
     # cutting the result to its last forty lines still ends
     # with the name of the file holding the whole output (fac-as77.67.1).
     if not by_hand:
+        for line in slept_lines:
+            say(line)
         for line in last_lines:
             write_stdout(line if line.endswith(b"\n") else line + b"\n")
 
@@ -723,7 +747,7 @@ def main(argv):
                     # A check killed mid-line leaves saved output with no final newline;
                     # add one before the ending so it stands as a line of its own, as it
                     # does in the printed lines below. last_lines, with any leftover appended
-                    # above, ends with the saved output's final bytes.
+                    # by run_once, ends with the saved output's final bytes.
                     if last_lines and not last_lines[-1].endswith(b"\n"):
                         saved.write("\n")
                     saved.write(ending + "\n")

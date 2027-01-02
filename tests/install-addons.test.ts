@@ -173,6 +173,30 @@ void test("install writes the daily promotion job at 09:00, running the daily pr
 	}
 });
 
+void test("install writes and loads the job that keeps the Mac awake, looking at load and every 30 seconds", () => {
+	const mac = makeMac();
+
+	try {
+		const result = mac.install();
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+
+		const path = join(mac.home, "Library", "LaunchAgents", "factory.keep-awake.plist");
+		const value = (key: string): string => execFileSync("plutil", ["-extract", key, "raw", "-o", "-", path], { encoding: "utf8" }).trim();
+		const program = join(mac.home, ".local", "share", "factory", "bin", "keep-awake");
+
+		assert.equal(value("Label"), "factory.keep-awake");
+		assert.equal(value("ProgramArguments.0"), program);
+		assert.equal(value("StartInterval"), "30");
+		assert.equal(value("RunAtLoad"), "true");
+		assert.equal(value("AbandonProcessGroup"), "true", "launchd leaves the hold a look started standing");
+		assert.equal(value("ProcessType"), "Interactive", "launchd does not slow a Run a look resumed");
+		assert.ok(existsSync(program), "install puts the program the job runs in place");
+		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.keep-awake\.plist/);
+	} finally {
+		rmSync(dirname(mac.home), { recursive: true, force: true });
+	}
+});
+
 void test("an install into a home that is not the account's own leaves the login jobs out and says so", () => {
 	const mac = makeMac({ profile: profileWithParts("login-jobs") });
 	delete mac.env.FACTORY_LAUNCHCTL;

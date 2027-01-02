@@ -2,7 +2,7 @@
 """A stand-in for Archon that answers from $STAND_INS/runs.json, for tests: `workflow runs` with its
 filters, `workflow status` naming the `owner` of each running or paused Run (reachable, unless the
 test gave the Run another), `workflow get`, `workflow attention`, `workflow approve` and
-`reject`, and a detached `workflow run` and `resume`, whose Run is listed as running once the call
+`reject`, `workflow pause`, which records the first request and leaves the Run running until a test ends its step, and a detached `workflow run` and `resume`, whose Run is listed as running once the call
 returns, as Archon's is, stamped with when it began and last moved, with its project and `follows` input.
 
 A paused Run with a `question` waits at a Human gate, in its `working_path` project's queue, until it
@@ -124,7 +124,7 @@ if args[:2] in (["workflow", "run"], ["workflow", "resume"]):
     while text_of("archon-hold-start") is not None:
         time.sleep(0.02)
     time.sleep(float(text_of("archon-slow") or 0))
-if args[1] in ("approve", "reject", "run", "resume"):
+if args[1] in ("approve", "reject", "run", "resume", "pause"):
     lock = open(os.path.join(folder, "runs.lock"), "w", encoding="utf8")
     fcntl.flock(lock, fcntl.LOCK_EX)
 runs = json.loads(text_of("runs.json") or "[]")
@@ -155,6 +155,18 @@ elif args[:2] == ["workflow", "attention"]:
     else:
         here = os.path.realpath(os.getcwd())
         print(json.dumps({"ok": True, "items": [gate(run) for run in waiting if os.path.realpath(run["working_path"]) == here]}))
+elif args[:2] == ["workflow", "pause"] and len(args) > 2:
+    found = next((run for run in runs if run["id"] == args[2]), {})
+    if found.get("status") != "running":
+        sys.exit(f"Error: Cannot pause run {args[2]}: only a running run can be paused.")
+    by = {"declared": args[args.index("--as") + 1]} if "--as" in args else {}
+    metadata = found.setdefault("metadata", {})
+    if "operator_pause" in metadata:
+        print(f"A pause of run {args[2]} was already requested at {metadata['operator_pause']['requested']['at']}.")
+    else:
+        metadata["operator_pause"] = {"requested": {"at": now_iso(), "via": "cli", "by": by}}
+        save(runs)
+        print(f"Pause requested for run {args[2]}.")
 elif args[:2] in (["workflow", "approve"], ["workflow", "reject"]):
     for run in runs:
         if run["id"] == args[2]:
@@ -192,6 +204,7 @@ elif args[:2] in (["workflow", "run"], ["workflow", "resume"]):
         run["metadata"] = {"inputs": {"follows": next((word.partition("follows=")[2] for word in args if word.startswith("follows=")), "")}}
         if hanging != "silent":
             print(f"[workflow] Transcript: /runs/{run['id']}.jsonl", flush=True)
+    run.get("metadata", {}).pop("operator_pause", None)
     save([each for each in runs if each["id"] != run["id"]] + [{**run, "status": "running", "owner": "reachable", "last_activity_at": now_iso()}])
     with open(os.path.join(folder, f"started-{run['id']}.json"), "w", encoding="utf8") as handle:
         json.dump({"env": dict(os.environ), "folder": os.getcwd()}, handle)
