@@ -12,7 +12,8 @@ $STAND_INS/archon-broken stands; where that file names a project, only that proj
 fails a call whose arguments hold the text of $STAND_INS/archon-broken-args, and, once a start has
 begun to hang (below), a call whose arguments hold the text of $STAND_INS/archon-broken-after-start.
 It hangs a call whose arguments hold the text of $STAND_INS/archon-hang-args, writing its process number
-to $STAND_INS/archon-hang.pid first, as a hanging start does.
+to $STAND_INS/archon-hang.pid first, as a hanging start does. A hang no caller ended leaves
+$STAND_INS/archon-hang.finished when it runs to its end.
 `complete --force <branch>` removes the worktree of a Run it holds in this repo, as Archon's
 does; for a branch it holds no environment for it prints `Not found: <branch> (no active
 isolation environment)` and `Complete: 0 completed, 0 failed, 1 not found`, and exits 0,
@@ -75,6 +76,7 @@ def hang():
     with open(os.path.join(folder, "archon-hang.pid"), "w", encoding="utf8") as handle:
         handle.write(str(os.getpid()))
     time.sleep(30)
+    open(os.path.join(folder, "archon-hang.finished"), "w", encoding="utf8").close()
 
 
 def workflow_and_message(rest):

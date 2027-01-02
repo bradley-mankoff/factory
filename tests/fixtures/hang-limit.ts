@@ -40,9 +40,12 @@ export type HangLimit = {
 	untilEnded: <T>(ended: Promise<T>, what: string) => Promise<T>;
 };
 
+/** The five minutes, for a wait that takes its limit as a number of seconds, as `until` of page-server.ts does. */
+export const HANG_SECONDS = 5 * 60;
+
 /** One five-minute deadline for the waits of one test, from the moment it is taken. */
 export const hangLimit = (): HangLimit => {
-	const deadline = Date.now() + 5 * 60 * 1000;
+	const deadline = Date.now() + HANG_SECONDS * 1000;
 
 	const failIfHung = (what: string): void => {
 		if (Date.now() > deadline) {throw new Error(`${what}: five minutes passed and it had not happened`);}

@@ -12,9 +12,10 @@ import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { PROFILE_ENDING_DEMOS_LINK, factoryHome, promised, root } from "./fixtures/factory-home.ts";
 import type { ArchonRun, Bead, Home } from "./fixtures/factory-home.ts";
+import { HANG_SECONDS, hangLimit } from "./fixtures/hang-limit.ts";
 import { asksOf, pause, servePage } from "./fixtures/page-server.ts";
 import type { Ask, PageData, PageServer, Run, RunsData } from "./fixtures/page-server.ts";
-import { scratchDir } from "./fixtures/scratch.ts";
+import { alive, scratchDir } from "./fixtures/scratch.ts";
 
 const notices = (mac: Home, pane: string): string => {
 	try {
@@ -1165,47 +1166,46 @@ void test("a round answered by number leaves the last state whole, with nothing 
 	assert.deepEqual(asksOf(landed, "alpha"), [], "and the landed build agrees: nothing stands");
 });
 
+const gateShownWhole = (each: PageData) => (!each.projects[0]?.asks_incomplete && asksOf(each, "alpha").length === 1 ? each : false);
+
 void test("a gates read cut off at the page's limit leaves no Archon process running behind it", async () => {
 	const mac = factoryHome();
 	const folder = mac.project("alpha", { beads: [task("alpha-1")] });
+	const standIns = mac.env.STAND_INS ?? "";
+
+	const hangingPid = (): number => {
+		const file = join(standIns, "archon-hang.pid");
+
+		return existsSync(file) ? Number(readFileSync(file, "utf8")) : 0;
+	};
 
 	mac.runs([run("gate-a", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1", working_path: folder, question: "Alpha?" })]);
-	const page = await servePage(mac, { HUB_ARCHON_TIMEOUT_SECONDS: "1" });
+	// Long enough for a stand-in 2 seconds slow to write its number before it is cut off.
+	const page = await servePage(mac, { HUB_ARCHON_TIMEOUT_SECONDS: "4" });
 
-	// The gate must stand whole before the hang is stood: a build whose Archon answer is carried past the one-second limit by load lands incomplete, and the next build lands it whole.
-	const shown = await page.until("the gate shown whole", (each) => (asksOf(each, "alpha").length === 1 && !each.projects[0]?.asks_incomplete ? each : false));
-	assert.equal(asksOf(shown, "alpha").length, 1);
+	await page.until("the gate", gateShownWhole, HANG_SECONDS);
 
 	mac.stand("archon-hang-args", "attention");
-	await pause(0.6);
 
-	void page.data();
-
-	const cut = await page.until("the cut-off gates read", (each) => (each.projects[0]?.asks_incomplete ? each : false));
+	const cut = await page.until("the cut-off gates read", (each) => (each.projects[0]?.asks_incomplete ? each : false), HANG_SECONDS);
 
 	assert.equal(asksOf(cut, "alpha").length, 1, "and the gate last shown stands");
 
-	// The hanging stand-in writes its process number first thing as it hangs. A child cut off before it wrote one leaves no file and none behind it, so absence after the wait is no orphan; a child left running writes its number within the wait and is caught below.
-	const pidFile = join(mac.env.STAND_INS ?? "", "archon-hang.pid");
-	const waitingUntil = Date.now() + 30_000;
+	// A stand-in cut off before it wrote its number leaves none: each further poll reads again.
+	const pid = await page.until("a hanging Archon to have written its number", hangingPid, HANG_SECONDS);
 
-	while (!existsSync(pidFile) && Date.now() < waitingUntil) {
+	const gone = hangLimit();
+
+	while (alive(pid)) {
+		gone.failIfHung("the hanging Archon to be gone");
 		await pause(0.1);
 	}
 
-	if (existsSync(pidFile)) {
-		const pid = Number(readFileSync(pidFile, "utf8").trim());
+	assert.ok(!existsSync(join(standIns, "archon-hang.finished")), "the hang was cut off: no Archon process was left to run to its end behind factory asks");
 
-		await pause(0.5);
+	rmSync(join(standIns, "archon-hang-args"));
 
-		assert.throws(() => process.kill(pid, 0), "no hanging Archon child was orphaned behind the cut-off factory asks");
-	}
-
-	rmSync(join(mac.env.STAND_INS ?? "", "archon-hang-args"));
-
-	const read = await page.until("the gates read whole again", (each) => (!each.projects[0]?.asks_incomplete ? each : false));
-
-	assert.equal(asksOf(read, "alpha").length, 1);
+	await page.until("the gates read whole again", gateShownWhole, HANG_SECONDS);
 });
 
 void test("a project that joins by a quick re-read shows no 0 for Runs while Runs are not known", async () => {
