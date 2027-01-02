@@ -1547,12 +1547,16 @@ void test("a gates read cut off at the page's limit ends the build there and kee
 	const shown = await page.until("the gates shown whole", (each) => (asksOf(each, "alpha")[0]?.question === "Alpha?" && !each.projects[0]?.asks_incomplete ? each : false));
 	assert.deepEqual([asksOf(shown, "alpha").map((each) => each.question), shown.projects[0].asks_incomplete], [["Alpha?"], false]);
 	mac.stand("archon-slow", "4");
+	mac.stand("archon-slow-marker", "");
 	mac.runs([run("gate-a", "alpha", { status: "paused", user_message: "pm-alpha · alpha-1", working_path: folder, question: "Alpha again?" })]);
 	await pause(0.6);
 	void page.data();
 	const cut = await page.until("the cut-off gates read", (each) => (each.projects[0]?.asks_incomplete ? each : false));
 	assert.deepEqual([asksOf(cut, "alpha").map((each) => each.question), cut.projects[0].open_ask_count], [["Alpha?"], 1], "the gates last shown stand beside the words that the read did not finish");
+	// The slow stand-in leaves its finished marker only when left to finish its answer, so no marker at the cut-off state proves the read ended at the limit, however loaded the Mac is.
+	assert.equal(existsSync(join(mac.env.STAND_INS ?? "", "archon-slow-finished")), false, "the build ended at the page's limit for its gates read, not at the slow queue's answer");
 	rmSync(join(mac.env.STAND_INS ?? "", "archon-slow"));
+	rmSync(join(mac.env.STAND_INS ?? "", "archon-slow-marker"));
 	await page.until("the changed gate once the read finishes", (each) => (asksOf(each, "alpha")[0]?.question === "Alpha again?" && !each.projects[0]?.asks_incomplete ? each : false));
 });
 

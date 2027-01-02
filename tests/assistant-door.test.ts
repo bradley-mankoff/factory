@@ -689,7 +689,7 @@ void test("a key planted in the open question is blanked, and no owner, author o
 	assert.ok(!sent.includes('"created_by"'), "no answer holds a created_by field at any depth");
 });
 
-void test("with 24 projects whose Beads reads each take a second, the first answer reads them side by side within 15 seconds and a second answer with nothing changed reads no project's Beads again", async () => {
+void test("with 24 projects whose Beads reads each take a second, the first answer reads them side by side within 15 seconds and a second answer with nothing changed within 5, reading no project's Beads again", async () => {
 	const mac = factoryHome();
 	const names = Array.from({ length: 24 }, (_each, index) => `proj${String(index + 1).padStart(2, "0")}`);
 
@@ -719,10 +719,12 @@ void test("with 24 projects whose Beads reads each take a second, the first answ
 	assert.equal(exportsRead(), 24, "each project's Beads were read once for the whole answer");
 	assert.equal(readyReads(), 24, "each project's ready work was asked of bd once, side by side");
 
-	// No clock bounds the second answer: the counts below are the proof no Beads were read again, and a bound in seconds fails under load though nothing was read.
+	const secondStart = Date.now();
 	const second = await door.callState(token);
+	const secondElapsed = Date.now() - secondStart;
 	assert.equal(second.status, 200, second.body);
 	assert.ok(second.state);
+	assert.ok(secondElapsed < 5000, `a second answer with nothing changed came within 5 seconds: ${secondElapsed}ms`);
 	assert.deepEqual((second.state.asks ?? []).map((each) => each.project), names, "the second answer carries the same questions");
 	assert.equal(exportsRead(), 24, "no project's Beads were read again while its store stood unchanged");
 	assert.equal(readyReads(), 24, "no project's ready work was asked of bd again while its store stood unchanged");
