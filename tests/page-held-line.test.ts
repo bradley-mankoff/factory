@@ -6,8 +6,9 @@
  * an answer whose question is gone readable above it, a tap on it bringing its section's top
  * into view and folding nothing, and a count in a project's heading never parted from its
  * word where the heading wraps. The page's own seam for this is Chrome at 375 by 812, as the
- * Epic's Testing Decisions say; everything else about the page is tested in the stand-in
- * browser (tests/page-view.test.ts) and through its server (tests/page.test.ts).
+ * Epic's Testing Decisions say, and so is the place a refresh keeps (tests/page-place.test.ts);
+ * everything else about the page is tested in the stand-in browser (tests/page-view.test.ts)
+ * and through its server (tests/page.test.ts).
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
