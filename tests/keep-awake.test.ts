@@ -4,10 +4,10 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
-import { factoryHome, pmsetSays, root } from "./fixtures/factory-home.ts";
+import { factoryHome, pmsetSays, promised, root } from "./fixtures/factory-home.ts";
 import type { ArchonRun, Home } from "./fixtures/factory-home.ts";
 
 type Hold = { pid: number; seconds: number };
@@ -226,15 +226,14 @@ void test("a hold is caffeinate against idle sleep alone, and the battery is rea
 	assert.equal(mac.log("pmset"), "-g batt\n");
 });
 
-for (const [name, says, held] of [
-	["charging", pmsetSays("AC Power", "12%; charging; 2:10 remaining"), 1],
-	["on battery at 80%", pmsetSays("Battery Power", "80%; discharging; 5:02 remaining"), 1],
-	["on battery at 20%", pmsetSays("Battery Power", "20%; discharging; 1:04 remaining"), 1],
-	["on battery at 19%", pmsetSays("Battery Power", "19%; discharging; 1:00 remaining"), 0],
-	["on a Mac without a battery", pmsetSays("AC Power"), 1],
-	["with an answer that cannot be read", "pmset: error\n", 1],
+for (const [name, says] of [
+	["charging", pmsetSays("AC Power", "12%; charging; 2:10 remaining")],
+	["on battery at 80%", pmsetSays("Battery Power", "80%; discharging; 5:02 remaining")],
+	["on battery at 20%", pmsetSays("Battery Power", "20%; discharging; 1:04 remaining")],
+	["on a Mac without a battery", pmsetSays("AC Power")],
+	["with an answer that cannot be read", "pmset: error\n"],
 ] as const) {
-	void test(`${name}, a look ${held ? "keeps the Mac held" : "gives the hold back"}`, async () => {
+	void test(`${name}, a look keeps the Mac held`, async () => {
 		const mac = home();
 		mac.runs([aRun("running")]);
 		look(mac);
@@ -242,8 +241,242 @@ for (const [name, says, held] of [
 
 		mac.stand("pmset-batt", says);
 		look(mac);
-		const after = await settled(mac, held);
+		const after = await settled(mac, 1);
 
-		assert.ok(after.every((hold) => hold.pid !== before?.pid), "renewed or given back, never just left");
+		assert.ok(after.every((hold) => hold.pid !== before?.pid), "renewed, never just left");
 	});
 }
+
+const low = pmsetSays("Battery Power", "19%; discharging; 1:00 remaining");
+
+const OTHER = "22222222-2222-2222-2222-222222222222";
+
+const twoRunning = [aRun("running"), { ...aRun("running"), id: OTHER }];
+
+/** What Archon was asked to do with a Run, each call by the verb and the Run's id. */
+const asked = (mac: Home, verb: "pause" | "resume"): Array<string> =>
+	mac.log("archon").split("\n").filter(Boolean).map((line) => promised<Array<string>>(line)).filter((args) => args[1] === verb && !args.includes("--help"))
+		.map((args) => args[2] ?? "").sort();
+
+/** The Runs as the stand-in Archon holds them now. */
+const runsNow = (mac: Home): Array<ArchonRun> => promised<Array<ArchonRun>>(readFileSync(join(dirname(mac.home), "stand-ins", "runs.json"), "utf8"));
+
+/** The step of each Run named ends: a Run that was asked to pause is paused for it, as Archon does. */
+const stepEnds = (mac: Home, ...ids: Array<string>): void => {
+	mac.runs(runsNow(mac).map((run) => ids.includes(run.id) && run.metadata?.operator_pause ? { ...run, status: "paused", metadata: { ...run.metadata, pause_cause: "operator" } } : run));
+};
+
+/** Puts the installed `archon` command's rule before the stand-in: a resume goes through the Run queue. */
+const queued = (mac: Home): void => {
+	const bin = join(dirname(mac.home), "bin");
+	const real = join(bin, "archon-itself");
+	renameSync(join(bin, "archon"), real);
+	writeFileSync(join(bin, "archon"), `#!/bin/sh
+[ "$1 $2" != "workflow resume" ] || exec "${join(root, "bin", "run-slots")}" -- "${real}" "$@"
+exec "${real}" "$@"
+`, { mode: 0o755 });
+};
+
+/** A Mac with two Runs going whose battery has fallen under 20%, after one look. */
+const runDown = (): Home => {
+	const mac = home();
+	queued(mac);
+	mac.runs(twoRunning);
+	mac.stand("pmset-batt", low);
+	look(mac);
+
+	return mac;
+};
+
+void test("on battery at 19% each running Run is asked to pause once, and the Mac stays held until both are paused", async () => {
+	const mac = runDown();
+	look(mac);
+	look(mac);
+	await settled(mac, 1);
+
+	stepEnds(mac, aRun("running").id);
+	look(mac);
+	await settled(mac, 1);
+	stepEnds(mac, OTHER);
+	look(mac);
+
+	await settled(mac, 0);
+	assert.deepEqual(asked(mac, "pause"), [aRun("running").id, OTHER]);
+});
+
+void test("on a low battery a full check that runs does not keep the Mac held", async (context) => {
+	const mac = home();
+	const release = join(mac.home, "release");
+	context.after(() => {writeFileSync(release, "");});
+	const running = fullCheck(mac, release);
+	await running.began();
+	look(mac);
+	await settled(mac, 1);
+
+	mac.stand("pmset-batt", low);
+	look(mac);
+
+	await settled(mac, 0);
+	writeFileSync(release, "");
+	await running.ended;
+});
+
+void test("a battery that has just fallen low has the Runs asked at once, however recently Archon was", () => {
+	const mac = home();
+	mac.runs(twoRunning);
+	look(mac, { FACTORY_KEEP_AWAKE_ASK_SECONDS: "" });
+
+	mac.stand("pmset-batt", low);
+	look(mac, { FACTORY_KEEP_AWAKE_ASK_SECONDS: "" });
+
+	assert.deepEqual(asked(mac, "pause"), [aRun("running").id, OTHER]);
+});
+
+void test("with a Run that does not pause, the hold is given back after five minutes", async () => {
+	const mac = home();
+	mac.runs([aRun("running")]);
+	mac.stand("pmset-batt", low);
+	look(mac, { FACTORY_KEEP_AWAKE_NOW: "1000" });
+	look(mac, { FACTORY_KEEP_AWAKE_NOW: "1299" });
+	await settled(mac, 1);
+
+	look(mac, { FACTORY_KEEP_AWAKE_NOW: "1300" });
+
+	await settled(mac, 0);
+});
+
+for (const [name, says] of [
+	["with power connected", pmsetSays("AC Power", "12%; charging; 2:10 remaining")],
+	["on battery at 20%", pmsetSays("Battery Power", "20%; discharging; 1:04 remaining")],
+] as const) {
+	void test(`${name}, each Run paused for the battery is resumed once through the Run queue`, () => {
+		const mac = runDown();
+		stepEnds(mac, aRun("running").id, OTHER);
+		// A paused Factory keeps a resume that went through the queue waiting.
+		writeFileSync(join(mac.factory, "paused"), "for the night\n");
+
+		mac.stand("pmset-batt", says);
+		look(mac);
+		look(mac);
+
+		assert.deepEqual(asked(mac, "resume"), [], "held in the queue");
+		mac.unpause();
+
+		for (let looks = 0; looks < 3; looks += 1) {mac.run("run-slots", ["--", join(dirname(mac.home), "bin", "archon-itself"), "factory", "look"], { env: { FACTORY_RUN_SPACING_SECONDS: "0" } });}
+
+		look(mac);
+		assert.deepEqual(asked(mac, "resume"), [aRun("running").id, OTHER]);
+	});
+}
+
+void test("a Run whose pause takes effect only after the power is back is resumed once it is seen paused", () => {
+	const mac = runDown();
+	mac.stand("pmset-batt", pmsetSays("AC Power"));
+	look(mac);
+	assert.deepEqual(asked(mac, "resume"), [], "still running");
+
+	stepEnds(mac, OTHER);
+	look(mac);
+	look(mac);
+
+	assert.deepEqual(asked(mac, "resume"), [OTHER]);
+});
+
+void test("a Run that ended or was cancelled meanwhile is forgotten", () => {
+	const mac = runDown();
+	stepEnds(mac, aRun("running").id, OTHER);
+	const paused = runsNow(mac);
+	mac.runs([{ ...aRun("cancelled") }]);
+	mac.stand("pmset-batt", pmsetSays("AC Power"));
+	look(mac);
+
+	// Had they been kept, a Run seen paused under the program's name would be resumed.
+	mac.runs(paused);
+	look(mac);
+
+	assert.deepEqual(asked(mac, "resume"), []);
+});
+
+void test("a Run waiting at a Human gate and a Run paused by somebody else are neither paused nor resumed", () => {
+	const mac = home();
+	queued(mac);
+	const gate = { ...aRun("paused"), question: "Land it?" };
+	const theirs = { ...aRun("paused"), id: OTHER, metadata: { pause_cause: "operator", operator_pause: { requested: { by: { declared: "em-appa" } } } } };
+	mac.runs([gate, theirs]);
+
+	mac.stand("pmset-batt", low);
+	look(mac);
+	mac.stand("pmset-batt", pmsetSays("AC Power"));
+	look(mac);
+
+	assert.deepEqual([asked(mac, "pause"), asked(mac, "resume")], [[], []]);
+});
+
+void test("a Run asked to pause that somebody else then paused stays as it is", () => {
+	const mac = runDown();
+	mac.runs(runsNow(mac).map((run) => ({ ...run, status: "paused", metadata: { pause_cause: "operator", operator_pause: { requested: { by: {} } } } })));
+
+	mac.stand("pmset-batt", pmsetSays("AC Power"));
+	look(mac);
+
+	assert.deepEqual(asked(mac, "resume"), []);
+});
+
+void test("a power that cannot be read resumes nothing", () => {
+	const mac = runDown();
+	stepEnds(mac, aRun("running").id, OTHER);
+
+	mac.stand("pmset-batt", "pmset: error\n");
+	look(mac);
+
+	assert.deepEqual(asked(mac, "resume"), []);
+});
+
+for (const [name, said] of [["absent", null], ["standing", "for the night\n"]] as const) {
+	void test(`the paused file of factory pause, ${name}, is left so by running down and going on`, () => {
+		const mac = runDown();
+		const file = join(mac.factory, "paused");
+
+		if (said !== null) {writeFileSync(file, said);}
+
+		look(mac);
+
+		stepEnds(mac, aRun("running").id, OTHER);
+		mac.stand("pmset-batt", pmsetSays("AC Power"));
+		look(mac);
+
+		assert.equal(existsSync(file) ? readFileSync(file, "utf8") : null, said);
+	});
+}
+
+void test("a resume Archon refuses is told to the Run's Manager, once", () => {
+	const mac = runDown();
+	stepEnds(mac, OTHER);
+	mac.stand("archon-refuses", OTHER);
+
+	mac.stand("pmset-batt", pmsetSays("AC Power"));
+	look(mac);
+	look(mac);
+
+	assert.deepEqual(asked(mac, "resume"), [OTHER]);
+	assert.match(readFileSync(join(mac.factory, "notices", "pm-appa.md"), "utf8"), /could not be resumed and stays paused: .*refuses/);
+});
+
+void test("a Run in a worktree of its own is resumed from the project's main checkout, where its settings are", () => {
+	const mac = home();
+	queued(mac);
+	const checkout = mac.project("appa");
+	const worktree = join(mac.home, "run-worktree");
+	mac.git(checkout, "worktree", "add", "-q", "--detach", worktree);
+	const run = { ...aRun("running"), working_path: worktree };
+	mac.runs([run]);
+	mac.stand("pmset-batt", low);
+	look(mac);
+	stepEnds(mac, run.id);
+
+	mac.stand("pmset-batt", pmsetSays("AC Power"));
+	look(mac);
+
+	const resumed = promised<{ folder: string }>(readFileSync(join(dirname(mac.home), "stand-ins", `started-${run.id}.json`), "utf8"));
+	assert.equal(resumed.folder, realpathSync(checkout));
+});

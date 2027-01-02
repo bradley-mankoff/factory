@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Keeps this Mac from going to sleep by itself while a build or check is running.
+"""Keeps this Mac from going to sleep by itself while a build or check is running, and pauses the
+Runs while the battery is low.
 
     keep-awake      makes one look
 
@@ -16,10 +17,23 @@ look that finds no work ends it at once.
 2.4 seconds of processor time, and not at all while a check holds the Mac anyway. When it cannot say,
 its last answer stands: a hold for Runs is neither renewed nor given back, and runs out by itself.
 
-**A low battery**, under 20% with no power connected (factory_core/power.py), holds nothing.
+**A low battery** is under 20% with no power connected (factory_core/power.py). Each running Run
+is then asked to pause, once, which Archon does before the Run's next step. The Mac stays held until
+no Run is pending or running, for five minutes at most, and for no check: a step still going after
+that is left to pause when it ends. Archon is asked at the first such look, whenever it was last
+asked.
 
-keep-awake.json in the Factory's folder holds Archon's last answer and the hold's process number.
-FACTORY_KEEP_AWAKE_ASK_SECONDS names other than two minutes, for tests alone.
+**Going on.** With power connected, or at 20% or more, each Run paused for the battery is resumed,
+through the Run queue as every resume is. Only a Run whose pause Archon records under this program's
+name is, so not one that waits at a Human gate or that somebody else paused. One not yet paused is
+looked at again, at most once in two minutes, and one that ended is forgotten. A power that cannot
+be read pauses and resumes nothing.
+
+keep-awake.json in the Factory's folder holds Archon's last answer, the hold's process number, the
+ids of the Runs paused for the battery, and since when it has been low. Each id is written before
+its pause is asked, so a restart of the Mac loses none.
+FACTORY_KEEP_AWAKE_ASK_SECONDS names other than two minutes, and FACTORY_KEEP_AWAKE_NOW the time
+of a look in seconds, both for tests alone.
 """
 import json
 import os
@@ -29,8 +43,9 @@ import sys
 import time
 from contextlib import suppress
 
-from factory_core import check_slots, power, runs
+from factory_core import check_slots, power, runs, start_requests
 from factory_core.place import FACTORY_ROOT
+from factory_core.projects import main_checkout
 from factory_core.reads import run_bounded
 
 STATE = os.path.join(FACTORY_ROOT, "keep-awake.json")
@@ -38,6 +53,12 @@ STATE = os.path.join(FACTORY_ROOT, "keep-awake.json")
 HOLD = ["caffeinate", "-i", "-t", "180"]
 ASK_SECONDS = 120.0
 ARCHON_SECONDS = 30.0
+# How long the Mac is held on a low battery for the Runs to pause.
+PAUSING_SECONDS = 300.0
+# A resume goes through the Run queue, whose look may be busy with another start.
+RESUME_SECONDS = 60.0
+# The name the pauses are asked under, by which this program knows its own.
+PAUSER = "factory-keep-awake"
 
 
 def release(state):
@@ -57,30 +78,109 @@ def hold(state):
     state["pid"] = new.pid
 
 
-def ask_archon(state):
-    """Puts into the state whether a Run is going, when the last asking is old enough."""
+def now():
+    return float(os.environ.get("FACTORY_KEEP_AWAKE_NOW") or time.time())
+
+
+def due(state, last):
+    """Whether the asking of Archon that `last` names is old enough to be made again, and if so,
+    that it is made now."""
     interval = float(os.environ.get("FACTORY_KEEP_AWAKE_ASK_SECONDS") or ASK_SECONDS)
-    if time.time() - state.get("asked_at", 0) < interval:
-        return
-    state["asked_at"] = time.time()
-    archon = runs.find_archon()
+    if now() - state.get(last, 0) < interval:
+        return False
+    state[last] = now()
+    return True
+
+
+def save(state):
+    os.makedirs(FACTORY_ROOT, exist_ok=True)
+    with open(f"{STATE}.new", "w", encoding="utf8") as handle:
+        json.dump(state, handle)
+    os.replace(f"{STATE}.new", STATE)
+
+
+def ask_archon(state, archon):
+    """The Runs pending or running, when the last asking is old enough, else None. Puts into the
+    state whether any is."""
+    if not due(state, "asked_at"):
+        return None
     found = runs.building(archon, ARCHON_SECONDS) if archon else None
     state["unsaid"] = found is None
     if found is not None:
         state["runs"] = bool(found)
+    return found
+
+
+def hold_for_runs(state):
+    if state.get("runs") and not state.get("unsaid"):
+        hold(state)
+    elif state.get("runs") is False:
+        release(state)
+
+
+def pause_runs(state):
+    """A look on a low battery."""
+    if "low" not in state:
+        state["low"] = {"since": now(), "asked": []}
+        state.pop("asked_at", None)
+    low, archon = state["low"], runs.find_archon()
+    for run in ask_archon(state, archon) or []:
+        if run.status != "running" or run.id in low["asked"]:
+            continue
+        state["paused"] = sorted({*state.get("paused", []), run.id})
+        save(state)
+        if runs.pause(archon, run.id, PAUSER, ARCHON_SECONDS):
+            low["asked"].append(run.id)
+    if now() - low["since"] >= PAUSING_SECONDS:
+        release(state)
+    else:
+        hold_for_runs(state)
+
+
+def resume_runs(state):
+    """Resumes each Run paused for the battery that is seen paused, and forgets those that need no more."""
+    archon = runs.find_archon()
+    if not state.get("paused") or not archon or not due(state, "resume_asked_at"):
+        return
+    for run in list(state["paused"]):
+        found = runs.standing(archon, run, ARCHON_SECONDS)
+        if found is None:
+            continue
+        if found.status == "paused" and found.paused_by == PAUSER:
+            # One that got no answer may stand in the queue all the same.
+            if not any(each["resumes"] == run for each in start_requests.waiting()):
+                env = {**os.environ, "FACTORY_PM_AGENT": found.pane}
+                # Archon reads the project's .archon/.env where it is asked from, and only the main checkout has it.
+                accepted, reason = runs.ask_start(archon, ["workflow", "resume", run, "--detach"], main_checkout(found.folder), env, RESUME_SECONDS)
+                if accepted is None:
+                    continue
+                if not accepted:
+                    runs.tell_pane(found.pane, f"keep-awake: Run {run}, paused for the battery, could not be resumed and stays paused: {reason}")
+            # So that the next look asks what is running, and holds the Mac for this one.
+            state.pop("asked_at", None)
+        elif found.status not in ("", "completed", "failed", "cancelled"):
+            continue
+        state["paused"].remove(run)
+        save(state)
 
 
 def look(state):
-    if power.battery_low():
-        release(state)
-    elif check_slots.any_held():
+    read = power.read()
+    if read is not None and read.low:
+        pause_runs(state)
+        return
+    if read is not None and state.pop("low", None):
+        state.pop("asked_at", None)
+        state.pop("resume_asked_at", None)
+    if check_slots.any_held():
         hold(state)
     else:
-        ask_archon(state)
-        if state.get("runs") and not state.get("unsaid"):
-            hold(state)
-        elif state.get("runs") is False:
-            release(state)
+        ask_archon(state, runs.find_archon())
+        hold_for_runs(state)
+    if read is not None:
+        # The hold is written down first, because a resume can take a while.
+        save(state)
+        resume_runs(state)
 
 
 def main():
@@ -90,10 +190,7 @@ def main():
     except (OSError, ValueError):
         state = {}
     look(state)
-    os.makedirs(FACTORY_ROOT, exist_ok=True)
-    with open(f"{STATE}.new", "w", encoding="utf8") as handle:
-        json.dump(state, handle)
-    os.replace(f"{STATE}.new", STATE)
+    save(state)
 
 
 if __name__ == "__main__":

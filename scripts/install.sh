@@ -1998,6 +1998,7 @@ PLIST
 
 # bin/keep-awake, which says what it does, at load and every keep_awake_interval seconds.
 # AbandonProcessGroup keeps launchd from ending the caffeinate a look leaves holding the Mac.
+# ProcessType Interactive is there for a Run a look resumes, as in the run_look_job above.
 keep_awake_job() {
 	new=$(cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -2009,6 +2010,7 @@ keep_awake_job() {
 	<array><string>$factory/bin/keep-awake</string></array>
 	<key>EnvironmentVariables</key>
 	<dict><key>PATH</key><string>/opt/homebrew/bin:$HOME/.local/bin:$standard_path</string></dict>
+	<key>ProcessType</key><string>Interactive</string>
 	<key>RunAtLoad</key><true/>
 	<key>StartInterval</key><integer>$keep_awake_interval</integer>
 	<key>AbandonProcessGroup</key><true/>

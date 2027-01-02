@@ -189,6 +189,7 @@ void test("install writes and loads the job that keeps the Mac awake, looking at
 		assert.equal(value("StartInterval"), "30");
 		assert.equal(value("RunAtLoad"), "true");
 		assert.equal(value("AbandonProcessGroup"), "true", "launchd leaves the hold a look started standing");
+		assert.equal(value("ProcessType"), "Interactive", "launchd does not slow a Run a look resumed");
 		assert.ok(existsSync(program), "install puts the program the job runs in place");
 		assert.match(logOf(mac.logs.launchctl), /bootstrap gui\/\d+ .*factory\.keep-awake\.plist/);
 	} finally {
