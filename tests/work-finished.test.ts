@@ -45,8 +45,9 @@ const makeWorkspace = (): Workspace => {
 	return { dir, artifacts, log };
 };
 
-const run = (workspace: Workspace, bead: string, env: Record<string, string> = {}): RunResult => {
-	const result = spawnSync(workFinished, [bead], {
+/** One program of a Run, run in the workspace with the stand-ins first on the PATH. */
+const inRun = (workspace: Workspace, command: string, args: string[], env: Record<string, string>): RunResult => {
+	const result = spawnSync(command, args, {
 		cwd: workspace.dir,
 		encoding: "utf8",
 		env: {
@@ -64,6 +65,8 @@ const run = (workspace: Workspace, bead: string, env: Record<string, string> = {
 
 	return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 };
+
+const run = (workspace: Workspace, bead: string, env: Record<string, string> = {}): RunResult => inRun(workspace, workFinished, [bead], env);
 
 /**
  * A stand-in `archon` at the edge, answering `workflow get <run id>` with the records the
@@ -584,23 +587,7 @@ const buildStep = (workspace: Workspace, script: string): RunResult => {
 		symlinkSync(join(import.meta.dirname, "..", "bin"), join(installed, "bin"));
 	}
 
-	const result = spawnSync("bash", ["-c", script], {
-		cwd: workspace.dir,
-		encoding: "utf8",
-		env: {
-			...process.env,
-			HOME: workspace.dir,
-			PATH: `${join(workspace.dir, "bin")}:${process.env.PATH ?? ""}`,
-			ARGUMENTS: "em-factory · fac-as77.235.1",
-			ARTIFACTS_DIR: workspace.artifacts,
-			WORKFLOW_ID: "run-123",
-			BD_LOG: workspace.log,
-			ADOPTED_RUN_DIR: "",
-			BASE_BRANCH: "main",
-		},
-	});
-
-	return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+	return inRun(workspace, "bash", ["-c", script], { HOME: workspace.dir, ARGUMENTS: "em-factory · fac-as77.235.1" });
 };
 
 const openRound = (workspace: Workspace): RunResult => buildStep(workspace, nodeBody(buildWorkflow, "round-open", "bash"));
