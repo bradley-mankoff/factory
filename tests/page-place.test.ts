@@ -22,8 +22,11 @@ type Question = { id: string; epic: number; long?: number; says?: string };
 
 const epics = ["first part", "second part", "third part"];
 
-/** The main page open over one project whose facts `show` changes: its gates' questions, and the Epics that have a Run building. */
-const openProject = async (t: TestContext, questions: Array<Question>, building: Array<number> = []) => {
+/** A Run building, by its Epic's number and its Bead's there, as "1.4"; a bare Epic number is its Bead 4. */
+type Build = number | string;
+
+/** The main page open over one project whose facts `show` changes: its gates' questions, and the Runs building. */
+const openProject = async (t: TestContext, questions: Array<Question>, building: Array<Build> = []) => {
 	const mac = factoryHome();
 
 	const beads: Array<Bead> = epics.flatMap((name, index): Array<Bead> => [
@@ -33,11 +36,15 @@ const openProject = async (t: TestContext, questions: Array<Question>, building:
 
 	const folder = mac.project("alpha", { priority: 0, beads });
 
-	const show = (shown: Array<Question>, runsIn: Array<number> = building): void => {
+	const show = (shown: Array<Question>, builds: Array<Build> = building): void => {
 		// Each question keeps its Bead whatever leaves before it, so it stays the same Ask. A build has its Epic's fourth.
 		const gates = shown.map(({ id, epic, long = 6, says }): ArchonRun => ({ id, status: "paused", workflow_name: "factory-build", codebase_name: "someone/alpha", user_message: `pm-alpha · alpha-${epic}.${Number(id.at(-1))}`, working_path: folder, question: words(says ?? id, long) }));
 
-		mac.runs([...gates, ...runsIn.map((epic): ArchonRun => ({ id: `build-${epic}`, status: "running", workflow_name: "factory-build", codebase_name: "someone/alpha", user_message: `pm-alpha · alpha-${epic}.4`, working_path: folder }))]);
+		mac.runs([...gates, ...builds.map((build): ArchonRun => {
+			const bead = typeof build === "number" ? `${build}.4` : build;
+
+			return { id: `build-${bead}`, status: "running", workflow_name: "factory-build", codebase_name: "someone/alpha", user_message: `pm-alpha · alpha-${bead}`, working_path: folder };
+		})]);
 	};
 
 	show(questions);
@@ -60,7 +67,7 @@ const openProject = async (t: TestContext, questions: Array<Question>, building:
 	}, "");
 	await pause(0.5);
 
-	return { page, show, port: server.port };
+	return { page, show, port: server.port, mac, folder };
 };
 
 /** Where the element `selector` names stands: its top on the screen, the page's scroll and what the held line says. */
@@ -130,15 +137,17 @@ void test("the question being read stays when one above it goes and that one's E
 
 	const { page, show, port } = open;
 
-	await placeAt(page, ask("read-2"), 40);
+	await placeAt(page, ask("read-2"), 150);
 	const before = await stands(page, ask("read-2"));
 
+	assert.ok((await stands(page, await runLine(page, 4))).bottom > before.line, "the build's line is in view above the question");
 	show([read, below]);
 	await refreshed(page, gone("gone-1"));
 	const after = await stands(page, ask("read-2"));
 
 	holds(before, after, "the question being read");
-	assert.equal(after.held, "alpha › second part");
+	// The build's line is at the top, so the held line names its section, before as after.
+	assert.deepEqual([before.held, after.held], ["alpha › first part", "alpha › first part"]);
 
 	await page.goto(`http://127.0.0.1:${port}/runs/`);
 	// Chrome is stopped from holding by either of the two, so both are read.
@@ -240,6 +249,102 @@ void test("a question redrawn because its words changed is held by its block", a
 	open.show([read, below].map((question) => (question === read ? { ...read, says: "rewritten" } : question)));
 	await refreshed(open.page, async (page) => (await gone("gone-1")(page)) && Boolean((await page.locator("#ask-read-2").textContent())?.includes("rewritten")));
 	holds(before, await stands(open.page, ask("read-2")), "the redrawn question");
+});
+
+/** The line of the Run building the first Epic's Bead `n`. */
+const runLine = async (page: Page, n: number): Promise<string> => {
+	const place = await page.evaluate(async (title) => String([...document.querySelectorAll(".run-line")].findIndex((line) => line.textContent?.includes(title)) + 1), `Bead ${n} of the first part`);
+
+	assert.notEqual(place, "0", `a line stands for Bead ${n}`);
+
+	return `.run-line:nth-child(${place})`;
+};
+
+/** Whether a line of the first Epic's Bead `n` is drawn, as `there` says it should be. */
+const lineOf = (n: number, there: boolean) => async (page: Page): Promise<boolean> => (await page.evaluate(async (title) => String(document.querySelector("#projects")?.textContent?.includes(title)), `Bead ${n} of the first part`)) === String(there);
+
+const lineChanges: Array<{ name: string; from: Array<string>; to: Array<string>; drawn: (page: Page) => Promise<boolean> }> = [
+	{ name: "a Run above the line in view ends", from: ["1.2", "1.3", "1.4"], to: ["1.3", "1.4"], drawn: lineOf(2, false) },
+	{ name: "a Run is added above the line in view", from: ["1.3", "1.4"], to: ["1.2", "1.3", "1.4"], drawn: lineOf(2, true) },
+];
+
+for (const { name, from, to, drawn } of lineChanges) {
+	void test(`a build's line being read stays when ${name}`, async (t) => {
+		const open = await openProject(t, [{ id: "kept-1", epic: 1, long: 1 }, read, below], from);
+
+		if (open === null) {return;}
+
+		const { page, show } = open;
+
+		await placeAt(page, await runLine(page, 3), 30);
+		const before = await stands(page, await runLine(page, 3));
+
+		show([{ id: "kept-1", epic: 1, long: 1 }, read, below], to);
+		await refreshed(page, drawn);
+		holds(before, await stands(page, await runLine(page, 3)), "the build's line");
+	});
+}
+
+void test("when the Run of the line in view ends, what comes after it stays", async (t) => {
+	const open = await openProject(t, [read, below], ["1.3", "1.4"]);
+
+	if (open === null) {return;}
+
+	const { page, show } = open;
+
+	await placeAt(page, await runLine(page, 3), 30);
+	const before = await stands(page, text("read-2"));
+
+	show([read, below], ["1.4"]);
+	await refreshed(page, lineOf(3, false));
+	holds(before, await stands(page, text("read-2")), "the question after the line");
+});
+
+void test("a provider's limits being read stay when the provider above them gets another limit", async (t) => {
+	const open = await openProject(t, [read, below]);
+
+	if (open === null) {return;}
+
+	const { page, mac, folder } = open;
+	const at = new Date().toISOString();
+
+	// Two Managers, each last answered on its own account, put both providers in use.
+	for (const [label, role, login, cwd] of [["gm", "gm", "claude", mac.home], ["pm-alpha", "pm", "opencode-go", folder]]) {
+		const manager = mac.manager(label, { role, folder: cwd, state: "idle" });
+
+		assert.equal(mac.run("record", ["manager-state", String(manager.pid), "idle", `${label}-session`, ""]).status, 0);
+		assert.equal(mac.run("record", ["session", `${label}-session`, "manager", label, cwd, role, "", "", "", "", "", login, "a-model", "high", String(manager.pid), "x", at, at, at, ""]).status, 0);
+	}
+
+	const bars = join(mac.home, ".local", "state", "bars");
+	const limit = (n: number) => ({ id: `limit-${n}`, name: `Limit ${n}`, fraction: 0.1, value: { text: "10% used", value: 10, unit: "%", color: "green" } });
+
+	const usage = (claude: number): void => {
+		mkdirSync(bars, { recursive: true });
+		writeFileSync(join(bars, "usage-bar.json"), JSON.stringify({
+			schema: "bar-snapshot/1", title: "Usage", generatedAt: at, refreshSeconds: 60,
+			sections: [
+				{ kind: "meters", id: "claude", title: "Claude", items: Array.from({ length: claude }, (_, n) => limit(n)) },
+				{ kind: "meters", id: "opencode-go", title: "OpenCode Go", items: [limit(1), limit(2), limit(3)] },
+			],
+		}));
+	};
+
+	const sections = async (count: number): Promise<void> => {
+		await refreshed(page, async () => (await page.locator("#providers .snapshot-section").count()) === count);
+	};
+
+	usage(2);
+	await sections(2);
+	await page.evaluate(async () => {document.querySelector("#providers details")?.setAttribute("open", "");}, "");
+	const second = "#providers .snapshot-section:nth-child(2)";
+
+	await placeAt(page, second, 30);
+	const before = await stands(page, second);
+
+	usage(3);
+	await refreshed(page, async () => Boolean((await page.locator("#providers").textContent())?.includes("Limit 0")) && await page.evaluate(async () => String(document.querySelector("#providers .snapshot-section")?.textContent?.includes("Limit 2")), "") === "true");
+	holds(before, await stands(page, second), "the second provider");
 });
 
 const filling: Question = { id: "gone-1", epic: 1, long: 40 };

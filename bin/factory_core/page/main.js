@@ -296,15 +296,25 @@ function goToHeldSection() {
 // (fac-as77.236): keepingPlace notes the things in view, lets the refresh
 // draw, and scrolls by however far the first of them that still stands has
 // moved — all in one task, so no frame shows the jump. A thing is as small as
-// a paragraph or a round's question; the block holding it stands for it where
-// a redraw replaced it. The page's own hold is the only one: the browser's is
-// off (style.css).
+// a paragraph or a round's question. Where a redraw replaced it, its stand-in
+// is the question holding it, or the build's line or provider drawn anew under
+// the same data-place name. The page's own hold is the only one: the browser's
+// is off (style.css).
 const THINGS = 'h1, h2, h3, h4, h5, h6, p, li, pre, summary, video, iframe, .grilling-question, .spec-review > div, .closed-beads > div, .change-address, .manager-facts, .run-line, .snapshot-section, #counts, #global > div, .ask, .run-lines, #providers';
-const BLOCKS = '.ask, .run-lines, #providers';
+const STAND_INS = '.ask, [data-place]';
 
 // Whether an element is drawn: not one taken out, emptied, or inside a folded section.
 function standing(element) {
   return Boolean(element && element.isConnected && heightOf(element) && (!element.checkVisibility || element.checkVisibility()));
+}
+
+// A stand-in as it is after a redraw: itself, or what was drawn anew in its place.
+function redrawn(standIn) {
+  const place = standIn?.dataset.place;
+
+  if (!place || standing(standIn)) { return standIn; }
+
+  return [...document.getElementById('content').querySelectorAll('[data-place]')].find((element) => element.dataset.place === place);
 }
 
 // Where what he reads begins: below the answer message and the held line.
@@ -337,9 +347,9 @@ function keepingPlace(draw) {
   const top = readingTop();
 
   const note = (element) => {
-    const block = element.closest(BLOCKS);
+    const standIn = element.closest(STAND_INS);
 
-    return { element, top: rectOf(element).top, block, blockTop: block ? rectOf(block).top : 0 };
+    return { element, top: rectOf(element).top, standIn, standInTop: standIn ? rectOf(standIn).top : 0 };
   };
 
   const inView = (element) => standing(element) && rectOf(element).bottom > top && rectOf(element).top < window.innerHeight;
@@ -360,15 +370,17 @@ function keepingPlace(draw) {
     if (by) { window.scrollBy(0, by); }
   };
 
-  for (const { element, top: was, block, blockTop } of held) {
+  for (const { element, top: was, standIn, standInTop } of held) {
     if (standing(element)) {
       follow(element, was);
 
       return;
     }
 
-    if (standing(block)) {
-      follow(block, blockTop);
+    const now = redrawn(standIn);
+
+    if (standing(now)) {
+      follow(now, standInTop);
 
       return;
     }
@@ -376,7 +388,7 @@ function keepingPlace(draw) {
 
   if (!held.length) { return; }
 
-  const next = after.map(({ element, block }) => block || element).find(standing);
+  const next = after.map(({ element, standIn }) => redrawn(standIn) || element).find(standing);
 
   window.scrollTo(0, next ? window.scrollY + rectOf(next).top - readingTop() : document.documentElement.scrollHeight);
 }
@@ -1762,7 +1774,9 @@ function renderProviders(data, container) {
       box.append(makeElement('div', 'snapshot-note', 'usage not known'));
       body.append(box);
     } else {
-      drawSnapshotSection(panelSection(provider), body);
+      const box = drawSnapshotSection(panelSection(provider), body);
+
+      if (box) {box.setAttribute('data-place', 'provider:' + provider.name);}
     }
   }
 }
@@ -2041,6 +2055,7 @@ function runLinesBlock(key, parent, runs, position) {
     for (const line of lines) {
       const row = document.createElement('div');
       row.className = line.waiting ? 'run-line run-line-waiting' : line.paused ? 'run-line run-line-paused' : 'run-line run-line-building';
+      row.setAttribute('data-place', 'run:' + line.key);
       const isOpen = openRunLines.has(line.key);
       const head = makeElement('button', 'run-line-head');
       head.setAttribute('type', 'button');
