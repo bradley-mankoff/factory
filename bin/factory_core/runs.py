@@ -53,7 +53,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 
-from factory_core import managers, start_requests
+from factory_core import managers, power, start_requests
 from factory_core.build_order import why as build_order_why
 from factory_core.place import BIN, FACTORY_ROOT, verb_usage
 from factory_core.projects import listed_repos, main_checkout, project_name
@@ -570,6 +570,7 @@ def held_back():
     """Why no waiting start may begin to build now, or "" when one may.
 
     `factory pause` leaves a file that stands until `factory resume`, over a restart of the Mac too.
+    A low battery (factory_core/power.py) holds starts back until there is power again.
     Upkeep (factory_core/upkeep.py) names its own process, so a turn that died holds nothing back.
     """
     try:
@@ -577,6 +578,8 @@ def held_back():
             return "the Factory is paused: " + (handle.read().strip() or "the person asked for it")
     except OSError:
         pass
+    if power.battery_low():
+        return f"the battery is low: under {power.LOW_PERCENT}% with no power connected"
     try:
         with open(os.path.join(FACTORY_ROOT, "run-queue.held"), encoding="utf8") as handle:
             held = json.load(handle)

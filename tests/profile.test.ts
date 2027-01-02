@@ -226,7 +226,7 @@ void test("install on a Mac with no Profile gives an install with the defaults, 
 		// What the empty PARTS default decides at install: no Factory command linked
 		// into ~/.local/bin, no marked line putting it on the login PATH, and none
 		// of the launchd jobs PARTS turns on written. Jobs belonging to no part
-		// (the GM, tmp-sweep, run-look, daily-promotion) are not asked for here.
+		// (the GM, tmp-sweep, run-look, keep-awake, daily-promotion) are not asked for here.
 		for (const command of ["archon", "factory", "gm", "pm", "em"]) {
 			assert.equal(existsSync(join(mac.home, ".local", "bin", command)), false, `no ${command} command link stands in ~/.local/bin`);
 		}

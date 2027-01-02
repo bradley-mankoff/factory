@@ -1,6 +1,6 @@
 /**
  * A person's home with projects on it, for tests that ask the Factory a question: real `bin/`
- * programs, a real record and feed, and stand-ins only for bd, Archon, herdr and sysctl. Each stand-in
+ * programs, a real record and feed, and stand-ins only for bd, Archon, herdr, sysctl, pmset and caffeinate. Each stand-in
  * answers as the real program does and lives in one file here.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -200,6 +200,25 @@ case "$*" in
 esac
 `;
 
+/** What `pmset -g batt` prints on a Mac running off `source`, with its battery's line, or none for a Mac without a battery. */
+export const pmsetSays = (source: "AC Power" | "Battery Power", battery = ""): string =>
+	`Now drawing from '${source}'\n${battery ? ` -InternalBattery-0 (id=24051811)\t${battery} present: true\n` : ""}`;
+
+/** The stand-in pmset every pretend Mac uses: to `-g batt` it prints what a test stands in `pmset-batt`, and until one does, a Mac on power. */
+export const pmsetStandIn = `#!/bin/sh
+[ -z "$STAND_INS" ] || echo "$*" >> "$STAND_INS/pmset.log"
+[ "$*" = "-g batt" ] || { echo "Usage: pmset <options>" >&2; exit 64; }
+cat "$STAND_INS/pmset-batt" 2>/dev/null || echo "Now drawing from 'AC Power'"
+`;
+
+/** The stand-in caffeinate: it stays for the seconds after `-t`, as the real one does. One process, so `ps` counts holds. */
+export const caffeinateStandIn = `#!/usr/bin/env python3
+import os, sys, time
+with open(os.path.join(os.environ["STAND_INS"], "caffeinate.log"), "a") as log:
+    log.write(" ".join(sys.argv[1:]) + "\\n")
+time.sleep(float(sys.argv[sys.argv.index("-t") + 1]))
+`;
+
 export const factoryHome = (): Home => {
 	const dir = realpathSync(scratchDir("factory-home-"));
 	const home = join(dir, "home");
@@ -214,6 +233,8 @@ export const factoryHome = (): Home => {
 	putProgram(join(bin, "archon"), readFileSync(join(import.meta.dirname, "stand-in-archon.py"), "utf8"));
 	putProgram(join(bin, "herdr"), herdrStandIn);
 	putProgram(join(bin, "sysctl"), sysctlStandIn);
+	putProgram(join(bin, "pmset"), pmsetStandIn);
+	putProgram(join(bin, "caffeinate"), caffeinateStandIn);
 
 	writeFileSync(join(config, "projects"), "");
 	writeFileSync(join(config, "profile"), "");

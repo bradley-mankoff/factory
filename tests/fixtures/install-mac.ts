@@ -2,7 +2,9 @@
  * One temporary Mac, for the tests whose seam is installation: a HOME with the files a Mac
  * already has, and stand-ins on PATH for the commands scripts/install.sh calls outside the
  * Factory (OpenClaw, Archon, the release's curl, herdr, tailscale, launchd, pi, npm, brew, uv,
- * bdui and claude) and for bd, whose database costs seconds to make. No folder of the real Mac
+ * bdui and claude), for bd, whose database costs seconds to make, and for pmset, which
+ * `held_back` calls: the real one would answer for the battery of the Mac running the tests.
+ * No folder of the real Mac
  * is on its PATH: its other commands come from links inside the check's scratch folder, leaving
  * out every program that has a stand-in, so a stand-in that is gone is "command not found" and
  * never the real program (fac-as77.180.3). A test reads back the files install
@@ -24,6 +26,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { cloneFolder, linkPrograms, nameCopy, namingItself, putProgram, putStandInBd, sharePrograms } from "./copy-template.ts";
 import type { Naming } from "./copy-template.ts";
+import { pmsetStandIn } from "./factory-home.ts";
 import { once } from "./once.ts";
 import { cleanStart, scratchDir } from "./scratch.ts";
 
@@ -988,6 +991,9 @@ esac`,
 	if (options.processListing !== undefined) {
 		stub(join(bin, "ps"), `cat <<'EOF_PS'\n${options.processListing}\nEOF_PS`);
 	}
+
+	// So the battery of the Mac that runs the tests holds no start back.
+	putProgram(join(bin, "pmset"), pmsetStandIn);
 
 	// launchd, as far as install can tell: a job it bootstraps is loaded until it is
 	// booted out, so a second install leaves a loaded job alone instead of starting it

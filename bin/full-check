@@ -125,7 +125,7 @@ import threading
 import time
 from pathlib import Path
 
-from factory_core import dependencies, settings
+from factory_core import check_slots, dependencies, settings
 
 DEFAULT_SLOTS = 2
 POLL_SECONDS = 0.25
@@ -388,17 +388,12 @@ def write_event(artifacts, event):
         pass
 
 
-def lock_path(slots_dir, slot):
-    """The lock file for one slot; slots are numbered from one."""
-    return slots_dir / f"slot-{slot}.lock"
-
-
-def holder_path(slots_dir, slot):
+def holder_path(slot):
     """The file naming the check that holds one slot, beside that slot's lock file."""
-    return slots_dir / f"slot-{slot}.who"
+    return check_slots.FOLDER / f"slot-{slot}.who"
 
 
-def take_a_slot(slots_dir, count):
+def take_a_slot(count):
     """The first free slot as (its number, its open file), or (None, None) when none may be taken.
 
     Every slot this Mac has ever used is looked at, not only the first `count`, so after the limit
@@ -406,10 +401,10 @@ def take_a_slot(slots_dir, count):
     runs: the lock on it is the slot. Two checks that look at the same moment can each see the
     other's look as a held slot; both then look again a moment later, and none is given twice.
     """
-    known = [int(path.stem[len("slot-"):]) for path in slots_dir.glob("slot-*.lock") if path.stem[len("slot-"):].isdigit()]
+    known = [int(path.stem[len("slot-"):]) for path in check_slots.lock_paths()]
     free, held = [], 0
     for number in range(1, max([count, *known]) + 1):
-        handle = open(lock_path(slots_dir, number), "a+")
+        handle = open(check_slots.lock_path(number), "a+")
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             free.append((number, handle))
@@ -432,9 +427,7 @@ def main(argv):
         return 2
     label, command = argv[1], argv[2]
 
-    home = Path(os.environ.get("HOME") or str(Path.home()))
-    slots_dir = home / ".local" / "share" / "factory" / "check-slots"
-    slots_dir.mkdir(parents=True, exist_ok=True)
+    check_slots.FOLDER.mkdir(parents=True, exist_ok=True)
     count = slot_count()
     # The project is read once here: it names this check in its waiting line and its
     # slot-holder record, in the summary line it writes when the check ends, and again
@@ -502,7 +495,7 @@ def main(argv):
     # The slot's file stays open in slot_file until this helper exits, so the lock on it is
     # held for the check's whole run and freed when this process dies.
     started_waiting = time.monotonic()
-    held_slot, slot_file = take_a_slot(slots_dir, count)
+    held_slot, slot_file = take_a_slot(count)
     waiting_announced = False
     wait_began = None
     wait_ended = None
@@ -515,7 +508,7 @@ def main(argv):
             holders = []
             for slot in range(1, count + 1):
                 try:
-                    holder = holder_path(slots_dir, slot).read_text().strip()
+                    holder = holder_path(slot).read_text().strip()
                 except OSError:
                     holder = ""
                 holders.append(holder or "another check")
@@ -525,7 +518,7 @@ def main(argv):
         if received_signal is not None:
             break
         # The limit is read again, so a changed one counts at once for a check that waits.
-        held_slot, slot_file = take_a_slot(slots_dir, slot_count())
+        held_slot, slot_file = take_a_slot(slot_count())
     waited = time.monotonic() - started_waiting
     if waiting_announced:
         wait_ended = utc_now()
@@ -587,7 +580,7 @@ def main(argv):
     # Say who holds this slot, for the next check that waits behind it. Best effort: a
     # waiter that reads the slot before this line lands names it only as another check.
     try:
-        holder_path(slots_dir, held_slot).write_text(description + "\n")
+        holder_path(held_slot).write_text(description + "\n")
     except OSError:
         pass
 
