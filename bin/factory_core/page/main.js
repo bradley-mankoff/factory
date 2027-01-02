@@ -89,7 +89,7 @@ function keyForAsk(projectName, ask) {
 // says that something inside waits, one tap away.
 // The one thing that opens sections for him is an address naming a question
 // (showHashTarget below). Nothing waiting shows no number.
-function section(key, parent, headerText, position, waiting, incomplete) {
+function section(key, parent, headerText, position, waiting, incomplete, written) {
   let entry = sections.get(key);
 
   if (!entry) {
@@ -121,6 +121,17 @@ function section(key, parent, headerText, position, waiting, incomplete) {
   }
 
   entry.title.textContent = headerText;
+
+  // The Original button behind a reworded name in this heading, kept while the name stays the same.
+  if ((entry.written ?? '') !== (written ?? '')) {
+    if (entry.original) {entry.original.remove();}
+
+    entry.written = written;
+    entry.original = written ? nameOriginal(key, written) : null;
+
+    if (entry.original) {entry.header.append(entry.original);}
+  }
+
   entry.badge.textContent = waiting ? String(waiting) : '';
   entry.badge.hidden = !waiting;
   entry.more.textContent = incomplete ? (waiting ? 'more may wait' : 'questions not known') : '';
@@ -2019,7 +2030,7 @@ function runLinesBlock(key, parent, runs, position) {
     runLineBlocks.set(key, block);
   }
 
-  const lines = runs.map(({id, title, step, on, role, waiting, paused, steps}) => ({key: runKey({id, title}), title, step: paused && !waiting ? (step ? 'paused at ' + step : 'paused') : step, on, role, waiting, paused, steps: steps || []}));
+  const lines = runs.map(({id, title, original_title: written, step, on, role, waiting, paused, steps}) => ({key: runKey({id, title}), title, written, step: paused && !waiting ? (step ? 'paused at ' + step : 'paused') : step, on, role, waiting, paused, steps: steps || []}));
   const signature = JSON.stringify(lines);
 
   if (block.signature !== signature) {
@@ -2051,6 +2062,8 @@ function runLinesBlock(key, parent, runs, position) {
 
       head.onclick = toggle;
       row.append(head);
+
+      if (line.written) {row.append(nameOriginal(line.key, line.written));}
 
       if (line.step || line.on) {
         const detail = makeElement('span', 'run-line-detail');
@@ -2217,7 +2230,7 @@ function render(data) {
       // The Epic sections sit under the summary, the Project
       // Manager row and the project's own Ask blocks, so their wanted
       // place counts all of those ahead of them.
-      const epicEntry = section(epicKey, projectEntry.section, (epic.name || epic.id) + ' · ' + counted(epic.run_count, 'Run'), 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length + (projectRunsShown ? 1 : 0) + epicPosition++, epic.ask_count, epic.asks_incomplete);
+      const epicEntry = section(epicKey, projectEntry.section, (epic.name || epic.id) + ' · ' + counted(epic.run_count, 'Run'), 1 + (projectManagerShown ? 1 : 0) + (project.asks || []).length + (projectRunsShown ? 1 : 0) + epicPosition++, epic.ask_count, epic.asks_incomplete, epic.original_name);
       heldSections.push({ header: epicEntry.header, words: project.project + ' \u203a ' + (epic.name || epic.id), waiting: epic.ask_count, section: epicEntry.section, parentSection: projectEntry.section });
       // The Epic Owner's own row, where one runs: under the summary, ahead
       // of the Epic's Asks, as a Manager's row stands in its own section.

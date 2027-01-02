@@ -151,6 +151,39 @@ function originalToggle(content) {
   return wrap;
 }
 
+// The Original button behind a reworded name, `written` being the name as it is written. A screen
+// draws its names again as its facts change, so which ones stand open is kept by `key`. A tap on the
+// button or on the opened original stops there, so it never folds a section or lifts a row it stands in.
+const openNames = new Set();
+
+function nameOriginal(key, written) {
+  const wrap = originalToggle(makeElement('div', '', written));
+  const [button, panel] = wrap.children;
+
+  const show = (open) => {
+    panel.hidden = !open;
+    button.setAttribute('aria-expanded', String(open));
+  };
+
+  show(openNames.has(key));
+
+  button.onclick = () => {
+    if (openNames.has(key)) {openNames.delete(key);} else {openNames.add(key);}
+
+    show(openNames.has(key));
+  };
+
+  wrap.onclick = (event) => {
+    if (event && event.stopPropagation) {event.stopPropagation();}
+
+    if (event && event.preventDefault) {event.preventDefault();}
+  };
+
+  wrap.onmousedown = wrap.ontouchstart = (event) => { if (event && event.stopPropagation) {event.stopPropagation();} };
+
+  return wrap;
+}
+
 // What an agent runs on, as the words a screen already puts them in carry them: a link to
 // that agent's role on the Chains page (`chainsHref` is that page's address from the screen
 // drawing it, with its `#` — `chains/#` from the main page, `../chains/#` from the Runs

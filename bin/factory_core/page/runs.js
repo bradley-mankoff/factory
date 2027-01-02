@@ -55,7 +55,7 @@ const asking = (runs) => runs.filter((run) => run.state === 'asks').length;
 
 // A project or an Epic: its heading, with how many Runs it holds and, while it is
 // folded, how many of them wait for him.
-function group(tag, className, key, name, runs) {
+function group(tag, className, key, name, runs, written) {
   const element = makeElement('section', className);
 
   const {button, box} = foldable(key, true, name, (isOpen) => [
@@ -65,7 +65,7 @@ function group(tag, className, key, name, runs) {
 
   const heading = makeElement(tag);
   heading.append(button);
-  element.append(heading, box);
+  element.append(heading, ...(written ? [nameOriginal(key, written)] : []), box);
 
   return {element, box};
 }
@@ -107,16 +107,16 @@ function nowLine(run) {
 // names its model links are kept reachable by.
 const stepLines = (run) => runStepLines(run, '../chains/#', (since) => tickingSpan(since, ticking), (link, step) => reachable.set('model:' + run.id + ':' + step.name, link));
 
-function card(key, state, title, atTheEnd, line, opened) {
+function card(key, state, title, written, atTheEnd, line, opened) {
   const element = makeElement('article', 'run run-' + state);
   const {button, box} = foldable(key, false, title, () => [atTheEnd]);
   box.append(...opened);
-  element.append(button, line, box);
+  element.append(button, ...(written ? [nameOriginal(key, written)] : []), line, box);
 
   return element;
 }
 
-const runCard = (run) => card('run:' + run.id, run.state, run.title, tickingSpan(run.since, ticking), nowLine(run), [...stepLines(run), makeElement('div', 'run-note', run.note)]);
+const runCard = (run) => card('run:' + run.id, run.state, run.title, run.original_title, tickingSpan(run.since, ticking), nowLine(run), [...stepLines(run), makeElement('div', 'run-note', run.note)]);
 
 // The ones that wait for him first, and the rest in the order they came.
 const cards = (runs) => [...runs].sort((one, other) => Number(other.state === 'asks') - Number(one.state === 'asks')).map(runCard);
@@ -128,7 +128,7 @@ function projectSection(project) {
   box.append(...cards(project.runs));
 
   for (const epic of project.epics) {
-    const held = group('h3', 'runs-epic', 'epic:' + epic.id, epic.name, epic.runs);
+    const held = group('h3', 'runs-epic', 'epic:' + epic.id, epic.name, epic.runs, epic.original_name);
     held.box.append(...cards(epic.runs));
     box.append(held.element);
   }
@@ -147,7 +147,9 @@ function startCard(start) {
   const line = makeElement('div', 'run-now');
   line.append(makeElement('span', 'run-on', [start.project, start.epic].filter(Boolean).join(' · ')));
 
-  return card(['start', start.project, start.note, start.title].join(':'), 'queued', start.title, makeElement('span', 'run-time', ordinal(start.place)), line, [makeElement('div', 'run-note', start.note)]);
+  const written = start.original_title || start.original_epic ? [start.original_epic, start.original_title].filter(Boolean).join(' · ') : '';
+
+  return card(['start', start.project, start.note, start.original_title || start.title].join(':'), 'queued', start.title, written, makeElement('span', 'run-time', ordinal(start.place)), line, [makeElement('div', 'run-note', start.note)]);
 }
 
 function startsSection(starts, heldBack) {

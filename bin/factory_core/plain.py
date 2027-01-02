@@ -93,6 +93,14 @@ reads it back with `shown_for_text`, which answers nothing off `on` so no reader
 rule of its own for record. The news feed itself keeps the original text, as it always
 did; his version stands only in the kept file and in what a reader on `on` is shown.
 
+The names of Epics and of the pieces being built on the status page go through it too, by
+`name_shown`, from the page's own server (factory_core/page/names.py). Off sends nothing.
+Otherwise a name with no reworded version kept for it and its Bead is queued to be reworded
+in this process, at most three at a time, and once however often it is asked for meanwhile;
+no caller waits. A name whose rewrite ended any other way than reworded stands as written
+and is queued again only a day after that kept ending. A changed name is another text, so it
+is reworded afresh. Only `on` answers his version, so on record the page shows today's names.
+
 A demo goes through it too. skills/record-demo/slideshow hands its three lines and captions
 as one call's parts (`reword_parts`, kept as one message), and `factory plain --gate <bead id>
 <question>` prints what a demo's Run waits with: his version on `on`, the question with
@@ -210,7 +218,9 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from factory_core import settings as settings_module
@@ -240,6 +250,14 @@ _REPLY_START_MARGIN_SECONDS = 0.35
 _NOT_REWORDED_SUFFIX = " (Not reworded)"
 
 KEPT_FOR = timedelta(days=60)
+
+# How many names are reworded at the same moment, so a first look at a long list does not
+# start dozens of calls, and how long a name that could not be reworded is left alone.
+_NAMES_AT_ONCE = 3
+_NAME_RETRY_AFTER = timedelta(days=1)
+_NAME_POOL = ThreadPoolExecutor(max_workers=_NAMES_AT_ONCE)  # starts no thread until used
+_NAMES_QUEUED = set()
+_NAMES_LOCK = threading.Lock()
 
 # The Markdown marks taken out before a text is hashed, so bold type and spacing alone
 # never make a second kept file for the same Bead's words.
@@ -1666,6 +1684,43 @@ def shown_for_text(text, bead=None):
     elif record is not None or not _rewrite_in_progress(bead, text):
         shown["not_reworded"] = True
     return shown
+
+
+def name_shown(name, bead=None, repo=None):
+    """A name as the status page shows it now: his version on `on` where one is kept, else as written.
+
+    Never waits for a model: a name with no reworded version is queued to be reworded behind
+    the caller (see the top of this module).
+    """
+    current = mode()
+    if current == "off" or not name:
+        return name
+    path = _kept_path(bead, name)
+    # Read under the lock: a name leaves the queue only after its version is kept, so a caller
+    # either finds it queued or reads what was kept, and never queues it a second time.
+    with _NAMES_LOCK:
+        record = _load_kept(path)
+        plain_name = record.get("plain_question") if record and record.get("ending") == "reworded" else None
+        if not isinstance(plain_name, str) or not plain_name.strip():
+            tried = _moment(record.get("at")) if record else None
+            if path not in _NAMES_QUEUED and (tried is None or datetime.now(timezone.utc) - tried >= _NAME_RETRY_AFTER):
+                _NAMES_QUEUED.add(path)
+                _NAME_POOL.submit(_reword_name, path, name, bead, repo)
+            return name
+    return _collapsed(plain_name) if current == "on" else name
+
+
+def _reword_name(path, name, bead, repo):
+    """One queued name reworded and kept, under the setting standing when its turn comes."""
+    try:
+        current = mode()
+        if current != "off":
+            rewrite_and_keep({"bead": bead, "kind": "name", "question": name, "round": None, "repo": repo, "mode": current})
+    except Exception as error:
+        sys.stderr.write(f"factory: warning: this name could not be handed to the plain-words rewriter ({getattr(error, 'strerror', None) or error}): {name}\n")
+    finally:
+        with _NAMES_LOCK:
+            _NAMES_QUEUED.discard(path)
 
 
 def _show_kept(record):

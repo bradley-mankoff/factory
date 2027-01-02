@@ -71,6 +71,11 @@ if stand_ins and "problem" in parts and os.path.exists(os.path.join(stand_ins, "
         if os.path.exists(os.path.join(stand_ins, "plain-release-plan")):
             break
         time.sleep(0.1)
+if stand_ins and os.path.exists(os.path.join(stand_ins, "plain-hold")):
+    for _ in range(300):
+        if os.path.exists(os.path.join(stand_ins, "plain-release")):
+            break
+        time.sleep(0.1)
 if stand_ins and os.path.exists(os.path.join(stand_ins, "plain-refuse")):
     print(json.dumps({"parts": parts, "reason": "the stand-in refused", "tokens": {"input": 17, "output": 0}, "model": "the stand-in's model"}))
     sys.exit(3)

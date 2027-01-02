@@ -25,6 +25,7 @@ from factory_core.page.bars import (
 from factory_core.page.chains_screen import chains_page, save_chain
 from factory_core.page.epics_screen import epics_page, place_epic_move
 from factory_core.page.freshness import page_data
+from factory_core.page.names import named_epics, named_main, named_runs
 from factory_core.page.questions import runs_waiting_on_a_question
 from factory_core.page.runs_facts import runs_page
 from factory_core.page.settings_facts import setting_warnings, settings_page
@@ -109,14 +110,14 @@ class Hub(BaseHTTPRequestHandler):
             # a project's file warns — or goes — on the very next poll,
             # inside the build cache's seconds, instead of waiting for a
             # rebuild the poll only starts in the background.
-            payload = dict(page_data())
+            payload = named_main(page_data())
             payload["pages"] = sidebar_pages("", "main")
             payload["setting_warnings"] = setting_warnings()
             self.answer(200, "application/json", json.dumps(payload).encode())
         elif path == "/runs/":
             self.answer(200, "text/html; charset=utf-8", screen("runs").encode())
         elif path == "/runs/data.json":
-            facts = {"pages": sidebar_pages("../", "runs"), **runs_page(runs_waiting_on_a_question)}
+            facts = {"pages": sidebar_pages("../", "runs"), **named_runs(runs_page(runs_waiting_on_a_question))}
             self.answer(200, "application/json", json.dumps(facts).encode())
         elif path == "/settings/":
             self.answer(200, "text/html; charset=utf-8", screen("settings").encode())
@@ -142,7 +143,7 @@ class Hub(BaseHTTPRequestHandler):
         elif path == "/epics/":
             self.answer(200, "text/html; charset=utf-8", screen("epics").encode())
         elif path == "/epics/data.json":
-            facts = {"pages": sidebar_pages("../", "epics"), **epics_page(parsed.query)}
+            facts = {"pages": sidebar_pages("../", "epics"), **named_epics(epics_page(parsed.query))}
             self.answer(200, "application/json", json.dumps(facts).encode())
         elif path == "/chains/":
             self.answer(200, "text/html; charset=utf-8", screen("chains").encode())

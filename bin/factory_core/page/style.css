@@ -314,7 +314,7 @@ summary::marker { font-size: .75em; }
    being drawn (fac-as77.144.3): a button or the icon carries it itself, through ::after; a select or
    an input cannot, so main.js wraps each in .control-reach, which carries it for them. */
 summary button, #global button, #menu-button, #settings-button { position: relative; }
-summary button::after, #global button::after, #menu-button::after, #settings-button::after, .control-reach::after { content: ""; position: absolute; inset: calc(var(--size-1) * -1); }
+summary button::after, #global button::after, #menu-button::after, #settings-button::after, .control-reach::after, .epic-row .original-toggle button::after { content: ""; position: absolute; inset: calc(var(--size-1) * -1); }
 .control-reach { display: inline-block; position: relative; isolation: isolate; }
 /* The wrapped choice itself stands above the reach layer drawn over the wrapper, so a tap on the
    choice lands on the choice; a tap in the reach around it lands on the label, which passes it on
@@ -505,8 +505,12 @@ summary button::after, #global button::after, #menu-button::after, #settings-but
 .epics-message:empty { display: none; }
 .epics-list { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .epic-bar { position: sticky; top: 0; z-index: 1; box-sizing: border-box; height: 17px; line-height: 17px; padding: 0 var(--size-2); background: var(--c); color: var(--on-level); font-size: 12px; font-weight: var(--font-weight-7); }
-.epic-row { display: flex; align-items: center; box-sizing: border-box; height: 25px; background: var(--bg); border-bottom: var(--border-size-1) solid var(--line-soft); border-left: 5px solid var(--c, var(--line)); cursor: grab; }
+.epic-row { display: flex; flex-wrap: wrap; align-items: center; box-sizing: border-box; min-height: 25px; background: var(--bg); border-bottom: var(--border-size-1) solid var(--line-soft); border-left: 5px solid var(--c, var(--line)); cursor: grab; }
 .epic-row-name { flex: 1; min-width: 0; padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The Original button of a reworded name is a thumb's size like the page's other small controls, its reach included, so its row stands taller than one without; the original opens under the name. */
+.epic-row .original-toggle { display: contents; }
+.epic-row .original-toggle button { position: relative; margin: var(--size-1) var(--size-1) var(--size-1) 0; padding: 0 var(--size-1); font-size: var(--font-size-1); box-shadow: var(--shadow-2); }
+.epic-row .original-text { flex-basis: 100%; padding: 0 6px; }
 .epic-row.epic-hole { opacity: .25; }
 .epic-floating { position: fixed; z-index: 5; height: 31px; background: var(--surface); border-bottom: 0; border-radius: var(--radius-2); box-shadow: var(--shadow-deep); pointer-events: none; font-weight: var(--font-weight-6); }
 .epic-floating-level { flex: none; margin: 0 var(--size-1) 0 var(--size-2); padding: 1px var(--size-1); border-radius: var(--radius-2); background: var(--c); color: var(--on-level); font-size: 12px; font-weight: var(--font-weight-7); }

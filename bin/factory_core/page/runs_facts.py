@@ -19,6 +19,8 @@ class Name(NamedTuple):
     epic_id: str
     epic: str
     note: str
+    # The Bead whose title `title` is, "" where the title is not a Bead's own.
+    bead: str
 
 
 def _epic_holding(bead, by_id):
@@ -56,7 +58,7 @@ def name_of(bead_id, workflow, asked, by_id):
     else:
         title = asked.partition("\n")[0].strip() or plain or "Run"
     note = " · ".join(part for part in (bead_id, workflow) if part and part != title)
-    return Name(title, *_epic_named(bead_id, by_id), note)
+    return Name(title, *_epic_named(bead_id, by_id), note, bead_id if bead and title == bead.get("title") else "")
 
 
 def _steps_known(going):
@@ -180,7 +182,7 @@ def run_lines_by_project(going, beads):
     for run in _facts(going, _by_project_and_id(beads), with_login=False):
         lines.setdefault(run["project"], []).append({
             "id": run["id"], "epic_id": run["epic_id"], "title": run["title"],
-            "paused": run["paused"], "step": run["step"], "on": run["on"], "role": run["role"], "steps": run["steps"],
+            "bead": run["bead"], "paused": run["paused"], "step": run["step"], "on": run["on"], "role": run["role"], "steps": run["steps"],
         })
     with _LAST_RUN_LINES_LOCK:
         _LAST_RUN_LINES = copy.deepcopy(lines)
@@ -193,14 +195,14 @@ def _starts_waiting(starts, by_project):
     for place, start in enumerate(starts, start=1):
         # Until Archon has said what a resumed Run is, or where it cannot, only what the queue calls the start names it.
         name = name_of(start["bead"], start["workflow"], start["asked"] or start["what"], by_project.get(start["project"], {}))
-        found.append({"place": place, "project": start["project"], "epic": name.epic, "title": name.title, "note": name.note})
+        found.append({"place": place, "project": start["project"], "epic_id": name.epic_id, "epic": name.epic, "title": name.title, "bead": name.bead, "note": name.note})
     return found
 
 
 def _run_shown(run, asked):
     """One Run as the page gets it. It `asks` while an open question waits for it, and `asked` holds those Runs."""
     state = "building" if not run["paused"] else "asks" if run["id"] in asked else "paused"
-    return {"state": state, **{name: run[name] for name in ("id", "title", "note", "since", "step", "on", "role", "steps")}}
+    return {"state": state, **{name: run[name] for name in ("id", "title", "bead", "note", "since", "step", "on", "role", "steps")}}
 
 
 def _project_shown(project, going, asked):

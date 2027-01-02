@@ -189,6 +189,9 @@ function draw() {
       row.setAttribute('data-epic', epic.id);
       row.setAttribute('style', '--c:var(--level-' + level + ')');
       row.append(makeElement('span', 'epic-row-name', epic.title));
+
+      if (epic.original_title) {row.append(nameOriginal(epic.id, epic.original_title));}
+
       list.append(row);
     }
   }

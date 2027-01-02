@@ -87,6 +87,7 @@ export type Locator = {
 	first: () => Locator;
 	filter: (options: { hasText: string }) => Locator;
 	fill: (value: string) => Promise<void>;
+	selectOption: (value: string) => Promise<Array<string>>;
 	scrollIntoViewIfNeeded: () => Promise<void>;
 	evaluate: <T>(fn: (element: HTMLImageElement) => T) => Promise<T>;
 };
